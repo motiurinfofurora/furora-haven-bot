@@ -14,21 +14,21 @@ import requests
 import gspread
 from google.oauth2.service_account import Credentials
 import edge_tts
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 VOICE_NAME = os.environ.get("FURORA_VOICE", "en-US-AriaNeural")
 GITHUB_REPO = os.environ.get("GITHUB_REPOSITORY", "motiurinfofurora/furora-haven-bot")
 SHEET_NAME = "Furora_Queue"
 BGM_FILE = "bgm.mp3"
-LOGO_FILE = "logo.png"
+LOGO_FILE = "logo.jpg"
 
-BGM_VOICE_VOLUME = 0.075
-BGM_OUTRO_VOLUME = 0.14
+BGM_VOICE_VOLUME = 0.08
+BGM_OUTRO_VOLUME = 0.16
 
 VIDEO_WIDTH = 1080
 VIDEO_HEIGHT = 1920
 FPS = 30
-OUTRO_DURATION = 3.2
+OUTRO_DURATION = 3.0
 COVER_DURATION = 0.25
 
 BANNED_UNSAFE_WORDS = {
@@ -108,9 +108,9 @@ def generate_english_voiceover(script: str, work_dir: str) -> Tuple[str, List[Di
 
     for idx, cl in enumerate(clauses):
         txt = cl["text"]
-        rate = "+2%" if cl["is_hook"] else "-2%"
+        rate = "+4%" if cl["is_hook"] else "+0%"
         pitch = "+2Hz" if cl["is_hook"] else "+0Hz"
-        pause = 0.32 if cl["is_end"] else 0.14
+        pause = 0.26 if cl["is_end"] else 0.11
 
         raw_mp3 = os.path.join(work_dir, f"vo_{idx}.mp3")
         wav_seg = os.path.join(work_dir, f"vo_{idx}.wav")
@@ -131,7 +131,7 @@ def generate_english_voiceover(script: str, work_dir: str) -> Tuple[str, List[Di
         seg_files.append(wav_seg)
 
         words = txt.split()
-        chunks = [" ".join(words[i:i + 5]) for i in range(0, len(words), 5)] or [txt]
+        chunks = [" ".join(words[i:i + 4]) for i in range(0, len(words), 4)] or [txt]
         total_chars = sum(len(c) for c in chunks) or 1
         local_t = t_cursor
         for c_i, ch in enumerate(chunks):
@@ -168,7 +168,7 @@ def generate_english_voiceover(script: str, work_dir: str) -> Tuple[str, List[Di
     subprocess.run(
         [
             "ffmpeg", "-y", "-threads", "2", "-i", raw_wav,
-            "-af", "highpass=f=80,acompressor=threshold=-18dB:ratio=2.3:attack=6:release=80,loudnorm=I=-15:TP=-1.5:LRA=11",
+            "-af", "highpass=f=80,acompressor=threshold=-18dB:ratio=2.3:attack=6:release=80,loudnorm=I=-14:TP=-1.5:LRA=11",
             "-ar", "44100", "-ac", "2", final_wav
         ],
         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
@@ -182,39 +182,32 @@ def generate_english_voiceover(script: str, work_dir: str) -> Tuple[str, List[Di
 
 
 def build_dynamic_bgm(total_dur: float, voice_dur: float, mood: str, work_dir: str) -> str:
-    """
-    Creates an engaging, non-repetitive background music bed with gentle dynamic swells,
-    chord progression variations, and soft voice ducking so it never sounds monotonous
-    and never triggers copyright restrictions.
-    """
     out_bgm = os.path.join(work_dir, "dynamic_bgm.wav")
     m = (mood or "").lower()
     if "fun" in m or "entertain" in m:
         tempo_hz = 2.6
-        base_f1, base_f2, base_f3 = 261.63, 329.63, 392.00  # C4, E4, G4 warm major
+        f1, f2, f3 = 261.63, 329.63, 392.00
     else:
-        tempo_hz = 1.7
-        base_f1, base_f2, base_f3 = 220.00, 261.63, 329.63  # A3, C4, E4 gentle emotional
+        tempo_hz = 1.75
+        f1, f2, f3 = 220.00, 261.63, 329.63
 
-    # Modulate pitch gently every ~6 seconds so loops do not feel repetitive
     expr = (
-        f"0.14*sin(2*PI*({base_f1}*(1+0.06*sin(2*PI*t/6.5)))*t)*(0.6+0.4*sin(2*PI*{tempo_hz}*t)) + "
-        f"0.10*sin(2*PI*({base_f2}*(1+0.04*cos(2*PI*t/8.0)))*t)*(0.5+0.5*sin(2*PI*{tempo_hz*0.5}*t)) + "
-        f"0.07*sin(2*PI*({base_f3}*(1-0.05*sin(2*PI*t/7.2)))*t)"
+        f"0.14*sin(2*PI*({f1}*(1+0.06*sin(2*PI*t/6.5)))*t)*(0.6+0.4*sin(2*PI*{tempo_hz}*t)) + "
+        f"0.10*sin(2*PI*({f2}*(1+0.04*cos(2*PI*t/8.0)))*t)*(0.5+0.5*sin(2*PI*{tempo_hz*0.5}*t)) + "
+        f"0.07*sin(2*PI*({f3}*(1-0.05*sin(2*PI*t/7.2)))*t)"
     )
 
     if os.path.exists(BGM_FILE):
-        fade_st = max(0.0, total_dur - 1.2)
-        # Split into varied segments with subtle tempo/filter shifts so it doesn't sound like a flat loop
+        fade_st = max(0.0, total_dur - 1.0)
         seg1_end = min(voice_dur * 0.5, total_dur)
         seg2_end = min(voice_dur, total_dur)
         af = (
             f"[0:a]aloop=loop=-1:size=2147483647,asetpts=PTS-STARTPTS,atrim=0:{total_dur:.2f},"
             f"asplit=3[s1][s2][s3];"
             f"[s1]atrim=0:{seg1_end:.2f},asetpts=PTS-STARTPTS,equalizer=f=320:t=q:w=1:g=2,volume={BGM_VOICE_VOLUME}[a1];"
-            f"[s2]atrim={seg1_end:.2f}:{seg2_end:.2f},asetpts=PTS-STARTPTS,equalizer=f=900:t=q:w=1.2:g=2.5,volume={BGM_VOICE_VOLUME*1.12:.4f}[a2];"
+            f"[s2]atrim={seg1_end:.2f}:{seg2_end:.2f},asetpts=PTS-STARTPTS,equalizer=f=900:t=q:w=1.2:g=2.5,volume={BGM_VOICE_VOLUME*1.15:.4f}[a2];"
             f"[s3]atrim={seg2_end:.2f}:{total_dur:.2f},asetpts=PTS-STARTPTS,volume={BGM_OUTRO_VOLUME}[a3];"
-            f"[a1][a2][a3]concat=n=3:v=0:a=1,afade=t=in:st=0:d=0.8,afade=t=out:st={fade_st:.2f}:d=1.2,"
+            f"[a1][a2][a3]concat=n=3:v=0:a=1,afade=t=in:st=0:d=0.6,afade=t=out:st={fade_st:.2f}:d=1.0,"
             f"aformat=sample_rates=44100:channel_layouts=stereo[bgm_out]"
         )
         subprocess.run(
@@ -226,12 +219,12 @@ def build_dynamic_bgm(total_dur: float, voice_dur: float, mood: str, work_dir: s
             check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
         )
     else:
-        fade_st = max(0.0, total_dur - 1.2)
+        fade_st = max(0.0, total_dur - 1.0)
         subprocess.run(
             [
                 "ffmpeg", "-y", "-threads", "2",
                 "-f", "lavfi", "-i", f"aevalsrc='{expr}':s=44100:d={total_dur:.2f}",
-                "-af", f"lowpass=f=1400,highpass=f=90,afade=t=in:st=0:d=0.8,afade=t=out:st={fade_st:.2f}:d=1.2,aformat=sample_rates=44100:channel_layouts=stereo",
+                "-af", f"lowpass=f=1400,highpass=f=90,afade=t=in:st=0:d=0.6,afade=t=out:st={fade_st:.2f}:d=1.0,aformat=sample_rates=44100:channel_layouts=stereo",
                 "-c:a", "pcm_s16le", out_bgm
             ],
             check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
@@ -239,47 +232,55 @@ def build_dynamic_bgm(total_dur: float, voice_dur: float, mood: str, work_dir: s
     return out_bgm
 
 
-def create_brand_logo_png(work_dir: str) -> str:
-    """
-    Builds a crisp, modern Western-style badge logo for Furora Haven.
-    Uses LOGO_FILE if provided, otherwise renders a clean custom brand emblem.
-    """
-    out_logo = os.path.join(work_dir, "furora_badge.png")
-    badge_w, badge_h = 330, 74
-    canvas = Image.new("RGBA", (badge_w, badge_h), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(canvas)
+def load_clean_logo_image() -> Image.Image:
+    """Loads user's logo.jpg/logo.png and removes dark background cleanly for overlay/outro."""
+    logo_candidates = [LOGO_FILE, "logo.png"]
+    for cand in logo_candidates:
+        if cand and os.path.exists(cand):
+            raw = Image.open(cand).convert("RGBA")
+            # Remove near-black background pixels so logo blends naturally
+            px = raw.getdata()
+            new_px = []
+            for r, g, b, a in px:
+                if r < 24 and g < 24 and b < 24:
+                    new_px.append((r, g, b, 0))
+                else:
+                    new_px.append((r, g, b, a))
+            raw.putdata(new_px)
+            return raw
 
-    # Pill background with subtle warm border
+    # Fallback emblem if no logo file exists
+    img = Image.new("RGBA", (600, 600), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    draw.ellipse([80, 80, 520, 520], fill=(250, 204, 21, 255))
+    return img
+
+
+def create_corner_badge_png(base_logo: Image.Image, work_dir: str) -> str:
+    out_badge = os.path.join(work_dir, "corner_badge.png")
+    bw, bh = 310, 76
+    canvas = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(canvas)
     draw.rounded_rectangle(
-        [2, 2, badge_w - 2, badge_h - 2],
-        radius=36,
-        fill=(14, 36, 29, 205),
-        outline=(250, 204, 21, 220),
+        [2, 2, bw - 2, bh - 2],
+        radius=38,
+        fill=(12, 26, 48, 215),
+        outline=(250, 204, 21, 230),
         width=3
     )
-
-    if os.path.exists(LOGO_FILE):
-        try:
-            user_logo = Image.open(LOGO_FILE).convert("RGBA").resize((48, 48))
-            canvas.paste(user_logo, (14, 13), user_logo)
-        except Exception:
-            draw.ellipse([14, 13, 62, 61], fill=(250, 204, 21, 255))
-    else:
-        # Clean geometric paw/heart emblem
-        draw.ellipse([14, 13, 62, 61], fill=(250, 204, 21, 255))
-        draw.ellipse([24, 23, 33, 32], fill=(14, 36, 29, 255))
-        draw.ellipse([43, 23, 52, 32], fill=(14, 36, 29, 255))
-        draw.ellipse([28, 35, 48, 52], fill=(14, 36, 29, 255))
-
-    fnt = find_font(26)
-    draw.text((74, 21), "FURORA HAVEN", font=fnt, fill=(255, 255, 255, 255))
-    canvas.save(out_logo, "PNG")
-    return out_logo
+    icon = base_logo.resize((54, 54))
+    canvas.paste(icon, (14, 11), icon)
+    fnt = find_font(24)
+    draw.text((76, 23), "FURORA HAVEN", font=fnt, fill=(255, 255, 255, 255))
+    canvas.save(out_badge, "PNG")
+    return out_badge
 
 
-def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 4) -> List[str]:
+def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 5) -> List[str]:
     api_key = os.environ.get("PIXABAY_API_KEY", "").strip()
-    kw_list = [k.strip() for k in keywords.split(",") if k.strip()] + ["cute puppy playing", "happy kitten", "cute wildlife nature"]
+    kw_list = [k.strip() for k in keywords.split(",") if k.strip()] + [
+        "cute puppy playing indoors", "cat and dog friendly", "happy kitten playing", "cute pets warm light"
+    ]
     downloaded = []
     seen_ids = set()
 
@@ -314,17 +315,17 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 4) ->
                         f.write(data)
                     del data
 
-                    # Subtle slow zoom/pan motion for engaging Western shorts retention
+                    # Dynamic vertical crop + warm Western shorts grading
                     vf_chain = (
                         f"scale={VIDEO_WIDTH}:{VIDEO_HEIGHT}:force_original_aspect_ratio=increase,"
-                        f"crop={VIDEO_WIDTH}:{VIDEO_HEIGHT},eq=contrast=1.05:saturation=1.08:brightness=0.01"
+                        f"crop={VIDEO_WIDTH}:{VIDEO_HEIGHT},eq=contrast=1.06:saturation=1.10:brightness=0.015"
                     )
                     subprocess.run(
                         [
                             "ffmpeg", "-y", "-threads", "2", "-i", raw_p,
                             "-vf", vf_chain,
                             "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-r", str(FPS),
-                            "-t", "6.5", norm_p
+                            "-t", "5.0", norm_p
                         ],
                         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
                     )
@@ -340,14 +341,14 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 4) ->
         idx = len(downloaded)
         card_png = os.path.join(work_dir, f"fallback_card_{idx}.png")
         card_mp4 = os.path.join(work_dir, f"clip_{idx}.mp4")
-        img = Image.new("RGB", (VIDEO_WIDTH, VIDEO_HEIGHT), (20, 44, 35))
+        img = Image.new("RGB", (VIDEO_WIDTH, VIDEO_HEIGHT), (16, 32, 56))
         draw = ImageDraw.Draw(img)
         fnt = find_font(48)
-        draw.text((120, 880), "Furora Haven - Sweet Moments", font=fnt, fill=(250, 204, 21))
+        draw.text((140, 880), "Furora Haven • Cozy Moments", font=fnt, fill=(250, 204, 21))
         img.save(card_png, "PNG")
         subprocess.run(
             [
-                "ffmpeg", "-y", "-threads", "2", "-loop", "1", "-t", "6.5", "-i", card_png,
+                "ffmpeg", "-y", "-threads", "2", "-loop", "1", "-t", "5.0", "-i", card_png,
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-r", str(FPS), card_mp4
             ],
             check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
@@ -362,7 +363,7 @@ def create_subtitle_png(text: str, is_hook: bool, out_png: str):
     w, h = 980, 240
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
-    fnt = find_font(54 if is_hook else 48)
+    fnt = find_font(56 if is_hook else 50)
 
     words = text.split()
     lines = []
@@ -379,7 +380,7 @@ def create_subtitle_png(text: str, is_hook: bool, out_png: str):
         lines.append(" ".join(cur))
     lines = lines[:2]
 
-    line_h = 66
+    line_h = 68
     total_h = len(lines) * line_h
     y0 = (h - total_h) // 2
 
@@ -434,31 +435,38 @@ def build_subtitle_track(segs: List[Dict], voice_dur: float, work_dir: str) -> s
     return out_mov
 
 
-def build_outro_clip(logo_png: str, out_mp4: str, work_dir: str):
-    png_p = os.path.join(work_dir, "outro.png")
-    img = Image.new("RGBA", (VIDEO_WIDTH, VIDEO_HEIGHT), (12, 34, 28, 255))
-    draw = ImageDraw.Draw(img)
-    draw.rounded_rectangle([40, 40, VIDEO_WIDTH - 40, VIDEO_HEIGHT - 40], radius=48, outline=(250, 204, 21, 180), width=4)
+def build_logo_only_outro_clip(base_logo: Image.Image, out_mp4: str, work_dir: str):
+    """
+    Outro with ONLY the brand logo artwork (no extra text or subtitles)
+    on a warm radial/gradient backdrop matching Furora Haven's colors.
+    """
+    png_p = os.path.join(work_dir, "outro_logo.png")
+    bg = Image.new("RGBA", (VIDEO_WIDTH, VIDEO_HEIGHT), (10, 22, 42, 255))
+    draw = ImageDraw.Draw(bg)
 
-    if os.path.exists(logo_png):
-        badge = Image.open(logo_png).convert("RGBA")
-        big_badge = badge.resize((badge.width * 2, badge.height * 2))
-        img.paste(big_badge, ((VIDEO_WIDTH - big_badge.width) // 2, 660), big_badge)
+    # Soft warm golden halo in center
+    halo = Image.new("RGBA", (VIDEO_WIDTH, VIDEO_HEIGHT), (0, 0, 0, 0))
+    hdraw = ImageDraw.Draw(halo)
+    hdraw.ellipse([190, 610, 890, 1310], fill=(250, 180, 30, 55))
+    halo = halo.filter(ImageFilter.GaussianBlur(radius=65))
+    bg = Image.alpha_composite(bg, halo)
 
-    f_big = find_font(58)
-    f_sub = find_font(36)
-    t1 = "Furora Haven"
-    t2 = "Follow for daily heartwarming animal moments"
-    b1 = draw.textbbox((0, 0), t1, font=f_big)
-    b2 = draw.textbbox((0, 0), t2, font=f_sub)
-    draw.text(((VIDEO_WIDTH - (b1[2] - b1[0])) // 2, 850), t1, font=f_big, fill=(250, 204, 21, 255))
-    draw.text(((VIDEO_WIDTH - (b2[2] - b2[0])) // 2, 945), t2, font=f_sub, fill=(255, 255, 255, 240))
-    img.convert("RGB").save(png_p, "PNG")
+    # Center the brand logo cleanly with zero extra text
+    target_w = 780
+    ratio = target_w / max(1, base_logo.width)
+    target_h = min(1150, int(base_logo.height * ratio))
+    logo_big = base_logo.resize((target_w, target_h), Image.Resampling.LANCZOS)
+
+    lx = (VIDEO_WIDTH - target_w) // 2
+    ly = (VIDEO_HEIGHT - target_h) // 2
+    bg.paste(logo_big, (lx, ly), logo_big)
+    bg.convert("RGB").save(png_p, "PNG")
 
     subprocess.run(
         [
             "ffmpeg", "-y", "-threads", "2", "-loop", "1", "-t", str(OUTRO_DURATION), "-i", png_p,
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-r", str(FPS), out_mp4
+            "-vf", f"scale={VIDEO_WIDTH*1.06:.0f}:{VIDEO_HEIGHT*1.06:.0f},crop={VIDEO_WIDTH}:{VIDEO_HEIGHT}:'(iw-ow)/2+12*sin(t)':(ih-oh)/2,format=yuv420p",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-r", str(FPS), out_mp4
         ],
         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
     )
@@ -474,11 +482,11 @@ def create_thumbnail(title: str, first_clip: str, out_jpg: str, work_dir: str):
     bg = Image.open(frame_p).resize((VIDEO_WIDTH, VIDEO_HEIGHT)).convert("RGBA")
     os.remove(frame_p)
 
-    ov = Image.new("RGBA", (VIDEO_WIDTH, VIDEO_HEIGHT), (0, 0, 0, 95))
+    ov = Image.new("RGBA", (VIDEO_WIDTH, VIDEO_HEIGHT), (0, 0, 0, 85))
     canvas = Image.alpha_composite(bg, ov)
     draw = ImageDraw.Draw(canvas)
-    fnt = find_font(64)
-    clean_t = re.sub(r"#\w+", "", title).strip()[:55]
+    fnt = find_font(62)
+    clean_t = re.sub(r"#\w+", "", title).strip()[:52]
     bbox = draw.textbbox((0, 0), clean_t, font=fnt)
     lw = min(940, bbox[2] - bbox[0])
     draw.text((max(70, (VIDEO_WIDTH - lw) // 2), 860), clean_t, font=fnt, fill=(250, 204, 21, 255), stroke_width=4, stroke_fill=(0, 0, 0, 255))
@@ -494,13 +502,14 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
     total_dur = voice_dur + OUTRO_DURATION
 
     sub_mov = build_subtitle_track(subs, voice_dur, work_dir)
-    logo_png = create_brand_logo_png(work_dir)
+    base_logo = load_clean_logo_image()
+    badge_png = create_corner_badge_png(base_logo, work_dir)
     outro_mp4 = os.path.join(work_dir, "outro.mp4")
-    build_outro_clip(logo_png, outro_mp4, work_dir)
+    build_logo_only_outro_clip(base_logo, outro_mp4, work_dir)
     bgm_wav = build_dynamic_bgm(total_dur, voice_dur, mood, work_dir)
 
     concat_list = os.path.join(work_dir, "clips_concat.txt")
-    loops_needed = max(1, math.ceil(voice_dur / 6.0))
+    loops_needed = max(1, math.ceil(voice_dur / 4.8))
     with open(concat_list, "w", encoding="utf-8") as f:
         for i in range(loops_needed):
             f.write(f"file '{escape_ff_path(clips[i % len(clips)])}'\n")
@@ -515,7 +524,6 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
     )
 
-    # Top-right brand badge during main video, safe-zone subtitles at y=1240, outro at end, cover frame at start
     filters = [
         f"[0:v]tpad=stop_mode=clone:stop_duration={OUTRO_DURATION:.2f}[v0]",
         f"[5:v]format=rgba[lg]",
@@ -536,11 +544,11 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
             "-i", sub_mov,
             "-i", outro_mp4,
             "-loop", "1", "-t", f"{COVER_DURATION:.2f}", "-i", thumb_jpg,
-            "-i", logo_png,
+            "-i", badge_png,
             "-i", bgm_wav,
             "-filter_complex", ";".join(filters),
             "-map", "[v_out]", "-map", "[a_out]",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "192k", "-r", str(FPS), "-t", f"{total_dur:.2f}", out_mp4
         ],
         check=True
@@ -676,7 +684,7 @@ def main():
             jpg_out = os.path.join(work_dir, f"thumb_row_{target_row}.jpg")
 
             vo_wav, sub_segs = generate_english_voiceover(script, work_dir)
-            clips = download_safe_animal_clips(keywords, work_dir, needed=4)
+            clips = download_safe_animal_clips(keywords, work_dir, needed=5)
             create_thumbnail(title, clips[0], jpg_out, work_dir)
             build_master_video(clips, vo_wav, sub_segs, jpg_out, mood, mp4_out, work_dir)
 
