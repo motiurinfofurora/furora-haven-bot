@@ -108,7 +108,6 @@ def generate_english_voiceover(script: str, work_dir: str) -> Tuple[str, List[Di
 
     for idx, cl in enumerate(clauses):
         txt = cl["text"]
-        # Slightly punchier hook delivery for Western short-form retention
         rate = "+5%" if cl["is_hook"] else "+0%"
         pitch = "+3Hz" if cl["is_hook"] else "+0Hz"
         pause = 0.24 if cl["is_end"] else 0.10
@@ -183,10 +182,6 @@ def generate_english_voiceover(script: str, work_dir: str) -> Tuple[str, List[Di
 
 
 def build_dynamic_bgm(total_dur: float, voice_dur: float, mood: str, work_dir: str) -> str:
-    """
-    Adapts background music to scene progression and content mood so it stays
-    engaging, varied across scenes, and safe from copyright flags.
-    """
     out_bgm = os.path.join(work_dir, "dynamic_bgm.wav")
     m = (mood or "").lower()
     if "fun" in m or "entertain" in m:
@@ -196,7 +191,6 @@ def build_dynamic_bgm(total_dur: float, voice_dur: float, mood: str, work_dir: s
         tempo_hz = 1.85
         f1, f2, f3 = 220.00, 261.63, 329.63
 
-    # Scene-reactive harmonic progression: hook lift -> warm middle -> emotional resolution -> outro swell
     hook_end = min(3.5, voice_dur)
     mid_end = min(max(hook_end + 0.5, voice_dur * 0.65), voice_dur)
     fade_st = max(0.0, total_dur - 1.0)
@@ -279,16 +273,26 @@ def create_corner_badge_png(base_logo: Image.Image, work_dir: str) -> str:
     return out_badge
 
 
+def simplify_query_keyword(kw: str) -> str:
+    """Keeps concise, searchable animal terms so Pixabay returns relevant scenes."""
+    words = re.findall(r"[a-zA-Z]+", kw.lower())
+    stop = {"the", "a", "an", "in", "on", "at", "with", "and", "or", "of", "to", "into", "warm", "glow", "room", "floor"}
+    filtered = [w for w in words if w not in stop]
+    return " ".join(filtered[:3]) if filtered else "cute animal"
+
+
 def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 6) -> List[str]:
     """
-    Collects varied clips across multiple query angles and applies subtle zoom/pan
-    so scenes feel dynamic and tailored to US short-form viewers.
+    Fetches 1-2 distinct clips per keyword sequentially so story beats flow
+    naturally without repeating one single keyword's footage across the whole video.
     """
     api_key = os.environ.get("PIXABAY_API_KEY", "").strip()
-    base_kws = [k.strip() for k in keywords.split(",") if k.strip()]
-    kw_list = base_kws + [
-        "cute animal reaction", "puppy kitten bonding", "playful pet", "wildlife nature close up"
-    ]
+    raw_kws = [simplify_query_keyword(k) for k in keywords.split(",") if k.strip()]
+    dedup_kws = []
+    for k in raw_kws + ["cute puppy", "cute kitten", "friendly pets", "happy dog cat"]:
+        if k and k not in dedup_kws:
+            dedup_kws.append(k)
+
     downloaded = []
     seen_ids = set()
 
@@ -299,9 +303,11 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 6) ->
     ]
 
     if api_key:
-        for kw in kw_list:
+        per_kw_target = 2
+        for kw in dedup_kws:
             if len(downloaded) >= needed:
                 break
+            got_for_kw = 0
             try:
                 url = (
                     f"https://pixabay.com/api/videos/?key={api_key}"
@@ -309,7 +315,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 6) ->
                 )
                 hits = requests.get(url, timeout=20).json().get("hits", [])
                 for h in hits:
-                    if len(downloaded) >= needed:
+                    if len(downloaded) >= needed or got_for_kw >= per_kw_target:
                         break
                     vid_id = h.get("id")
                     if vid_id in seen_ids:
@@ -344,6 +350,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 6) ->
                         os.remove(raw_p)
                     downloaded.append(norm_p)
                     seen_ids.add(vid_id)
+                    got_for_kw += 1
                     gc.collect()
             except Exception:
                 continue
@@ -447,9 +454,6 @@ def build_subtitle_track(segs: List[Dict], voice_dur: float, work_dir: str) -> s
 
 
 def build_logo_only_outro_clip(base_logo: Image.Image, out_mp4: str, work_dir: str):
-    """
-    Outro featuring ONLY the brand logo artwork (no text or subtitles).
-    """
     png_p = os.path.join(work_dir, "outro_logo.png")
     bg = Image.new("RGBA", (VIDEO_WIDTH, VIDEO_HEIGHT), (10, 22, 42, 255))
 
