@@ -1,5 +1,6 @@
 import os
 import json
+import html
 from datetime import datetime, timezone
 import requests
 import gspread
@@ -20,7 +21,9 @@ GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.1-flash-
 
 
 def get_spreadsheet():
-    creds = ServiceCredentials.from_service_account_info(
+    if not GOOGLE_CREDS_JSON or not SHEET_ID:
+        raise RuntimeError("GOOGLE_CREDENTIALS or SHEET_ID is missing.")
+    creds = Credentials.from_service_account_info(
         json.loads(GOOGLE_CREDS_JSON),
         scopes=["https://www.googleapis.com/auth/spreadsheets", "https://www.googleapis.com/auth/drive"]
     )
@@ -44,7 +47,7 @@ def draft_human_reply(platform: str, comment_text: str) -> dict:
         return {"should_reply": True, "reply": "Thank you so much for watching and sharing the love! 🐾💛"}
 
     prompt = (
-        "You manage 'Furora Haven' social media accounts (animal moments, heartwarming & fun pet videos).\n"
+        "You manage 'Furora Haven' social media accounts (heartwarming & fun animal moments for US, Canada, and Europe).\n"
         f"Platform: {platform}\nIncoming Comment: {comment_text}\n\n"
         "Decide if this comment is safe and friendly to reply to (ignore spam, links, hate, or sensitive topics).\n"
         "If safe, write a warm, short, natural human-like reply (1 sentence, max 18 words, genuine tone, no robotic templates).\n"
@@ -56,8 +59,14 @@ def draft_human_reply(platform: str, comment_text: str) -> dict:
             res = requests.post(url, json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=20)
             if res.status_code != 200:
                 continue
-            txt = res.json()["candidates"][0]["content"]["parts"][0]["text"].replace("```json", "").replace("```", "").strip()
-            return json.loads(txt)
+            parts = res.json().get("candidates", [{}])[0].get("content", {}).get("parts", [])
+            txt = "".join(p.get("text", "") for p in parts if not p.get("thought")).replace("```json", "").replace("```", "").strip()
+            parsed = json.loads(txt)
+            if isinstance(parsed, dict):
+                return {
+                    "should_reply": bool(parsed.get("should_reply", True)),
+                    "reply": str(parsed.get("reply", "")).strip()
+                }
         except Exception:
             continue
     return {"should_reply": True, "reply": "So glad this brought a smile to your day! 🐾"}
@@ -66,33 +75,44 @@ def draft_human_reply(platform: str, comment_text: str) -> dict:
 def process_facebook_comments(analytics_ws):
     if not FB_PAGE_ID or not FB_PAGE_ACCESS_TOKEN:
         return
-    posts = requests.get(
-        f"https://graph.facebook.com/v21.0/{FB_PAGE_ID}/posts",
-        params={"fields": "id,message,comments.limit(5){id,message,from,can_reply_privately}", "limit": 5, "access_token": FB_PAGE_ACCESS_TOKEN},
-        timeout=25
-    ).json().get("data", [])
+    try:
+        resp = requests.get(
+            f"https://graph.facebook.com/v21.0/{FB_PAGE_ID}/posts",
+            params={"fields": "id,message,comments.limit(5){id,message,from}", "limit": 5, "access_token": FB_PAGE_ACCESS_TOKEN},
+            timeout=25
+        )
+        if resp.status_code != 200:
+            print(f"FB posts fetch failed ({resp.status_code}): {resp.text[:300]}")
+            return
+        posts = resp.json().get("data", [])
+    except Exception as e:
+        print(f"FB engagement error: {e}")
+        return
 
-    existing_notes = "\n".join(analytics_ws.col_values(8)[-40:])
+    existing_notes = "\n".join(analytics_ws.col_values(8)[-60:])
 
     for post in posts:
         for c in post.get("comments", {}).get("data", []):
-            cid = c.get("id", "")
-            msg = c.get("message", "").strip()
-            author = c.get("from", {}).get("name", "Viewer")
-            if not msg or cid in existing_notes or author == "Furora Haven":
+            cid = str(c.get("id", "")).strip()
+            msg = str(c.get("message", "")).strip()
+            author = str((c.get("from") or {}).get("name", "Viewer")).strip()
+            if not cid or not msg or f"[{cid}]" in existing_notes or author.lower() == "furora haven":
                 continue
 
             decision = draft_human_reply("Facebook", msg)
             status = "SKIPPED_SAFE"
             reply_txt = ""
             if decision.get("should_reply") and decision.get("reply"):
-                reply_txt = decision["reply"].strip()
-                r = requests.post(
-                    f"https://graph.facebook.com/v21.0/{cid}/comments",
-                    data={"message": reply_txt, "access_token": FB_PAGE_ACCESS_TOKEN},
-                    timeout=20
-                )
-                status = "REPLIED" if r.status_code == 200 else "FAILED"
+                reply_txt = decision["reply"]
+                try:
+                    r = requests.post(
+                        f"https://graph.facebook.com/v21.0/{cid}/comments",
+                        data={"message": reply_txt, "access_token": FB_PAGE_ACCESS_TOKEN},
+                        timeout=20
+                    )
+                    status = "REPLIED" if r.status_code == 200 else "FAILED"
+                except Exception:
+                    status = "FAILED"
 
             now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
             analytics_ws.append_row([
@@ -100,44 +120,56 @@ def process_facebook_comments(analytics_ws):
                 "Active Engagement", "Comment Tracked", "14:00-22:30 UTC",
                 f"[{cid}] {author}: {msg}", status, f"Reply: {reply_txt}"
             ])
+            existing_notes += f"\n[{cid}]"
             send_telegram(
                 f"💬 <b>New Facebook Comment (Furora Haven)</b>\n"
-                f"👤 <b>From:</b> {author}\n"
-                f"🗨️ <b>Comment:</b> {msg}\n"
-                f"🤖 <b>Action ({status}):</b> {reply_txt or 'Held for manual review'}"
+                f"👤 <b>From:</b> {html.escape(author)}\n"
+                f"🗨️ <b>Comment:</b> {html.escape(msg)}\n"
+                f"🤖 <b>Action ({html.escape(status)}):</b> {html.escape(reply_txt or 'Held for manual review')}"
             )
 
 
 def process_instagram_comments(analytics_ws):
     if not IG_USER_ID or not IG_ACCESS_TOKEN:
         return
-    media_list = requests.get(
-        f"https://graph.facebook.com/v21.0/{IG_USER_ID}/media",
-        params={"fields": "id,caption,comments.limit(5){id,text,username}", "limit": 5, "access_token": IG_ACCESS_TOKEN},
-        timeout=25
-    ).json().get("data", [])
+    try:
+        resp = requests.get(
+            f"https://graph.facebook.com/v21.0/{IG_USER_ID}/media",
+            params={"fields": "id,caption,comments.limit(5){id,text,username}", "limit": 5, "access_token": IG_ACCESS_TOKEN},
+            timeout=25
+        )
+        if resp.status_code != 200:
+            print(f"IG media fetch failed ({resp.status_code}): {resp.text[:300]}")
+            return
+        media_list = resp.json().get("data", [])
+    except Exception as e:
+        print(f"IG engagement error: {e}")
+        return
 
-    existing_notes = "\n".join(analytics_ws.col_values(8)[-40:])
+    existing_notes = "\n".join(analytics_ws.col_values(8)[-60:])
 
     for m in media_list:
         for c in m.get("comments", {}).get("data", []):
-            cid = c.get("id", "")
-            msg = c.get("text", "").strip()
-            user = c.get("username", "user")
-            if not msg or cid in existing_notes or user == "furora.haven":
+            cid = str(c.get("id", "")).strip()
+            msg = str(c.get("text", "")).strip()
+            user = str(c.get("username", "user")).strip()
+            if not cid or not msg or f"[{cid}]" in existing_notes or user.lower() == "furora.haven":
                 continue
 
             decision = draft_human_reply("Instagram", msg)
             status = "SKIPPED_SAFE"
             reply_txt = ""
             if decision.get("should_reply") and decision.get("reply"):
-                reply_txt = decision["reply"].strip()
-                r = requests.post(
-                    f"https://graph.facebook.com/v21.0/{cid}/replies",
-                    data={"message": reply_txt, "access_token": IG_ACCESS_TOKEN},
-                    timeout=20
-                )
-                status = "REPLIED" if r.status_code == 200 else "FAILED"
+                reply_txt = decision["reply"]
+                try:
+                    r = requests.post(
+                        f"https://graph.facebook.com/v21.0/{cid}/replies",
+                        data={"message": reply_txt, "access_token": IG_ACCESS_TOKEN},
+                        timeout=20
+                    )
+                    status = "REPLIED" if r.status_code == 200 else "FAILED"
+                except Exception:
+                    status = "FAILED"
 
             now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
             analytics_ws.append_row([
@@ -145,11 +177,12 @@ def process_instagram_comments(analytics_ws):
                 "Active Engagement", "Comment Tracked", "14:00-22:30 UTC",
                 f"[{cid}] @{user}: {msg}", status, f"Reply: {reply_txt}"
             ])
+            existing_notes += f"\n[{cid}]"
             send_telegram(
                 f"📸 <b>New Instagram Comment (Furora Haven)</b>\n"
-                f"👤 <b>From:</b> @{user}\n"
-                f"🗨️ <b>Comment:</b> {msg}\n"
-                f"🤖 <b>Action ({status}):</b> {reply_txt or 'Held for manual review'}"
+                f"👤 <b>From:</b> @{html.escape(user)}\n"
+                f"🗨️ <b>Comment:</b> {html.escape(msg)}\n"
+                f"🤖 <b>Action ({html.escape(status)}):</b> {html.escape(reply_txt or 'Held for manual review')}"
             )
 
 
