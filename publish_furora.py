@@ -27,13 +27,15 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN")
-GITHUB_REPO = os.environ.get("GITHUB_REPOSITORY", "YOUR_GITHUB_USERNAME/furora-haven-bot")
+GITHUB_REPO = os.environ.get("GITHUB_REPOSITORY", "motiurinfofurora/furora-haven-bot")
 FORCE_ROW = os.environ.get("FORCE_ROW", "").strip()
 
 GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.1-flash-lite"]
 
 
 def get_spreadsheet():
+    if not GOOGLE_CREDS_JSON or not SHEET_ID:
+        raise RuntimeError("GOOGLE_CREDENTIALS or SHEET_ID is missing.")
     creds = ServiceCredentials.from_service_account_info(
         json.loads(GOOGLE_CREDS_JSON),
         scopes=["https://www.googleapis.com/auth/spreadsheets", "https://www.googleapis.com/auth/drive"]
@@ -68,23 +70,40 @@ def update_cells(ws, row_num, hmap, updates):
         ws.update_cells(cells)
 
 
-def generate_platform_metadata(raw_title, script_text):
+def should_disclose_ai(disclosure_flag: str, topic: str, mood: str) -> bool:
+    """
+    Only enables synthetic/AI disclosure when explicitly flagged or when story/mood
+    involves AI-generated scenes/audio, avoiding unnecessary labels on authentic clips.
+    """
+    flag = (disclosure_flag or "").strip().upper()
+    if flag in {"NONE", "OFF", "NO", "FALSE", "ORGANIC"}:
+        return False
+    if flag in {"SYNTHETIC", "AI_GENERATED", "FORCE_AI", "TRUE"}:
+        return True
+    combined = f"{topic} {mood}".lower()
+    return any(term in combined for term in ("ai-generated", "synthetic", "flow", "veo", "generated scene"))
+
+
+def generate_platform_metadata(raw_title: str, script_text: str, disclose_ai: bool):
+    ai_line = "\n(Includes synthetic/AI-assisted visual or audio elements.)" if disclose_ai else ""
     fallback = {
         "yt_title": f"{raw_title[:85]} #Shorts",
-        "yt_desc": f"{raw_title}\n\nHeartwarming & playful animal moments from Furora Haven.\n(Created with AI-assisted storytelling tools)\n\n#Shorts #FuroraHaven #Animals #CutePets",
+        "yt_desc": f"{raw_title}\n\nHeartwarming & playful animal moments from Furora Haven.{ai_line}\n\n#Shorts #FuroraHaven #Animals #CutePets",
         "yt_tags": ["Furora Haven", "cute animals", "heartwarming animals", "pet moments", "animal shorts"],
-        "fb_caption": f"{raw_title} 🐾\n\nFollow Furora Haven for daily heartwarming moments!\n#FuroraHaven #CuteAnimals #Heartwarming #PetLovers",
-        "ig_caption": f"{raw_title} 🐾✨\n\n#FuroraHaven #AnimalLovers #CutePets #Reels #Heartwarming",
+        "fb_caption": f"{raw_title} 🐾\n\nDaily heartwarming & playful animal moments from Furora Haven.{ai_line}\n#FuroraHaven #CuteAnimals #Heartwarming #PetLovers",
+        "ig_caption": f"{raw_title} 🐾✨{ai_line}\n\n#FuroraHaven #AnimalLovers #CutePets #Reels #Heartwarming",
         "tt_title": f"{raw_title[:90]} #FuroraHaven #CuteAnimals #PetsOfTikTok"
     }
     if not GEMINI_API_KEY:
         return fallback
 
     prompt = (
-        "Generate platform-distinct, non-spammy, high-retention metadata for 'Furora Haven' targeting US, Canada, and Europe.\n"
+        "Generate platform-distinct, natural, non-spammy metadata for 'Furora Haven' targeting US, Canada, and Europe.\n"
         f"Title: {raw_title}\nScript: {script_text}\n"
-        "Return ONLY valid JSON with keys: yt_title (<=85 chars + #Shorts), yt_desc, yt_tags (list of 10 strings), "
-        "fb_caption (distinct phrasing + 4 hashtags), ig_caption (distinct phrasing + 5 hashtags), tt_title (<=100 chars with 3 hashtags)."
+        f"Synthetic/AI disclosure active: {str(disclose_ai).lower()}\n"
+        "Avoid repetitive clickbait or excessive hashtags. "
+        "Return ONLY valid JSON with keys: yt_title (<=85 chars + #Shorts), yt_desc, yt_tags (list of 8-10 strings), "
+        "fb_caption (distinct phrasing + 3-4 hashtags), ig_caption (distinct phrasing + 4-5 hashtags), tt_title (<=100 chars with 3 hashtags)."
     )
     for model in GEMINI_MODELS:
         try:
@@ -92,12 +111,16 @@ def generate_platform_metadata(raw_title, script_text):
             res = requests.post(url, json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=25)
             if res.status_code != 200:
                 continue
-            txt = res.json()["candidates"][0]["content"]["parts"][0]["text"].replace("```json", "").replace("```", "").strip()
+            parts = res.json().get("candidates", [{}])[0].get("content", {}).get("parts", [])
+            txt = "".join(p.get("text", "") for p in parts if not p.get("thought")).replace("```json", "").replace("```", "").strip()
             data = json.loads(txt)
+            yt_desc = str(data.get("yt_desc", fallback["yt_desc"]))
+            if disclose_ai and "synthetic" not in yt_desc.lower() and "ai-assisted" not in yt_desc.lower():
+                yt_desc = f"{yt_desc}\n{ai_line.strip()}"
             return {
                 "yt_title": str(data.get("yt_title", fallback["yt_title"]))[:95],
-                "yt_desc": str(data.get("yt_desc", fallback["yt_desc"]))[:4500],
-                "yt_tags": list(data.get("yt_tags", fallback["yt_tags"]))[:12],
+                "yt_desc": yt_desc[:4500],
+                "yt_tags": [str(t).strip() for t in data.get("yt_tags", fallback["yt_tags"]) if str(t).strip()][:10],
                 "fb_caption": str(data.get("fb_caption", fallback["fb_caption"]))[:2000],
                 "ig_caption": str(data.get("ig_caption", fallback["ig_caption"]))[:2000],
                 "tt_title": str(data.get("tt_title", fallback["tt_title"]))[:140],
@@ -108,7 +131,6 @@ def generate_platform_metadata(raw_title, script_text):
 
 
 def create_unique_platform_variant(master_mp4: str, platform_tag: str, out_mp4: str):
-    """Lightweight re-mux/micro-gamma adjustment so each platform gets a unique file signature without crashing runner."""
     gamma_map = {"yt": "1.00", "fb": "1.01", "ig": "0.99", "tt": "1.01"}
     g = gamma_map.get(platform_tag, "1.00")
     subprocess.run(
@@ -121,7 +143,7 @@ def create_unique_platform_variant(master_mp4: str, platform_tag: str, out_mp4: 
     )
 
 
-def publish_youtube(video_path: str, meta: dict) -> str:
+def publish_youtube(video_path: str, meta: dict, disclose_ai: bool) -> str:
     if not YOUTUBE_OAUTH_TOKEN:
         raise ValueError("YOUTUBE_OAUTH_TOKEN missing.")
     creds = UserCredentials.from_authorized_user_info(json.loads(YOUTUBE_OAUTH_TOKEN))
@@ -134,12 +156,12 @@ def publish_youtube(video_path: str, meta: dict) -> str:
             "title": meta["yt_title"],
             "description": meta["yt_desc"],
             "tags": meta["yt_tags"],
-            "categoryId": "15"  # Pets & Animals
+            "categoryId": "15"
         },
         "status": {
             "privacyStatus": "public",
             "selfDeclaredMadeForKids": False,
-            "containsSyntheticMedia": True
+            "containsSyntheticMedia": bool(disclose_ai)
         }
     }
     media = MediaFileUpload(video_path, mimetype="video/mp4", resumable=True)
@@ -155,7 +177,9 @@ def publish_facebook(video_path: str, meta: dict) -> str:
         raise ValueError("FB_PAGE_ID or FB_PAGE_ACCESS_TOKEN missing.")
     base = f"https://graph.facebook.com/v21.0/{FB_PAGE_ID}/video_reels"
     init = requests.post(base, data={"upload_phase": "start", "access_token": FB_PAGE_ACCESS_TOKEN}, timeout=30).json()
-    vid_id = init["video_id"]
+    vid_id = init.get("video_id")
+    if not vid_id or not init.get("upload_url"):
+        raise RuntimeError(f"FB reel init error: {init}")
     with open(video_path, "rb") as f:
         requests.post(
             init["upload_url"],
@@ -209,7 +233,7 @@ def publish_instagram(public_video_url: str, meta: dict) -> str:
     return f"https://www.instagram.com/reel/{media_id}/"
 
 
-def publish_tiktok(video_path: str, meta: dict) -> str:
+def publish_tiktok(video_path: str, meta: dict, disclose_ai: bool) -> str:
     if not TIKTOK_ACCESS_TOKEN:
         return "SKIPPED_NO_TIKTOK_TOKEN"
     fsize = os.path.getsize(video_path)
@@ -223,7 +247,7 @@ def publish_tiktok(video_path: str, meta: dict) -> str:
                 "disable_duet": False,
                 "disable_comment": False,
                 "disable_stitch": False,
-                "is_aigc": True
+                "is_aigc": bool(disclose_ai)
             },
             "source_info": {
                 "source": "FILE_UPLOAD",
@@ -324,8 +348,13 @@ def main():
 
         raw_title = get_val(r, hmap, "Shorts Title")
         script_text = get_val(r, hmap, "Voiceover Script")
+        topic_text = get_val(r, hmap, "Story Topic")
+        mood_text = get_val(r, hmap, "Content Mood")
+        disclosure_flag = get_val(r, hmap, "AI Disclosure")
         release_id = get_val(r, hmap, "Release ID")
-        meta = generate_platform_metadata(raw_title, script_text)
+
+        disclose_ai = should_disclose_ai(disclosure_flag, topic_text, mood_text)
+        meta = generate_platform_metadata(raw_title, script_text, disclose_ai)
 
         master_file = "master_fh.mp4"
         with requests.get(video_url, stream=True, timeout=120) as resp:
@@ -335,7 +364,6 @@ def main():
                     f.write(ch)
 
         try:
-            # Staggered step-by-step publishing (one platform per run if stagger > 0, unless forced)
             yt_st = get_val(r, hmap, "YouTube Status")
             fb_st = get_val(r, hmap, "Facebook Status")
             ig_st = get_val(r, hmap, "Instagram Status")
@@ -346,7 +374,7 @@ def main():
             if yt_st != "PUBLISHED":
                 v_yt = "yt_var.mp4"
                 create_unique_platform_variant(master_file, "yt", v_yt)
-                yt_url = publish_youtube(v_yt, meta)
+                yt_url = publish_youtube(v_yt, meta, disclose_ai)
                 os.remove(v_yt)
                 update_cells(ws, row_num, hmap, {
                     "YouTube Status": "PUBLISHED",
@@ -388,7 +416,7 @@ def main():
             if tt_st != "PUBLISHED":
                 v_tt = "tt_var.mp4"
                 create_unique_platform_variant(master_file, "tt", v_tt)
-                tt_url = publish_tiktok(v_tt, meta)
+                tt_url = publish_tiktok(v_tt, meta, disclose_ai)
                 os.remove(v_tt)
                 delete_release(release_id)
                 update_cells(ws, row_num, hmap, {
