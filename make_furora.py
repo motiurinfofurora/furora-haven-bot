@@ -1,0 +1,583 @@
+import os
+import re
+import gc
+import json
+import math
+import time
+import asyncio
+import tempfile
+import subprocess
+from typing import List, Dict, Optional, Tuple
+
+import requests
+import gspread
+from google.oauth2.service_account import Credentials
+import edge_tts
+from PIL import Image, ImageDraw, ImageFont
+
+VOICE_NAME = os.environ.get("FURORA_VOICE", "en-US-AriaNeural")
+GITHUB_REPO = os.environ.get("GITHUB_REPOSITORY", "YOUR_GITHUB_USERNAME/furora-haven-bot")
+SHEET_NAME = "Furora_Queue"
+BGM_FILE = "bgm.mp3"
+LOGO_FILE = "logo.png"
+
+BGM_VOICE_VOLUME = 0.08
+BGM_OUTRO_VOLUME = 0.13
+
+VIDEO_WIDTH = 1080
+VIDEO_HEIGHT = 1920
+FPS = 30
+OUTRO_DURATION = 3.2
+COVER_DURATION = 0.25
+
+BANNED_UNSAFE_WORDS = {
+    "blood", "bleeding", "dead", "death", "kill", "killing", "abuse", "torture",
+    "trap", "trapped", "injured", "wound", "fire", "wildfire", "fight", "attack",
+    "venom", "snake", "spider", "gun", "weapon", "cruel", "starving", "skeleton"
+}
+
+LATIN_FONT_PATHS = [
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+]
+
+
+def find_font(size: int) -> ImageFont.FreeTypeFont:
+    for p in LATIN_FONT_PATHS:
+        if os.path.exists(p):
+            try:
+                return ImageFont.truetype(p, size)
+            except Exception:
+                pass
+    return ImageFont.load_default()
+
+
+def get_google_sheet():
+    creds_json = os.environ.get("GOOGLE_CREDENTIALS", "").strip()
+    sheet_id = os.environ.get("SHEET_ID", "").strip()
+    if not creds_json or not sheet_id:
+        raise RuntimeError("GOOGLE_CREDENTIALS or SHEET_ID is missing.")
+    creds = Credentials.from_service_account_info(
+        json.loads(creds_json),
+        scopes=["https://www.googleapis.com/auth/spreadsheets", "https://www.googleapis.com/auth/drive"],
+    )
+    return gspread.authorize(creds).open_by_key(sheet_id).worksheet(SHEET_NAME)
+
+
+def enforce_content_safety(title: str, script: str, keywords: str) -> Tuple[str, str, str]:
+    combined = f"{title} {script} {keywords}".lower()
+    for bad in BANNED_UNSAFE_WORDS:
+        if re.search(rf"\b{re.escape(bad)}\b", combined):
+            raise ValueError(f"Safety Gate Blocked unsafe term '{bad}' to prevent channel rejection.")
+    clean_script = re.sub(r"\[[^\]]*\]|\([^\)]*\)", " ", script)
+    clean_script = re.sub(r"\s+", " ", clean_script).strip()
+    return title.strip(), clean_script, keywords.strip()
+
+
+def split_clauses_english(script: str) -> List[Dict]:
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", script) if s.strip()]
+    if not sentences:
+        sentences = [script]
+    clauses = []
+    for s_idx, sent in enumerate(sentences):
+        parts = [p.strip() for p in re.split(r"(?<=[,;:])\s+", sent) if p.strip()]
+        for c_idx, txt in enumerate(parts):
+            clauses.append({
+                "text": txt,
+                "is_hook": (s_idx == 0 and c_idx == 0),
+                "is_end": (c_idx == len(parts) - 1),
+            })
+    return clauses
+
+
+async def _tts_phrase(text: str, out_mp3: str, rate: str, pitch: str):
+    comm = edge_tts.Communicate(text=text, voice=VOICE_NAME, rate=rate, pitch=pitch)
+    await comm.save(out_mp3)
+
+
+def generate_english_voiceover(script: str, work_dir: str) -> Tuple[str, List[Dict]]:
+    clauses = split_clauses_english(script)
+    seg_files = []
+    subtitle_segs = []
+    t_cursor = 0.0
+
+    for idx, cl in enumerate(clauses):
+        txt = cl["text"]
+        rate = "+2%" if cl["is_hook"] else "-3%"
+        pitch = "+2Hz" if cl["is_hook"] else "+0Hz"
+        pause = 0.34 if cl["is_end"] else 0.14
+
+        raw_mp3 = os.path.join(work_dir, f"vo_{idx}.mp3")
+        wav_seg = os.path.join(work_dir, f"vo_{idx}.wav")
+        asyncio.run(_tts_phrase(txt, raw_mp3, rate, pitch))
+
+        subprocess.run(
+            ["ffmpeg", "-y", "-threads", "2", "-i", raw_mp3, "-ar", "44100", "-ac", "2", wav_seg],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+        if os.path.exists(raw_mp3):
+            os.remove(raw_mp3)
+
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", wav_seg],
+            capture_output=True, text=True, check=True
+        )
+        dur = float(probe.stdout.strip())
+        seg_files.append(wav_seg)
+
+        words = txt.split()
+        chunks = [" ".join(words[i:i + 5]) for i in range(0, len(words), 5)] or [txt]
+        total_chars = sum(len(c) for c in chunks) or 1
+        local_t = t_cursor
+        for c_i, ch in enumerate(chunks):
+            c_dur = dur * (len(ch) / total_chars)
+            subtitle_segs.append({
+                "text": ch,
+                "start": local_t,
+                "end": local_t + c_dur + (pause if c_i == len(chunks) - 1 else 0.0),
+                "is_hook": cl["is_hook"] and c_i == 0
+            })
+            local_t += c_dur
+
+        t_cursor += dur
+        if pause > 0:
+            sil = os.path.join(work_dir, f"sil_{idx}.wav")
+            subprocess.run(
+                ["ffmpeg", "-y", "-threads", "2", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", f"{pause:.2f}", sil],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            )
+            seg_files.append(sil)
+            t_cursor += pause
+
+    concat_txt = os.path.join(work_dir, "vo_list.txt")
+    with open(concat_txt, "w", encoding="utf-8") as f:
+        for sf in seg_files:
+            f.write(f"file '{sf}'\n")
+
+    raw_wav = os.path.join(work_dir, "vo_raw.wav")
+    final_wav = os.path.join(work_dir, "vo_final.wav")
+    subprocess.run(
+        ["ffmpeg", "-y", "-threads", "2", "-f", "concat", "-safe", "0", "-i", concat_txt, "-c", "copy", raw_wav],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-threads", "2", "-i", raw_wav,
+            "-af", "highpass=f=80,acompressor=threshold=-18dB:ratio=2.3:attack=6:release=80,loudnorm=I=-15:TP=-1.5:LRA=11",
+            "-ar", "44100", "-ac", "2", final_wav
+        ],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    for sf in seg_files:
+        if os.path.exists(sf):
+            os.remove(sf)
+    if os.path.exists(raw_wav):
+        os.remove(raw_wav)
+    return final_wav, subtitle_segs
+
+
+def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 4) -> List[str]:
+    api_key = os.environ.get("PIXABAY_API_KEY", "").strip()
+    kw_list = [k.strip() for k in keywords.split(",") if k.strip()] + ["cute puppy playing", "happy kitten", "cute wildlife nature"]
+    downloaded = []
+    seen_ids = set()
+
+    if api_key:
+        for kw in kw_list:
+            if len(downloaded) >= needed:
+                break
+            try:
+                url = (
+                    f"https://pixabay.com/api/videos/?key={api_key}"
+                    f"&q={requests.utils.quote(kw)}&order=popular&per_page=8&safesearch=true"
+                )
+                hits = requests.get(url, timeout=20).json().get("hits", [])
+                for h in hits:
+                    if len(downloaded) >= needed:
+                        break
+                    vid_id = h.get("id")
+                    if vid_id in seen_ids:
+                        continue
+                    tags = str(h.get("tags", "")).lower()
+                    if any(b in tags for b in BANNED_UNSAFE_WORDS):
+                        continue
+                    vids = h.get("videos", {})
+                    vinfo = vids.get("medium") or vids.get("small")
+                    if not vinfo or not vinfo.get("url"):
+                        continue
+
+                    raw_p = os.path.join(work_dir, f"raw_clip_{len(downloaded)}.mp4")
+                    norm_p = os.path.join(work_dir, f"clip_{len(downloaded)}.mp4")
+                    data = requests.get(vinfo["url"], timeout=45).content
+                    with open(raw_p, "wb") as f:
+                        f.write(data)
+                    del data
+
+                    subprocess.run(
+                        [
+                            "ffmpeg", "-y", "-threads", "2", "-i", raw_p,
+                            "-vf", f"scale={VIDEO_WIDTH}:{VIDEO_HEIGHT}:force_original_aspect_ratio=increase,crop={VIDEO_WIDTH}:{VIDEO_HEIGHT},eq=contrast=1.04:saturation=1.06",
+                            "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-r", str(FPS),
+                            "-t", "7", norm_p
+                        ],
+                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                    )
+                    if os.path.exists(raw_p):
+                        os.remove(raw_p)
+                    downloaded.append(norm_p)
+                    seen_ids.add(vid_id)
+                    gc.collect()
+            except Exception:
+                continue
+
+    # Fallback warm motion card if Pixabay returns fewer clips
+    while len(downloaded) < 2:
+        idx = len(downloaded)
+        card_png = os.path.join(work_dir, f"fallback_card_{idx}.png")
+        card_mp4 = os.path.join(work_dir, f"clip_{idx}.mp4")
+        img = Image.new("RGB", (VIDEO_WIDTH, VIDEO_HEIGHT), (24, 48, 38))
+        draw = ImageDraw.Draw(img)
+        fnt = find_font(56)
+        draw.text((140, 880), "Furora Haven • Heartwarming Moments", font=fnt, fill=(250, 204, 21))
+        img.save(card_png, "PNG")
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-threads", "2", "-loop", "1", "-t", "7", "-i", card_png,
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-r", str(FPS), card_mp4
+            ],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+        os.remove(card_png)
+        downloaded.append(card_mp4)
+
+    return downloaded
+
+
+def create_subtitle_png(text: str, is_hook: bool, out_png: str):
+    w, h = 980, 240
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    fnt = find_font(56 if is_hook else 50)
+
+    words = text.split()
+    lines = []
+    cur = []
+    for wd in words:
+        test = " ".join(cur + [wd])
+        bbox = draw.textbbox((0, 0), test, font=fnt)
+        if cur and (bbox[2] - bbox[0]) > 840:
+            lines.append(" ".join(cur))
+            cur = [wd]
+        else:
+            cur.append(wd)
+    if cur:
+        lines.append(" ".join(cur))
+    lines = lines[:2]
+
+    line_h = 68
+    total_h = len(lines) * line_h
+    y0 = (h - total_h) // 2
+
+    for i, ln in enumerate(lines):
+        bbox = draw.textbbox((0, 0), ln, font=fnt)
+        lw = bbox[2] - bbox[0]
+        lx = (w - lw) // 2
+        ly = y0 + i * line_h
+        fill = (250, 204, 21, 255) if is_hook else (255, 255, 255, 255)
+        draw.text((lx, ly), ln, font=fnt, fill=fill, stroke_width=4, stroke_fill=(0, 0, 0, 240))
+
+    img.save(out_png, "PNG")
+
+
+def build_subtitle_track(segs: List[Dict], voice_dur: float, work_dir: str) -> str:
+    sub_dir = os.path.join(work_dir, "subs")
+    os.makedirs(sub_dir, exist_ok=True)
+    blank = os.path.join(sub_dir, "blank.png")
+    Image.new("RGBA", (980, 240), (0, 0, 0, 0)).save(blank, "PNG")
+
+    entries = []
+    cursor = 0.0
+    for idx, s in enumerate(segs):
+        st, en = s["start"], min(s["end"], voice_dur)
+        if st >= voice_dur or en <= st:
+            continue
+        if st > cursor + 0.02:
+            entries.append((blank, st - cursor))
+        sp = os.path.join(sub_dir, f"s_{idx}.png")
+        create_subtitle_png(s["text"], s["is_hook"], sp)
+        entries.append((sp, en - st))
+        cursor = en
+    if cursor < voice_dur:
+        entries.append((blank, voice_dur - cursor))
+    if not entries:
+        entries.append((blank, voice_dur))
+
+    list_txt = os.path.join(sub_dir, "list.txt")
+    with open(list_txt, "w", encoding="utf-8") as f:
+        for p, d in entries:
+            f.write(f"file '{p}'\nduration {d:.3f}\n")
+        f.write(f"file '{entries[-1][0]}'\n")
+
+    out_mov = os.path.join(work_dir, "subs.mov")
+    subprocess.run(
+        ["ffmpeg", "-y", "-threads", "2", "-f", "concat", "-safe", "0", "-i", list_txt, "-vf", "fps=15", "-c:v", "png", out_mov],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    return out_mov
+
+
+def build_outro_clip(out_mp4: str, work_dir: str):
+    png_p = os.path.join(work_dir, "outro.png")
+    img = Image.new("RGBA", (VIDEO_WIDTH, VIDEO_HEIGHT), (12, 34, 28, 255))
+    draw = ImageDraw.Draw(img)
+    draw.rounded_rectangle([40, 40, VIDEO_WIDTH - 40, VIDEO_HEIGHT - 40], radius=48, outline=(250, 204, 21, 180), width=4)
+
+    f_big = find_font(64)
+    f_sub = find_font(38)
+    t1 = "Furora Haven"
+    t2 = "Follow for daily heartwarming animal moments"
+    b1 = draw.textbbox((0, 0), t1, font=f_big)
+    b2 = draw.textbbox((0, 0), t2, font=f_sub)
+    draw.text(((VIDEO_WIDTH - (b1[2] - b1[0])) // 2, 820), t1, font=f_big, fill=(250, 204, 21, 255))
+    draw.text(((VIDEO_WIDTH - (b2[2] - b2[0])) // 2, 920), t2, font=f_sub, fill=(255, 255, 255, 240))
+    img.convert("RGB").save(png_p, "PNG")
+
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-threads", "2", "-loop", "1", "-t", str(OUTRO_DURATION), "-i", png_p,
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-r", str(FPS), out_mp4
+        ],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    os.remove(png_p)
+
+
+def create_thumbnail(title: str, first_clip: str, out_jpg: str, work_dir: str):
+    frame_p = os.path.join(work_dir, "thumb_raw.png")
+    subprocess.run(
+        ["ffmpeg", "-y", "-threads", "2", "-i", first_clip, "-ss", "00:00:00.5", "-vframes", "1", frame_p],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    bg = Image.open(frame_p).convert("RGBA")
+    os.remove(frame_p)
+
+    ov = Image.new("RGBA", (VIDEO_WIDTH, VIDEO_HEIGHT), (0, 0, 0, 95))
+    canvas = Image.alpha_composite(bg, ov)
+    draw = ImageDraw.Draw(canvas)
+    fnt = find_font(68)
+    clean_t = re.sub(r"#\w+", "", title).strip()[:55]
+    bbox = draw.textbbox((0, 0), clean_t, font=fnt)
+    lw = min(940, bbox[2] - bbox[0])
+    draw.text((max(70, (VIDEO_WIDTH - lw) // 2), 860), clean_t, font=fnt, fill=(250, 204, 21, 255), stroke_width=4, stroke_fill=(0, 0, 0, 255))
+    canvas.convert("RGB").save(out_jpg, "JPEG", quality=92)
+
+
+def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb_jpg: str, out_mp4: str, work_dir: str):
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", voice_wav],
+        capture_output=True, text=True, check=True
+    )
+    voice_dur = float(probe.stdout.strip())
+    total_dur = voice_dur + OUTRO_DURATION
+
+    sub_mov = build_subtitle_track(subs, voice_dur, work_dir)
+    outro_mp4 = os.path.join(work_dir, "outro.mp4")
+    build_outro_clip(outro_mp4, work_dir)
+
+    concat_list = os.path.join(work_dir, "clips_concat.txt")
+    loops_needed = max(1, math.ceil(voice_dur / 6.5))
+    with open(concat_list, "w", encoding="utf-8") as f:
+        for i in range(loops_needed):
+            f.write(f"file '{clips[i % len(clips)]}'\n")
+
+    stitched_mp4 = os.path.join(work_dir, "stitched.mp4")
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-threads", "2", "-f", "concat", "-safe", "0", "-i", concat_list,
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+            "-r", str(FPS), "-t", f"{voice_dur:.2f}", stitched_mp4
+        ],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+
+    inputs = [
+        "-i", stitched_mp4,
+        "-i", voice_wav,
+        "-i", sub_mov,
+        "-i", outro_mp4,
+        "-loop", "1", "-t", f"{COVER_DURATION:.2f}", "-i", thumb_jpg,
+    ]
+    bgm_idx = None
+    if os.path.exists(BGM_FILE):
+        inputs.extend(["-stream_loop", "-1", "-t", f"{total_dur:.2f}", "-i", BGM_FILE])
+        bgm_idx = 5
+
+    # Safe-zone subtitle placement (y=1240 avoids TikTok/Reels/Shorts bottom UI buttons)
+    filters = [
+        f"[0:v]tpad=stop_mode=clone:stop_duration={OUTRO_DURATION:.2f}[v0]",
+        f"[v0][2:v]overlay=(W-w)/2:1240:enable='between(t,0,{voice_dur:.2f})'[v1]",
+        f"[v1][3:v]overlay=0:0:enable='between(t,{voice_dur:.2f},{total_dur:.2f})'[v2]",
+        f"[4:v]scale={VIDEO_WIDTH}:{VIDEO_HEIGHT}[cov]",
+        f"[v2][cov]overlay=0:0:enable='between(t,0,{COVER_DURATION:.2f})'[v_out]",
+    ]
+
+    if bgm_idx is not None:
+        fade_st = max(0.0, OUTRO_DURATION - 1.0)
+        filters.extend([
+            f"[{bgm_idx}:a]atrim=0:{voice_dur:.2f},volume={BGM_VOICE_VOLUME}[b1]",
+            f"[{bgm_idx}:a]atrim={voice_dur:.2f}:{total_dur:.2f},asetpts=PTS-STARTPTS,volume={BGM_OUTRO_VOLUME},afade=t=out:st={fade_st:.2f}:d=1.0[b2]",
+            f"[b1][b2]concat=n=2:v=0:a=1[bgm]",
+            f"[1:a]apad=pad_dur={OUTRO_DURATION:.2f}[vpad]",
+            f"[vpad][bgm]amix=inputs=2:duration=first:weights='1.0 1.0'[a_out]",
+        ])
+    else:
+        filters.append(f"[1:a]apad=pad_dur={OUTRO_DURATION:.2f}[a_out]")
+
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-threads", "2", *inputs,
+            "-filter_complex", ";".join(filters),
+            "-map", "[v_out]", "-map", "[a_out]",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k", "-r", str(FPS), "-t", f"{total_dur:.2f}", out_mp4
+        ],
+        check=True
+    )
+    gc.collect()
+
+
+def upload_release(video_path: str, thumb_path: str, row_num: int, title: str) -> Tuple[str, str]:
+    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    if not token:
+        raise RuntimeError("GITHUB_TOKEN missing.")
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
+    rel = requests.post(
+        f"https://api.github.com/repos/{GITHUB_REPO}/releases",
+        headers=headers,
+        json={"tag_name": f"furora-row-{row_num}-{int(time.time())}", "name": f"Furora Row {row_num}: {title[:55]}"},
+        timeout=30
+    )
+    rel.raise_for_status()
+    rdata = rel.json()
+    up_url = rdata["upload_url"].split("{")[0]
+
+    with open(video_path, "rb") as vf:
+        v_up = requests.post(
+            f"{up_url}?name={os.path.basename(video_path)}",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "video/mp4"},
+            data=vf, timeout=120
+        )
+    v_up.raise_for_status()
+
+    if os.path.exists(thumb_path):
+        with open(thumb_path, "rb") as tf:
+            requests.post(
+                f"{up_url}?name={os.path.basename(thumb_path)}",
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "image/jpeg"},
+                data=tf, timeout=60
+            ).raise_for_status()
+
+    return str(rdata["id"]), v_up.json()["browser_download_url"]
+
+
+def send_telegram_preview(video_path: str, thumb_path: str, row_num: int, title: str, mood: str) -> Tuple[str, str]:
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+    caption = (
+        f"🐾 <b>Furora Haven Video Ready!</b>\n\n"
+        f"📌 <b>Title:</b> {title}\n"
+        f"🎭 <b>Mood:</b> {mood}\n"
+        f"📊 <b>Row:</b> {row_num}\n\n"
+        f"• <b>Approve:</b> দৈনিক লিমিট ও পিক স্লট অনুযায়ী পাবলিশ হবে\n"
+        f"• <b>Force Now:</b> লিমিট ওভাররাইড করে ইনস্ট্যান্ট পাবলিশ হবে"
+    )
+    markup = json.dumps({
+        "inline_keyboard": [
+            [
+                {"text": "✅ Approve (Queue)", "callback_data": f"APPROVE_{row_num}"},
+                {"text": "⚡ Force Now", "callback_data": f"FORCE_{row_num}"}
+            ],
+            [
+                {"text": "⏰ Schedule", "callback_data": f"SCHEDULE_{row_num}"},
+                {"text": "🔄 Regen", "callback_data": f"REGEN_{row_num}"},
+                {"text": "❌ Reject", "callback_data": f"REJECT_{row_num}"}
+            ]
+        ]
+    })
+    files = {"video": open(video_path, "rb")}
+    if os.path.exists(thumb_path):
+        files["thumbnail"] = open(thumb_path, "rb")
+    try:
+        resp = requests.post(
+            f"https://api.telegram.org/bot{token}/sendVideo",
+            data={"chat_id": chat_id, "caption": caption, "parse_mode": "HTML", "reply_markup": markup},
+            files=files, timeout=120
+        ).json()
+    finally:
+        for f in files.values():
+            f.close()
+    if not resp.get("ok"):
+        raise RuntimeError(f"Telegram sendVideo failed: {resp}")
+    msg = resp["result"]
+    return str(msg.get("video", {}).get("file_id", "")), str(msg["message_id"])
+
+
+def main():
+    sheet = get_google_sheet()
+    headers = [str(h).strip() for h in sheet.row_values(1)]
+    col = {h: i + 1 for i, h in enumerate(headers)}
+    rows = sheet.get_all_values()
+
+    target_row = None
+    row_data = None
+    for idx in range(2, len(rows) + 1):
+        r = rows[idx - 1]
+        if len(r) >= col["Status"] and r[col["Status"] - 1].strip() == "SCRIPT_READY":
+            target_row = idx
+            row_data = r
+            break
+
+    if not target_row:
+        print("No SCRIPT_READY row found.")
+        return
+
+    sheet.update_cell(target_row, col["Status"], "PROCESSING")
+    sheet.update_cell(target_row, col["Video Status"], "GENERATING")
+
+    try:
+        raw_title = row_data[col["Shorts Title"] - 1].strip()
+        raw_script = row_data[col["Voiceover Script"] - 1].strip()
+        raw_kw = row_data[col["Pixabay Keywords"] - 1].strip()
+        mood = row_data[col["Content Mood"] - 1].strip() or "emotional_bond"
+
+        title, script, keywords = enforce_content_safety(raw_title, raw_script, raw_kw)
+
+        with tempfile.TemporaryDirectory() as work_dir:
+            mp4_out = os.path.join(work_dir, f"furora_row_{target_row}.mp4")
+            jpg_out = os.path.join(work_dir, f"thumb_row_{target_row}.jpg")
+
+            vo_wav, sub_segs = generate_english_voiceover(script, work_dir)
+            clips = download_safe_animal_clips(keywords, work_dir, needed=4)
+            create_thumbnail(title, clips[0], jpg_out, work_dir)
+            build_master_video(clips, vo_wav, sub_segs, jpg_out, mp4_out, work_dir)
+
+            rel_id, rel_url = upload_release(mp4_out, jpg_out, target_row, title)
+            tg_vid, tg_msg = send_telegram_preview(mp4_out, jpg_out, target_row, title, mood)
+
+            sheet.update_cell(target_row, col["Release ID"], rel_id)
+            sheet.update_cell(target_row, col["Video URL"], rel_url)
+            sheet.update_cell(target_row, col["Telegram Video File ID"], tg_vid)
+            sheet.update_cell(target_row, col["Telegram Message ID"], tg_msg)
+            sheet.update_cell(target_row, col["Video Status"], "COMPLETED")
+            sheet.update_cell(target_row, col["Status"], "PENDING_APPROVAL")
+            sheet.update_cell(target_row, col["Last Error"], "")
+            print(f"Row {target_row} generated successfully.")
+    except Exception as e:
+        sheet.update_cell(target_row, col["Status"], "ERROR")
+        sheet.update_cell(target_row, col["Video Status"], "FAILED")
+        sheet.update_cell(target_row, col["Last Error"], str(e)[:900])
+        raise
+
+
+if __name__ == "__main__":
+    main()
