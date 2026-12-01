@@ -4,10 +4,11 @@ import gc
 import json
 import math
 import time
+import html
 import asyncio
 import tempfile
 import subprocess
-from typing import List, Dict, Optional, Tuple
+from typing import List, Dict, Tuple
 
 import requests
 import gspread
@@ -16,10 +17,9 @@ import edge_tts
 from PIL import Image, ImageDraw, ImageFont
 
 VOICE_NAME = os.environ.get("FURORA_VOICE", "en-US-AriaNeural")
-GITHUB_REPO = os.environ.get("GITHUB_REPOSITORY", "YOUR_GITHUB_USERNAME/furora-haven-bot")
+GITHUB_REPO = os.environ.get("GITHUB_REPOSITORY", "motiurinfofurora/furora-haven-bot")
 SHEET_NAME = "Furora_Queue"
 BGM_FILE = "bgm.mp3"
-LOGO_FILE = "logo.png"
 
 BGM_VOICE_VOLUME = 0.08
 BGM_OUTRO_VOLUME = 0.13
@@ -50,6 +50,10 @@ def find_font(size: int) -> ImageFont.FreeTypeFont:
             except Exception:
                 pass
     return ImageFont.load_default()
+
+
+def escape_ff_path(p: str) -> str:
+    return os.path.abspath(p).replace("\\", "/").replace("'", "'\\''")
 
 
 def get_google_sheet():
@@ -122,7 +126,7 @@ def generate_english_voiceover(script: str, work_dir: str) -> Tuple[str, List[Di
             ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", wav_seg],
             capture_output=True, text=True, check=True
         )
-        dur = float(probe.stdout.strip())
+        dur = max(0.2, float(probe.stdout.strip()))
         seg_files.append(wav_seg)
 
         words = txt.split()
@@ -152,7 +156,7 @@ def generate_english_voiceover(script: str, work_dir: str) -> Tuple[str, List[Di
     concat_txt = os.path.join(work_dir, "vo_list.txt")
     with open(concat_txt, "w", encoding="utf-8") as f:
         for sf in seg_files:
-            f.write(f"file '{sf}'\n")
+            f.write(f"file '{escape_ff_path(sf)}'\n")
 
     raw_wav = os.path.join(work_dir, "vo_raw.wav")
     final_wav = os.path.join(work_dir, "vo_final.wav")
@@ -217,7 +221,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 4) ->
                         [
                             "ffmpeg", "-y", "-threads", "2", "-i", raw_p,
                             "-vf", f"scale={VIDEO_WIDTH}:{VIDEO_HEIGHT}:force_original_aspect_ratio=increase,crop={VIDEO_WIDTH}:{VIDEO_HEIGHT},eq=contrast=1.04:saturation=1.06",
-                            "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-r", str(FPS),
+                            "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-r", str(FPS),
                             "-t", "7", norm_p
                         ],
                         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
@@ -230,15 +234,14 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 4) ->
             except Exception:
                 continue
 
-    # Fallback warm motion card if Pixabay returns fewer clips
     while len(downloaded) < 2:
         idx = len(downloaded)
         card_png = os.path.join(work_dir, f"fallback_card_{idx}.png")
         card_mp4 = os.path.join(work_dir, f"clip_{idx}.mp4")
         img = Image.new("RGB", (VIDEO_WIDTH, VIDEO_HEIGHT), (24, 48, 38))
         draw = ImageDraw.Draw(img)
-        fnt = find_font(56)
-        draw.text((140, 880), "Furora Haven • Heartwarming Moments", font=fnt, fill=(250, 204, 21))
+        fnt = find_font(52)
+        draw.text((110, 880), "Furora Haven - Heartwarming Moments", font=fnt, fill=(250, 204, 21))
         img.save(card_png, "PNG")
         subprocess.run(
             [
@@ -315,12 +318,15 @@ def build_subtitle_track(segs: List[Dict], voice_dur: float, work_dir: str) -> s
     list_txt = os.path.join(sub_dir, "list.txt")
     with open(list_txt, "w", encoding="utf-8") as f:
         for p, d in entries:
-            f.write(f"file '{p}'\nduration {d:.3f}\n")
-        f.write(f"file '{entries[-1][0]}'\n")
+            f.write(f"file '{escape_ff_path(p)}'\nduration {d:.3f}\n")
+        f.write(f"file '{escape_ff_path(entries[-1][0])}'\n")
 
     out_mov = os.path.join(work_dir, "subs.mov")
     subprocess.run(
-        ["ffmpeg", "-y", "-threads", "2", "-f", "concat", "-safe", "0", "-i", list_txt, "-vf", "fps=15", "-c:v", "png", out_mov],
+        [
+            "ffmpeg", "-y", "-threads", "2", "-f", "concat", "-safe", "0", "-i", list_txt,
+            "-vf", "fps=15,format=yuva420p", "-c:v", "png", out_mov
+        ],
         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
     )
     return out_mov
@@ -358,7 +364,7 @@ def create_thumbnail(title: str, first_clip: str, out_jpg: str, work_dir: str):
         ["ffmpeg", "-y", "-threads", "2", "-i", first_clip, "-ss", "00:00:00.5", "-vframes", "1", frame_p],
         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
     )
-    bg = Image.open(frame_p).convert("RGBA")
+    bg = Image.open(frame_p).resize((VIDEO_WIDTH, VIDEO_HEIGHT)).convert("RGBA")
     os.remove(frame_p)
 
     ov = Image.new("RGBA", (VIDEO_WIDTH, VIDEO_HEIGHT), (0, 0, 0, 95))
@@ -377,7 +383,7 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
         ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", voice_wav],
         capture_output=True, text=True, check=True
     )
-    voice_dur = float(probe.stdout.strip())
+    voice_dur = max(1.0, float(probe.stdout.strip()))
     total_dur = voice_dur + OUTRO_DURATION
 
     sub_mov = build_subtitle_track(subs, voice_dur, work_dir)
@@ -388,7 +394,7 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
     loops_needed = max(1, math.ceil(voice_dur / 6.5))
     with open(concat_list, "w", encoding="utf-8") as f:
         for i in range(loops_needed):
-            f.write(f"file '{clips[i % len(clips)]}'\n")
+            f.write(f"file '{escape_ff_path(clips[i % len(clips)])}'\n")
 
     stitched_mp4 = os.path.join(work_dir, "stitched.mp4")
     subprocess.run(
@@ -412,7 +418,6 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
         inputs.extend(["-stream_loop", "-1", "-t", f"{total_dur:.2f}", "-i", BGM_FILE])
         bgm_idx = 5
 
-    # Safe-zone subtitle placement (y=1240 avoids TikTok/Reels/Shorts bottom UI buttons)
     filters = [
         f"[0:v]tpad=stop_mode=clone:stop_duration={OUTRO_DURATION:.2f}[v0]",
         f"[v0][2:v]overlay=(W-w)/2:1240:enable='between(t,0,{voice_dur:.2f})'[v1]",
@@ -483,10 +488,12 @@ def upload_release(video_path: str, thumb_path: str, row_num: int, title: str) -
 def send_telegram_preview(video_path: str, thumb_path: str, row_num: int, title: str, mood: str) -> Tuple[str, str]:
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+    safe_title = html.escape(title)
+    safe_mood = html.escape(mood)
     caption = (
         f"🐾 <b>Furora Haven Video Ready!</b>\n\n"
-        f"📌 <b>Title:</b> {title}\n"
-        f"🎭 <b>Mood:</b> {mood}\n"
+        f"📌 <b>Title:</b> {safe_title}\n"
+        f"🎭 <b>Mood:</b> {safe_mood}\n"
         f"📊 <b>Row:</b> {row_num}\n\n"
         f"• <b>Approve:</b> দৈনিক লিমিট ও পিক স্লট অনুযায়ী পাবলিশ হবে\n"
         f"• <b>Force Now:</b> লিমিট ওভাররাইড করে ইনস্ট্যান্ট পাবলিশ হবে"
@@ -528,11 +535,15 @@ def main():
     col = {h: i + 1 for i, h in enumerate(headers)}
     rows = sheet.get_all_values()
 
+    status_idx = col.get("Status")
+    if not status_idx:
+        raise RuntimeError("'Status' column missing in Furora_Queue.")
+
     target_row = None
     row_data = None
     for idx in range(2, len(rows) + 1):
         r = rows[idx - 1]
-        if len(r) >= col["Status"] and r[col["Status"] - 1].strip() == "SCRIPT_READY":
+        if len(r) >= status_idx and r[status_idx - 1].strip() == "SCRIPT_READY":
             target_row = idx
             row_data = r
             break
@@ -541,14 +552,25 @@ def main():
         print("No SCRIPT_READY row found.")
         return
 
-    sheet.update_cell(target_row, col["Status"], "PROCESSING")
-    sheet.update_cell(target_row, col["Video Status"], "GENERATING")
+    def cell_val(name: str, default: str = "") -> str:
+        c = col.get(name)
+        if not c or len(row_data) < c:
+            return default
+        return str(row_data[c - 1] or "").strip()
+
+    def set_val(name: str, val: str):
+        c = col.get(name)
+        if c:
+            sheet.update_cell(target_row, c, val)
+
+    set_val("Status", "PROCESSING")
+    set_val("Video Status", "GENERATING")
 
     try:
-        raw_title = row_data[col["Shorts Title"] - 1].strip()
-        raw_script = row_data[col["Voiceover Script"] - 1].strip()
-        raw_kw = row_data[col["Pixabay Keywords"] - 1].strip()
-        mood = row_data[col["Content Mood"] - 1].strip() or "emotional_bond"
+        raw_title = cell_val("Shorts Title", "Sweet Animal Moment")
+        raw_script = cell_val("Voiceover Script")
+        raw_kw = cell_val("Pixabay Keywords", "cute puppy playing")
+        mood = cell_val("Content Mood", "emotional_bond") or "emotional_bond"
 
         title, script, keywords = enforce_content_safety(raw_title, raw_script, raw_kw)
 
@@ -564,18 +586,18 @@ def main():
             rel_id, rel_url = upload_release(mp4_out, jpg_out, target_row, title)
             tg_vid, tg_msg = send_telegram_preview(mp4_out, jpg_out, target_row, title, mood)
 
-            sheet.update_cell(target_row, col["Release ID"], rel_id)
-            sheet.update_cell(target_row, col["Video URL"], rel_url)
-            sheet.update_cell(target_row, col["Telegram Video File ID"], tg_vid)
-            sheet.update_cell(target_row, col["Telegram Message ID"], tg_msg)
-            sheet.update_cell(target_row, col["Video Status"], "COMPLETED")
-            sheet.update_cell(target_row, col["Status"], "PENDING_APPROVAL")
-            sheet.update_cell(target_row, col["Last Error"], "")
+            set_val("Release ID", rel_id)
+            set_val("Video URL", rel_url)
+            set_val("Telegram Video File ID", tg_vid)
+            set_val("Telegram Message ID", tg_msg)
+            set_val("Video Status", "COMPLETED")
+            set_val("Status", "PENDING_APPROVAL")
+            set_val("Last Error", "")
             print(f"Row {target_row} generated successfully.")
     except Exception as e:
-        sheet.update_cell(target_row, col["Status"], "ERROR")
-        sheet.update_cell(target_row, col["Video Status"], "FAILED")
-        sheet.update_cell(target_row, col["Last Error"], str(e)[:900])
+        set_val("Status", "ERROR")
+        set_val("Video Status", "FAILED")
+        set_val("Last Error", str(e)[:900])
         raise
 
 
