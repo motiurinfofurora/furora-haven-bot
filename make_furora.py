@@ -35,7 +35,14 @@ BANNED_UNSAFE_WORDS = {
     "blood", "bleeding", "dead", "death", "kill", "killing", "abuse", "torture",
     "trap", "trapped", "injured", "wound", "fire", "wildfire", "fight", "attack",
     "venom", "snake", "spider", "gun", "weapon", "cruel", "starving", "skeleton",
-    "meat", "raw meat", "carcass", "empty", "bench", "ocean", "landscape", "scenery"
+    "meat", "raw meat", "carcass", "empty", "bench", "ocean", "landscape", "scenery",
+    "rain", "forest canopy", "branches"
+}
+
+REQUIRED_ANIMAL_TAGS = {
+    "animal", "animals", "dog", "puppy", "cat", "kitten", "rabbit", "bunny",
+    "panda", "red panda", "bird", "owl", "duck", "duckling", "fox", "pet", "pets",
+    "squirrel", "deer", "otter", "hedgehog", "hamster", "wildlife"
 }
 
 LATIN_FONT_PATHS = [
@@ -233,15 +240,52 @@ def build_dynamic_bgm(total_dur: float, voice_dur: float, mood: str, work_dir: s
     return out_bgm
 
 
-def load_clean_logo_image() -> Image.Image:
+def load_clean_logo_image(icon_only: bool = False) -> Image.Image:
+    """
+    Flood-fills outer background (white or dark) from corners so internal logo details
+    remain 100% intact, and optionally crops bottom text for a clean icon-only outro.
+    """
     logo_candidates = [LOGO_FILE, "logo.png"]
     for cand in logo_candidates:
         if cand and os.path.exists(cand):
             raw = Image.open(cand).convert("RGBA")
-            r, g, b, a = raw.split()
-            # Remove dark background pixels cleanly
-            mask = Image.eval(r, lambda x: 0 if x < 24 else 255)
-            return Image.merge("RGBA", (r, g, b, mask))
+            w, h = raw.size
+            px = raw.load()
+
+            # Flood-fill from outer border pixels matching corner background color
+            visited = set()
+            stack = [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)]
+            bg_samples = [px[x, y][:3] for x, y in stack]
+            bg_r = sum(c[0] for c in bg_samples) // 4
+            bg_g = sum(c[1] for c in bg_samples) // 4
+            bg_b = sum(c[2] for c in bg_samples) // 4
+
+            def is_bg(r: int, g: int, b: int) -> bool:
+                return abs(r - bg_r) + abs(g - bg_g) + abs(b - bg_b) < 75
+
+            while stack:
+                cx, cy = stack.pop()
+                if (cx, cy) in visited or cx < 0 or cy < 0 or cx >= w or cy >= h:
+                    continue
+                visited.add((cx, cy))
+                r, g, b, a = px[cx, cy]
+                if is_bg(r, g, b):
+                    px[cx, cy] = (r, g, b, 0)
+                    stack.extend([(cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)])
+
+            # Soften mask edge slightly to eliminate jagged artifacts
+            r_ch, g_ch, b_ch, a_ch = raw.split()
+            a_ch = a_ch.filter(ImageFilter.GaussianBlur(radius=1.0))
+            cleaned = Image.merge("RGBA", (r_ch, g_ch, b_ch, a_ch))
+
+            if icon_only:
+                # Crop top 74% containing the emblem icon without bottom brand text
+                cleaned = cleaned.crop((0, 0, w, int(h * 0.74)))
+
+            bbox = cleaned.getbbox()
+            if bbox:
+                cleaned = cleaned.crop(bbox)
+            return cleaned
 
     img = Image.new("RGBA", (600, 600), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
@@ -273,7 +317,7 @@ def simplify_query_keyword(kw: str) -> str:
     words = re.findall(r"[a-zA-Z]+", kw.lower())
     stop = {
         "the", "a", "an", "in", "on", "at", "with", "and", "or", "of", "to",
-        "into", "warm", "glow", "room", "floor", "bench", "ocean", "empty"
+        "into", "warm", "glow", "room", "floor", "bench", "ocean", "empty", "forest", "morning"
     }
     filtered = [w for w in words if w not in stop and w not in BANNED_UNSAFE_WORDS]
     return " ".join(filtered[:3]) if filtered else "cute animal"
@@ -283,12 +327,15 @@ def extract_story_animal_keywords(script: str, title: str) -> List[str]:
     text = f"{title} {script}".lower()
     animal_queries = []
     animal_map = [
+        ("red panda", "red panda"),
+        ("panda", "cute panda"),
         ("bunny", "cute bunny rabbit"),
         ("rabbit", "cute rabbit"),
         ("puppy", "cute puppy"),
         ("dog", "friendly dog"),
         ("kitten", "cute kitten"),
         ("cat", "cute cat"),
+        ("owl", "cute owl"),
         ("bird", "cute bird"),
         ("fox", "cute fox"),
         ("duck", "cute duckling"),
@@ -304,14 +351,13 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 6, sc
     story_kws = extract_story_animal_keywords(script_context, keywords)
     raw_kws = [simplify_query_keyword(k) for k in keywords.split(",") if k.strip()]
     dedup_kws = []
-    for k in story_kws + raw_kws + ["cute puppy", "cute kitten", "friendly pets"]:
+    for k in story_kws + raw_kws + ["cute puppy", "cute kitten", "cute rabbit"]:
         if k and k not in dedup_kws:
             dedup_kws.append(k)
 
     downloaded = []
     seen_ids = set()
 
-    # Always force_original_aspect_ratio=increase before cropping to 1080x1920 (9:16)
     motion_presets = [
         f"scale={int(VIDEO_WIDTH*1.10)}:{int(VIDEO_HEIGHT*1.10)}:force_original_aspect_ratio=increase,crop={VIDEO_WIDTH}:{VIDEO_HEIGHT}:'(iw-ow)*(0.5+0.25*sin(t*0.8))':'(ih-oh)*(0.5+0.20*cos(t*0.7))'",
         f"scale={int(VIDEO_WIDTH*1.10)}:{int(VIDEO_HEIGHT*1.10)}:force_original_aspect_ratio=increase,crop={VIDEO_WIDTH}:{VIDEO_HEIGHT}:'(iw-ow)*(0.5-0.25*cos(t*0.9))':'(ih-oh)*(0.5+0.20*sin(t*0.6))'",
@@ -327,7 +373,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 6, sc
             try:
                 url = (
                     f"https://pixabay.com/api/videos/?key={api_key}"
-                    f"&q={requests.utils.quote(kw)}&order=popular&per_page=10&safesearch=true"
+                    f"&q={requests.utils.quote(kw)}&category=animals&order=popular&per_page=12&safesearch=true"
                 )
                 hits = requests.get(url, timeout=20).json().get("hits", [])
                 for h in hits:
@@ -339,6 +385,10 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 6, sc
                     tags = str(h.get("tags", "")).lower()
                     if any(re.search(rf"\b{re.escape(b)}\b", tags) for b in BANNED_UNSAFE_WORDS):
                         continue
+                    # Reject empty scenery clips that lack an actual animal tag
+                    if not any(re.search(rf"\b{re.escape(a)}\b", tags) for a in REQUIRED_ANIMAL_TAGS):
+                        continue
+
                     vids = h.get("videos", {})
                     vinfo = vids.get("medium") or vids.get("small")
                     if not vinfo or not vinfo.get("url"):
@@ -475,13 +525,15 @@ def build_logo_only_outro_clip(base_logo: Image.Image, out_mp4: str, work_dir: s
 
     halo = Image.new("RGBA", (VIDEO_WIDTH, VIDEO_HEIGHT), (0, 0, 0, 0))
     hdraw = ImageDraw.Draw(halo)
-    hdraw.ellipse([190, 610, 890, 1310], fill=(250, 180, 30, 55))
-    halo = halo.filter(ImageFilter.GaussianBlur(radius=65))
+    hdraw.ellipse([170, 590, 910, 1330], fill=(250, 180, 30, 65))
+    halo = halo.filter(ImageFilter.GaussianBlur(radius=75))
     bg = Image.alpha_composite(bg, halo)
 
-    target_w = 780
-    ratio = target_w / max(1, base_logo.width)
-    target_h = min(1150, int(base_logo.height * ratio))
+    # Fit icon cleanly inside a circular brand medallion
+    max_dim = 560
+    ratio = min(max_dim / max(1, base_logo.width), max_dim / max(1, base_logo.height))
+    target_w = max(1, int(base_logo.width * ratio))
+    target_h = max(1, int(base_logo.height * ratio))
     logo_big = base_logo.resize((target_w, target_h), Image.Resampling.LANCZOS)
 
     lx = (VIDEO_WIDTH - target_w) // 2
@@ -492,7 +544,7 @@ def build_logo_only_outro_clip(base_logo: Image.Image, out_mp4: str, work_dir: s
     subprocess.run(
         [
             "ffmpeg", "-y", "-threads", "2", "-loop", "1", "-t", str(OUTRO_DURATION), "-i", png_p,
-            "-vf", f"scale={int(VIDEO_WIDTH*1.06)}:{int(VIDEO_HEIGHT*1.06)}:force_original_aspect_ratio=increase,crop={VIDEO_WIDTH}:{VIDEO_HEIGHT}:'(iw-ow)/2+12*sin(t)':(ih-oh)/2,format=yuv420p",
+            "-vf", f"scale={int(VIDEO_WIDTH*1.05)}:{int(VIDEO_HEIGHT*1.05)}:force_original_aspect_ratio=increase,crop={VIDEO_WIDTH}:{VIDEO_HEIGHT}:'(iw-ow)/2+10*sin(t)':(ih-oh)/2,format=yuv420p",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-r", str(FPS), out_mp4
         ],
         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
@@ -509,14 +561,37 @@ def create_thumbnail(title: str, first_clip: str, out_jpg: str, work_dir: str):
     bg = Image.open(frame_p).resize((VIDEO_WIDTH, VIDEO_HEIGHT), Image.Resampling.LANCZOS).convert("RGBA")
     os.remove(frame_p)
 
-    ov = Image.new("RGBA", (VIDEO_WIDTH, VIDEO_HEIGHT), (0, 0, 0, 85))
+    ov = Image.new("RGBA", (VIDEO_WIDTH, VIDEO_HEIGHT), (0, 0, 0, 95))
     canvas = Image.alpha_composite(bg, ov)
     draw = ImageDraw.Draw(canvas)
-    fnt = find_font(62)
-    clean_t = re.sub(r"#\w+", "", title).strip()[:52]
-    bbox = draw.textbbox((0, 0), clean_t, font=fnt)
-    lw = min(940, bbox[2] - bbox[0])
-    draw.text((max(70, (VIDEO_WIDTH - lw) // 2), 860), clean_t, font=fnt, fill=(250, 204, 21, 255), stroke_width=4, stroke_fill=(0, 0, 0, 255))
+    fnt = find_font(64)
+    clean_t = re.sub(r"#\w+", "", title).strip()[:65]
+
+    words = clean_t.split()
+    lines = []
+    cur = []
+    for wd in words:
+        test = " ".join(cur + [wd])
+        bbox = draw.textbbox((0, 0), test, font=fnt)
+        if cur and (bbox[2] - bbox[0]) > 880:
+            lines.append(" ".join(cur))
+            cur = [wd]
+        else:
+            cur.append(wd)
+    if cur:
+        lines.append(" ".join(cur))
+    lines = lines[:3]
+
+    line_h = 84
+    total_h = len(lines) * line_h
+    y0 = (VIDEO_HEIGHT - total_h) // 2
+    for i, ln in enumerate(lines):
+        bbox = draw.textbbox((0, 0), ln, font=fnt)
+        lw = bbox[2] - bbox[0]
+        lx = (VIDEO_WIDTH - lw) // 2
+        ly = y0 + i * line_h
+        draw.text((lx, ly), ln, font=fnt, fill=(250, 204, 21, 255), stroke_width=5, stroke_fill=(0, 0, 0, 255))
+
     canvas.convert("RGB").save(out_jpg, "JPEG", quality=92)
 
 
@@ -529,10 +604,10 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
     total_dur = voice_dur + OUTRO_DURATION
 
     sub_mov = build_subtitle_track(subs, voice_dur, work_dir)
-    base_logo = load_clean_logo_image()
-    badge_png = create_corner_badge_png(base_logo, work_dir)
+    icon_logo = load_clean_logo_image(icon_only=True)
+    badge_png = create_corner_badge_png(icon_logo, work_dir)
     outro_mp4 = os.path.join(work_dir, "outro.mp4")
-    build_logo_only_outro_clip(base_logo, outro_mp4, work_dir)
+    build_logo_only_outro_clip(icon_logo, outro_mp4, work_dir)
     bgm_wav = build_dynamic_bgm(total_dur, voice_dur, mood, work_dir)
 
     concat_list = os.path.join(work_dir, "clips_concat.txt")
