@@ -36,13 +36,14 @@ BANNED_UNSAFE_WORDS = {
     "trap", "trapped", "injured", "wound", "fire", "wildfire", "fight", "attack",
     "venom", "snake", "spider", "gun", "weapon", "cruel", "starving", "skeleton",
     "meat", "raw meat", "carcass", "empty", "bench", "ocean", "landscape", "scenery",
-    "rain", "forest canopy", "branches"
+    "rain", "forest canopy", "branches", "cartoon", "3d", "animation", "astronaut",
+    "frog", "chameleon"
 }
 
 REQUIRED_ANIMAL_TAGS = {
     "animal", "animals", "dog", "puppy", "cat", "kitten", "rabbit", "bunny",
     "panda", "red panda", "bird", "owl", "duck", "duckling", "fox", "pet", "pets",
-    "squirrel", "deer", "otter", "hedgehog", "hamster", "wildlife"
+    "squirrel", "deer", "otter", "hedgehog", "hamster", "wildlife", "golden retriever"
 }
 
 LATIN_FONT_PATHS = [
@@ -116,9 +117,9 @@ def generate_english_voiceover(script: str, work_dir: str) -> Tuple[str, List[Di
 
     for idx, cl in enumerate(clauses):
         txt = cl["text"]
-        rate = "+5%" if cl["is_hook"] else "+0%"
-        pitch = "+3Hz" if cl["is_hook"] else "+0Hz"
-        pause = 0.24 if cl["is_end"] else 0.10
+        rate = "+7%" if cl["is_hook"] else "+2%"
+        pitch = "+4Hz" if cl["is_hook"] else "+0Hz"
+        pause = 0.18 if cl["is_end"] else 0.08
 
         raw_mp3 = os.path.join(work_dir, f"vo_{idx}.mp3")
         wav_seg = os.path.join(work_dir, f"vo_{idx}.wav")
@@ -207,11 +208,11 @@ def build_dynamic_bgm(total_dur: float, voice_dur: float, mood: str, work_dir: s
         af = (
             f"[0:a]aloop=loop=-1:size=2147483647,asetpts=PTS-STARTPTS,atrim=0:{total_dur:.2f},"
             f"asplit=4[p0][p1][p2][p3];"
-            f"[p0]atrim=0:{hook_end:.2f},asetpts=PTS-STARTPTS,equalizer=f=1100:t=q:w=1.4:g=3.0,volume={BGM_VOICE_VOLUME*1.15:.4f}[s0];"
+            f"[p0]atrim=0:{hook_end:.2f},asetpts=PTS-STARTPTS,equalizer=f=1100:t=q:w=1.4:g=3.0,volume={BGM_VOICE_VOLUME*1.18:.4f}[s0];"
             f"[p1]atrim={hook_end:.2f}:{mid_end:.2f},asetpts=PTS-STARTPTS,equalizer=f=340:t=q:w=1.0:g=2.0,volume={BGM_VOICE_VOLUME*0.95:.4f}[s1];"
             f"[p2]atrim={mid_end:.2f}:{voice_dur:.2f},asetpts=PTS-STARTPTS,equalizer=f=650:t=q:w=1.2:g=2.5,volume={BGM_VOICE_VOLUME*1.08:.4f}[s2];"
             f"[p3]atrim={voice_dur:.2f}:{total_dur:.2f},asetpts=PTS-STARTPTS,equalizer=f=520:t=q:w=1.0:g=2.0,volume={BGM_OUTRO_VOLUME}[s3];"
-            f"[s0][s1][s2][s3]concat=n=4:v=0:a=1,afade=t=in:st=0:d=0.4,afade=t=out:st={fade_st:.2f}:d=1.0,"
+            f"[s0][s1][s2][s3]concat=n=4:v=0:a=1,afade=t=in:st=0:d=0.35,afade=t=out:st={fade_st:.2f}:d=1.0,"
             f"aformat=sample_rates=44100:channel_layouts=stereo[bgm_out]"
         )
         subprocess.run(
@@ -232,7 +233,7 @@ def build_dynamic_bgm(total_dur: float, voice_dur: float, mood: str, work_dir: s
             [
                 "ffmpeg", "-y", "-threads", "2",
                 "-f", "lavfi", "-i", f"aevalsrc='{expr}':s=44100:d={total_dur:.2f}",
-                "-af", f"lowpass=f=1500,highpass=f=90,afade=t=in:st=0:d=0.4,afade=t=out:st={fade_st:.2f}:d=1.0,aformat=sample_rates=44100:channel_layouts=stereo",
+                "-af", f"lowpass=f=1500,highpass=f=90,afade=t=in:st=0:d=0.35,afade=t=out:st={fade_st:.2f}:d=1.0,aformat=sample_rates=44100:channel_layouts=stereo",
                 "-c:a", "pcm_s16le", out_bgm
             ],
             check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
@@ -241,10 +242,6 @@ def build_dynamic_bgm(total_dur: float, voice_dur: float, mood: str, work_dir: s
 
 
 def load_clean_logo_image(icon_only: bool = False) -> Image.Image:
-    """
-    Flood-fills outer background (white or dark) from corners so internal logo details
-    remain 100% intact, and optionally crops bottom text for a clean icon-only outro.
-    """
     logo_candidates = [LOGO_FILE, "logo.png"]
     for cand in logo_candidates:
         if cand and os.path.exists(cand):
@@ -252,7 +249,6 @@ def load_clean_logo_image(icon_only: bool = False) -> Image.Image:
             w, h = raw.size
             px = raw.load()
 
-            # Flood-fill from outer border pixels matching corner background color
             visited = set()
             stack = [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)]
             bg_samples = [px[x, y][:3] for x, y in stack]
@@ -273,13 +269,11 @@ def load_clean_logo_image(icon_only: bool = False) -> Image.Image:
                     px[cx, cy] = (r, g, b, 0)
                     stack.extend([(cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)])
 
-            # Soften mask edge slightly to eliminate jagged artifacts
             r_ch, g_ch, b_ch, a_ch = raw.split()
             a_ch = a_ch.filter(ImageFilter.GaussianBlur(radius=1.0))
             cleaned = Image.merge("RGBA", (r_ch, g_ch, b_ch, a_ch))
 
             if icon_only:
-                # Crop top 74% containing the emblem icon without bottom brand text
                 cleaned = cleaned.crop((0, 0, w, int(h * 0.74)))
 
             bbox = cleaned.getbbox()
@@ -327,6 +321,7 @@ def extract_story_animal_keywords(script: str, title: str) -> List[str]:
     text = f"{title} {script}".lower()
     animal_queries = []
     animal_map = [
+        ("golden retriever", "golden retriever puppy"),
         ("red panda", "red panda"),
         ("panda", "cute panda"),
         ("bunny", "cute bunny rabbit"),
@@ -346,7 +341,7 @@ def extract_story_animal_keywords(script: str, title: str) -> List[str]:
     return animal_queries
 
 
-def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 6, script_context: str = "") -> List[str]:
+def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, script_context: str = "") -> List[str]:
     api_key = os.environ.get("PIXABAY_API_KEY", "").strip()
     story_kws = extract_story_animal_keywords(script_context, keywords)
     raw_kws = [simplify_query_keyword(k) for k in keywords.split(",") if k.strip()]
@@ -358,14 +353,16 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 6, sc
     downloaded = []
     seen_ids = set()
 
+    # Dynamic zoom-in hook motion for opening clip, followed by smooth pan/crop presets
     motion_presets = [
-        f"scale={int(VIDEO_WIDTH*1.10)}:{int(VIDEO_HEIGHT*1.10)}:force_original_aspect_ratio=increase,crop={VIDEO_WIDTH}:{VIDEO_HEIGHT}:'(iw-ow)*(0.5+0.25*sin(t*0.8))':'(ih-oh)*(0.5+0.20*cos(t*0.7))'",
-        f"scale={int(VIDEO_WIDTH*1.10)}:{int(VIDEO_HEIGHT*1.10)}:force_original_aspect_ratio=increase,crop={VIDEO_WIDTH}:{VIDEO_HEIGHT}:'(iw-ow)*(0.5-0.25*cos(t*0.9))':'(ih-oh)*(0.5+0.20*sin(t*0.6))'",
+        f"scale='iw*(1.05+0.08*min(t/2.5,1))':'ih*(1.05+0.08*min(t/2.5,1))':eval=frame,scale={VIDEO_WIDTH}:{VIDEO_HEIGHT}:force_original_aspect_ratio=increase,crop={VIDEO_WIDTH}:{VIDEO_HEIGHT}",
+        f"scale={int(VIDEO_WIDTH*1.12)}:{int(VIDEO_HEIGHT*1.12)}:force_original_aspect_ratio=increase,crop={VIDEO_WIDTH}:{VIDEO_HEIGHT}:'(iw-ow)*(0.5+0.28*sin(t*0.9))':'(ih-oh)*(0.5+0.22*cos(t*0.8))'",
+        f"scale={int(VIDEO_WIDTH*1.12)}:{int(VIDEO_HEIGHT*1.12)}:force_original_aspect_ratio=increase,crop={VIDEO_WIDTH}:{VIDEO_HEIGHT}:'(iw-ow)*(0.5-0.28*cos(t*0.95))':'(ih-oh)*(0.5+0.22*sin(t*0.75))'",
         f"scale={VIDEO_WIDTH}:{VIDEO_HEIGHT}:force_original_aspect_ratio=increase,crop={VIDEO_WIDTH}:{VIDEO_HEIGHT}",
     ]
 
     if api_key:
-        per_kw_target = 2
+        per_kw_target = 3
         for kw in dedup_kws:
             if len(downloaded) >= needed:
                 break
@@ -373,7 +370,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 6, sc
             try:
                 url = (
                     f"https://pixabay.com/api/videos/?key={api_key}"
-                    f"&q={requests.utils.quote(kw)}&category=animals&order=popular&per_page=12&safesearch=true"
+                    f"&q={requests.utils.quote(kw)}&category=animals&order=popular&per_page=14&safesearch=true"
                 )
                 hits = requests.get(url, timeout=20).json().get("hits", [])
                 for h in hits:
@@ -385,7 +382,6 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 6, sc
                     tags = str(h.get("tags", "")).lower()
                     if any(re.search(rf"\b{re.escape(b)}\b", tags) for b in BANNED_UNSAFE_WORDS):
                         continue
-                    # Reject empty scenery clips that lack an actual animal tag
                     if not any(re.search(rf"\b{re.escape(a)}\b", tags) for a in REQUIRED_ANIMAL_TAGS):
                         continue
 
@@ -401,14 +397,20 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 6, sc
                         f.write(data)
                     del data
 
-                    mot = motion_presets[len(downloaded) % len(motion_presets)]
-                    vf_chain = f"{mot},eq=contrast=1.06:saturation=1.10:brightness=0.015"
+                    # Opening hook clip gets extra punchy contrast & saturation
+                    if len(downloaded) == 0:
+                        mot = motion_presets[0]
+                        vf_chain = f"{mot},eq=contrast=1.10:saturation=1.16:brightness=0.02"
+                    else:
+                        mot = motion_presets[1 + ((len(downloaded) - 1) % (len(motion_presets) - 1))]
+                        vf_chain = f"{mot},eq=contrast=1.06:saturation=1.10:brightness=0.015"
+
                     subprocess.run(
                         [
                             "ffmpeg", "-y", "-threads", "2", "-i", raw_p,
                             "-vf", vf_chain,
                             "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-r", str(FPS),
-                            "-t", "3.0", norm_p
+                            "-t", "2.6", norm_p
                         ],
                         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
                     )
@@ -432,7 +434,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 6, sc
         img.save(card_png, "PNG")
         subprocess.run(
             [
-                "ffmpeg", "-y", "-threads", "2", "-loop", "1", "-t", "3.0", "-i", card_png,
+                "ffmpeg", "-y", "-threads", "2", "-loop", "1", "-t", "2.6", "-i", card_png,
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-r", str(FPS), card_mp4
             ],
             check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
@@ -447,7 +449,7 @@ def create_subtitle_png(text: str, is_hook: bool, out_png: str):
     w, h = 980, 240
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
-    fnt = find_font(58 if is_hook else 50)
+    fnt = find_font(60 if is_hook else 50)
 
     words = text.split()
     lines = []
@@ -464,7 +466,7 @@ def create_subtitle_png(text: str, is_hook: bool, out_png: str):
         lines.append(" ".join(cur))
     lines = lines[:2]
 
-    line_h = 68
+    line_h = 70
     total_h = len(lines) * line_h
     y0 = (h - total_h) // 2
 
@@ -529,7 +531,6 @@ def build_logo_only_outro_clip(base_logo: Image.Image, out_mp4: str, work_dir: s
     halo = halo.filter(ImageFilter.GaussianBlur(radius=75))
     bg = Image.alpha_composite(bg, halo)
 
-    # Fit icon cleanly inside a circular brand medallion
     max_dim = 560
     ratio = min(max_dim / max(1, base_logo.width), max_dim / max(1, base_logo.height))
     target_w = max(1, int(base_logo.width * ratio))
@@ -611,7 +612,7 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
     bgm_wav = build_dynamic_bgm(total_dur, voice_dur, mood, work_dir)
 
     concat_list = os.path.join(work_dir, "clips_concat.txt")
-    loops_needed = max(1, math.ceil(voice_dur / 2.9))
+    loops_needed = max(1, math.ceil(voice_dur / 2.5))
     with open(concat_list, "w", encoding="utf-8") as f:
         for i in range(loops_needed):
             f.write(f"file '{escape_ff_path(clips[i % len(clips)])}'\n")
@@ -786,7 +787,7 @@ def main():
             jpg_out = os.path.join(work_dir, f"thumb_row_{target_row}.jpg")
 
             vo_wav, sub_segs = generate_english_voiceover(script, work_dir)
-            clips = download_safe_animal_clips(keywords, work_dir, needed=6, script_context=f"{title} {script}")
+            clips = download_safe_animal_clips(keywords, work_dir, needed=8, script_context=f"{title} {script}")
             create_thumbnail(title, clips[0], jpg_out, work_dir)
             build_master_video(clips, vo_wav, sub_segs, jpg_out, mood, mp4_out, work_dir)
 
