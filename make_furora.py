@@ -353,7 +353,6 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
     downloaded = []
     seen_ids = set()
 
-    # Dynamic zoom-in hook motion for opening clip, followed by smooth pan/crop presets
     motion_presets = [
         f"scale='iw*(1.05+0.08*min(t/2.5,1))':'ih*(1.05+0.08*min(t/2.5,1))':eval=frame,scale={VIDEO_WIDTH}:{VIDEO_HEIGHT}:force_original_aspect_ratio=increase,crop={VIDEO_WIDTH}:{VIDEO_HEIGHT}",
         f"scale={int(VIDEO_WIDTH*1.12)}:{int(VIDEO_HEIGHT*1.12)}:force_original_aspect_ratio=increase,crop={VIDEO_WIDTH}:{VIDEO_HEIGHT}:'(iw-ow)*(0.5+0.28*sin(t*0.9))':'(ih-oh)*(0.5+0.22*cos(t*0.8))'",
@@ -397,7 +396,6 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
                         f.write(data)
                     del data
 
-                    # Opening hook clip gets extra punchy contrast & saturation
                     if len(downloaded) == 0:
                         mot = motion_presets[0]
                         vf_chain = f"{mot},eq=contrast=1.10:saturation=1.16:brightness=0.02"
