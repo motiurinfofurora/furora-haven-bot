@@ -31,13 +31,30 @@ FPS = 30
 OUTRO_DURATION = 3.0
 COVER_DURATION = 0.25
 
-BANNED_UNSAFE_WORDS = {
+# Strictly dangerous / policy-violating terms that must still block execution
+STRICT_BANNED_WORDS = {
     "blood", "bleeding", "dead", "death", "kill", "killing", "abuse", "torture",
     "trap", "trapped", "injured", "wound", "fire", "wildfire", "fight", "attack",
     "venom", "snake", "spider", "gun", "weapon", "cruel", "starving", "skeleton",
-    "meat", "raw meat", "carcass", "empty", "bench", "ocean", "landscape", "scenery",
-    "rain", "forest canopy", "branches", "cartoon", "3d", "animation", "astronaut",
-    "frog", "chameleon"
+    "meat", "raw meat", "carcass"
+}
+
+# Benign environmental or stylistic words: sanitized/replaced in scripts & keywords instead of crashing
+SOFT_SANITIZE_MAP = {
+    "ocean": "coast",
+    "landscape": "garden",
+    "scenery": "park",
+    "rain": "breeze",
+    "forest canopy": "sunlit trees",
+    "branches": "garden path",
+    "empty": "quiet",
+    "bench": "grass",
+    "cartoon": "cute",
+    "3d": "playful",
+    "animation": "moment",
+    "astronaut": "explorer",
+    "frog": "puppy",
+    "chameleon": "kitten"
 }
 
 REQUIRED_ANIMAL_TAGS = {
@@ -78,14 +95,24 @@ def get_google_sheet():
     return gspread.authorize(creds).open_by_key(sheet_id).worksheet(SHEET_NAME)
 
 
+def _apply_soft_replacements(text: str) -> str:
+    result = text
+    for term, replacement in SOFT_SANITIZE_MAP.items():
+        result = re.sub(rf"\b{re.escape(term)}\b", replacement, result, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", result).strip()
+
+
 def enforce_content_safety(title: str, script: str, keywords: str) -> Tuple[str, str, str]:
     combined = f"{title} {script} {keywords}".lower()
-    for bad in BANNED_UNSAFE_WORDS:
+    for bad in STRICT_BANNED_WORDS:
         if re.search(rf"\b{re.escape(bad)}\b", combined):
             raise ValueError(f"Safety Gate Blocked unsafe term '{bad}' to prevent channel restriction.")
+
+    clean_title = _apply_soft_replacements(title)
     clean_script = re.sub(r"\[[^\]]*\]|\([^\)]*\)", " ", script)
-    clean_script = re.sub(r"\s+", " ", clean_script).strip()
-    return title.strip(), clean_script, keywords.strip()
+    clean_script = _apply_soft_replacements(clean_script)
+    clean_keywords = _apply_soft_replacements(keywords)
+    return clean_title, clean_script, clean_keywords
 
 
 def split_clauses_english(script: str) -> List[Dict]:
@@ -311,9 +338,13 @@ def simplify_query_keyword(kw: str) -> str:
     words = re.findall(r"[a-zA-Z]+", kw.lower())
     stop = {
         "the", "a", "an", "in", "on", "at", "with", "and", "or", "of", "to",
-        "into", "warm", "glow", "room", "floor", "bench", "ocean", "empty", "forest", "morning"
+        "into", "warm", "glow", "room", "floor", "bench", "ocean", "coast",
+        "empty", "quiet", "forest", "morning", "garden", "park", "breeze"
     }
-    filtered = [w for w in words if w not in stop and w not in BANNED_UNSAFE_WORDS]
+    filtered = [
+        w for w in words
+        if w not in stop and w not in STRICT_BANNED_WORDS and w not in SOFT_SANITIZE_MAP
+    ]
     return " ".join(filtered[:3]) if filtered else "cute animal"
 
 
@@ -360,6 +391,9 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
         f"scale={VIDEO_WIDTH}:{VIDEO_HEIGHT}:force_original_aspect_ratio=increase,crop={VIDEO_WIDTH}:{VIDEO_HEIGHT}",
     ]
 
+    # Dynamic clip durations for better Shorts pacing & viewer retention
+    clip_durations = ["2.2", "2.8", "2.4", "3.0"]
+
     if api_key:
         per_kw_target = 3
         for kw in dedup_kws:
@@ -379,7 +413,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
                     if vid_id in seen_ids:
                         continue
                     tags = str(h.get("tags", "")).lower()
-                    if any(re.search(rf"\b{re.escape(b)}\b", tags) for b in BANNED_UNSAFE_WORDS):
+                    if any(re.search(rf"\b{re.escape(b)}\b", tags) for b in STRICT_BANNED_WORDS):
                         continue
                     if not any(re.search(rf"\b{re.escape(a)}\b", tags) for a in REQUIRED_ANIMAL_TAGS):
                         continue
@@ -403,12 +437,14 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
                         mot = motion_presets[1 + ((len(downloaded) - 1) % (len(motion_presets) - 1))]
                         vf_chain = f"{mot},eq=contrast=1.06:saturation=1.10:brightness=0.015"
 
+                    seg_dur = clip_durations[len(downloaded) % len(clip_durations)]
+
                     subprocess.run(
                         [
                             "ffmpeg", "-y", "-threads", "2", "-i", raw_p,
                             "-vf", vf_chain,
                             "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-r", str(FPS),
-                            "-t", "2.6", norm_p
+                            "-t", seg_dur, norm_p
                         ],
                         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
                     )
@@ -610,7 +646,7 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
     bgm_wav = build_dynamic_bgm(total_dur, voice_dur, mood, work_dir)
 
     concat_list = os.path.join(work_dir, "clips_concat.txt")
-    loops_needed = max(1, math.ceil(voice_dur / 2.5))
+    loops_needed = max(1, math.ceil(voice_dur / 2.2))
     with open(concat_list, "w", encoding="utf-8") as f:
         for i in range(loops_needed):
             f.write(f"file '{escape_ff_path(clips[i % len(clips)])}'\n")
