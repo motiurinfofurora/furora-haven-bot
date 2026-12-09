@@ -22,7 +22,6 @@ FB_PAGE_ID = os.environ.get("FB_PAGE_ID")
 FB_PAGE_ACCESS_TOKEN = os.environ.get("FB_PAGE_ACCESS_TOKEN")
 IG_USER_ID = os.environ.get("IG_USER_ID")
 IG_ACCESS_TOKEN = os.environ.get("IG_ACCESS_TOKEN") or FB_PAGE_ACCESS_TOKEN
-TIKTOK_ACCESS_TOKEN = os.environ.get("TIKTOK_ACCESS_TOKEN")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
@@ -92,18 +91,17 @@ def generate_platform_metadata(raw_title: str, script_text: str, disclose_ai: bo
         "yt_tags": ["Furora Haven", "cute animals", "heartwarming animals", "pet moments", "animal shorts"],
         "fb_caption": f"{raw_title} 🐾\n\nDaily heartwarming & playful animal moments from Furora Haven.{ai_line}\n#FuroraHaven #CuteAnimals #Heartwarming #PetLovers",
         "ig_caption": f"{raw_title} 🐾✨{ai_line}\n\n#FuroraHaven #AnimalLovers #CutePets #Reels #Heartwarming",
-        "tt_title": f"{raw_title[:90]} #FuroraHaven #CuteAnimals #PetsOfTikTok"
     }
     if not GEMINI_API_KEY:
         return fallback
 
     prompt = (
-        "Generate platform-distinct, natural, non-spammy metadata for 'Furora Haven' targeting US, Canada, and Europe.\n"
+        "Generate platform-distinct, natural, non-spammy metadata for 'Furora Haven' targeting a broad US audience.\n"
         f"Title: {raw_title}\nScript: {script_text}\n"
         f"Synthetic/AI disclosure active: {str(disclose_ai).lower()}\n"
         "Avoid repetitive clickbait or excessive hashtags. "
         "Return ONLY valid JSON with keys: yt_title (<=85 chars + #Shorts), yt_desc, yt_tags (list of 8-10 strings), "
-        "fb_caption (distinct phrasing + 3-4 hashtags), ig_caption (distinct phrasing + 4-5 hashtags), tt_title (<=100 chars with 3 hashtags)."
+        "fb_caption (distinct phrasing + 3-4 hashtags), ig_caption (distinct phrasing + 4-5 hashtags)."
     )
     for model in GEMINI_MODELS:
         try:
@@ -123,7 +121,6 @@ def generate_platform_metadata(raw_title: str, script_text: str, disclose_ai: bo
                 "yt_tags": [str(t).strip() for t in data.get("yt_tags", fallback["yt_tags"]) if str(t).strip()][:10],
                 "fb_caption": str(data.get("fb_caption", fallback["fb_caption"]))[:2000],
                 "ig_caption": str(data.get("ig_caption", fallback["ig_caption"]))[:2000],
-                "tt_title": str(data.get("tt_title", fallback["tt_title"]))[:140],
             }
         except Exception:
             continue
@@ -131,7 +128,7 @@ def generate_platform_metadata(raw_title: str, script_text: str, disclose_ai: bo
 
 
 def create_unique_platform_variant(master_mp4: str, platform_tag: str, out_mp4: str):
-    gamma_map = {"yt": "1.00", "fb": "1.01", "ig": "0.99", "tt": "1.01"}
+    gamma_map = {"yt": "1.00", "fb": "1.01", "ig": "0.99"}
     g = gamma_map.get(platform_tag, "1.00")
     subprocess.run(
         [
@@ -176,7 +173,9 @@ def publish_facebook(video_path: str, meta: dict) -> str:
     if not FB_PAGE_ID or not FB_PAGE_ACCESS_TOKEN:
         raise ValueError("FB_PAGE_ID or FB_PAGE_ACCESS_TOKEN missing.")
     base = f"https://graph.facebook.com/v21.0/{FB_PAGE_ID}/video_reels"
-    init = requests.post(base, data={"upload_phase": "start", "access_token": FB_PAGE_ACCESS_TOKEN}, timeout=30).json()
+    init_response = requests.post(base, data={"upload_phase": "start", "access_token": FB_PAGE_ACCESS_TOKEN}, timeout=30)
+    init_response.raise_for_status()
+    init = init_response.json()
     vid_id = init.get("video_id")
     if not vid_id or not init.get("upload_url"):
         raise RuntimeError(f"FB reel init error: {init}")
@@ -196,7 +195,7 @@ def publish_facebook(video_path: str, meta: dict) -> str:
 
 def publish_instagram(public_video_url: str, meta: dict) -> str:
     if not IG_USER_ID or not IG_ACCESS_TOKEN:
-        return "SKIPPED_NO_IG_CREDS"
+        raise ValueError("IG_USER_ID or IG_ACCESS_TOKEN missing; Instagram is configured as a required platform.")
     create_res = requests.post(
         f"https://graph.facebook.com/v21.0/{IG_USER_ID}/media",
         data={
@@ -207,8 +206,12 @@ def publish_instagram(public_video_url: str, meta: dict) -> str:
             "access_token": IG_ACCESS_TOKEN
         },
         timeout=45
-    ).json()
-    creation_id = create_res.get("id")
+    )
+    create_res.raise_for_status()
+    create_data = create_res.json()
+    if create_data.get("error"):
+        raise RuntimeError(f"IG container creation error: {create_data}")
+    creation_id = create_data.get("id")
     if not creation_id:
         raise RuntimeError(f"IG container error: {create_res}")
 
@@ -218,74 +221,32 @@ def publish_instagram(public_video_url: str, meta: dict) -> str:
             f"https://graph.facebook.com/v21.0/{creation_id}",
             params={"fields": "status_code", "access_token": IG_ACCESS_TOKEN},
             timeout=20
-        ).json().get("status_code")
-        if st == "FINISHED":
+        )
+        st.raise_for_status()
+        st_data = st.json()
+        if st_data.get("error"):
+            raise RuntimeError(f"IG processing status error: {st_data}")
+        status_code = st_data.get("status_code")
+        if status_code == "FINISHED":
             break
+        if status_code in {"ERROR", "EXPIRED"}:
+            raise RuntimeError(f"IG container processing failed: {st_data}")
+    else:
+        raise TimeoutError("Instagram Reel processing did not reach FINISHED within the polling window.")
 
     pub = requests.post(
         f"https://graph.facebook.com/v21.0/{IG_USER_ID}/media_publish",
         data={"creation_id": creation_id, "access_token": IG_ACCESS_TOKEN},
         timeout=45
-    ).json()
-    media_id = pub.get("id")
+    )
+    pub.raise_for_status()
+    pub_data = pub.json()
+    if pub_data.get("error"):
+        raise RuntimeError(f"IG publish error: {pub_data}")
+    media_id = pub_data.get("id")
     if not media_id:
         raise RuntimeError(f"IG publish error: {pub}")
     return f"https://www.instagram.com/reel/{media_id}/"
-
-
-def publish_tiktok(video_path: str, meta: dict, disclose_ai: bool) -> str:
-    """Upload a video to TikTok. Missing credentials are a deliberate skip, not success."""
-    if not TIKTOK_ACCESS_TOKEN:
-        return "SKIPPED_NO_TIKTOK_TOKEN"
-
-    fsize = os.path.getsize(video_path)
-    init_response = requests.post(
-        "https://open.tiktokapis.com/v2/post/publish/video/init/",
-        headers={
-            "Authorization": f"Bearer {TIKTOK_ACCESS_TOKEN}",
-            "Content-Type": "application/json; charset=UTF-8",
-        },
-        json={
-            "post_info": {
-                "title": meta["tt_title"],
-                "privacy_level": "PUBLIC_TO_EVERYONE",
-                "disable_duet": False,
-                "disable_comment": False,
-                "disable_stitch": False,
-                "is_aigc": bool(disclose_ai),
-            },
-            "source_info": {
-                "source": "FILE_UPLOAD",
-                "video_size": fsize,
-                "chunk_size": fsize,
-                "total_chunk_count": 1,
-            },
-        },
-        timeout=30,
-    )
-    init_response.raise_for_status()
-    init_res = init_response.json()
-    if init_res.get("error", {}).get("code") not in (None, "ok", "OK"):
-        raise RuntimeError(f"TikTok init error: {init_res}")
-
-    data = init_res.get("data", {})
-    upload_url = data.get("upload_url")
-    publish_id = data.get("publish_id", "")
-    if not upload_url or not publish_id:
-        raise RuntimeError(f"TikTok init response missing upload_url/publish_id: {init_res}")
-
-    with open(video_path, "rb") as vf:
-        upload_response = requests.put(
-            upload_url,
-            headers={
-                "Content-Range": f"bytes 0-{fsize - 1}/{fsize}",
-                "Content-Type": "video/mp4",
-            },
-            data=vf,
-            timeout=180,
-        )
-    upload_response.raise_for_status()
-    return f"https://www.tiktok.com/@furorahaven (publish_id:{publish_id})"
 
 
 def notify_telegram(msg: str):
@@ -301,7 +262,7 @@ def notify_telegram(msg: str):
 
 
 def delete_release(release_id: str) -> bool:
-    """Delete the source release only after TikTok has accepted the upload."""
+    """Delete the source release only after all three configured platforms publish."""
     if not GITHUB_TOKEN or not release_id:
         return False
     response = requests.delete(
@@ -310,14 +271,6 @@ def delete_release(release_id: str) -> bool:
         timeout=25,
     )
     return response.status_code in (204, 404)
-
-
-TERMINAL_SKIP_STATUSES = {"SKIPPED_NO_IG_CREDS", "SKIPPED_NOT_CONFIGURED", "SKIPPED_NO_TIKTOK_TOKEN"}
-TIKTOK_CATCHUP_STATUSES = {"SKIPPED_NOT_CONFIGURED", "SKIPPED_NO_TIKTOK_TOKEN", "PENDING_TIKTOK"}
-
-
-def is_done(status: str) -> bool:
-    return status == "PUBLISHED" or status in TERMINAL_SKIP_STATUSES
 
 
 def parse_utc(s: str):
@@ -329,105 +282,52 @@ def parse_utc(s: str):
         return None
 
 
+
 def main():
     ss = get_spreadsheet()
     ws = ss.worksheet(QUEUE_SHEET)
     hmap = get_header_map(ws)
-    settings = get_settings(ss)
+    required = ["Status", "Video URL", "YouTube Status", "Facebook Status", "Instagram Status"]
+    missing = [name for name in required if name not in hmap]
+    if missing:
+        raise RuntimeError("Furora_Queue is missing required columns: " + ", ".join(missing))
 
+    settings = get_settings(ss)
     daily_limit = min(int(settings.get("daily_publish_limit", 2)), int(settings.get("max_daily_cap", 3)))
-    stagger_mins = int(settings.get("stagger_minutes", 90))
+    stagger_mins = max(15, int(settings.get("stagger_minutes", 90)))
     now_utc = datetime.now(timezone.utc)
     today_prefix = now_utc.strftime("%Y-%m-%d")
     rows = ws.get_all_values()
 
+    # Count only episodes that have completed all three configured platforms.
     published_today = sum(
         1 for r in rows[1:]
         if get_val(r, hmap, "Status") == "PUBLISHED"
         and get_val(r, hmap, "Daily Slot Used").startswith(today_prefix)
     )
 
-    # First priority: catch up TikTok for an episode already published elsewhere.
-    # This does not consume another daily publishing slot and never republishes other platforms.
-    if TIKTOK_ACCESS_TOKEN:
-        for idx in range(1, len(rows)):
-            row_num = idx + 1
-            r = rows[idx]
-            if get_val(r, hmap, "Status") != "PUBLISHED":
-                continue
-            tt_st = get_val(r, hmap, "TikTok Status")
-            if tt_st not in TIKTOK_CATCHUP_STATUSES:
-                continue
-            video_url = get_val(r, hmap, "Video URL")
-            if not video_url.startswith("http"):
-                update_cells(ws, row_num, hmap, {"TikTok Status": "PENDING_TIKTOK", "Last Error": "TikTok catch-up waiting: Video URL is missing."})
-                continue
-
-            master_file = f"master_fh_catchup_{row_num}.mp4"
-            variant_file = f"tt_var_catchup_{row_num}.mp4"
-            try:
-                raw_title = get_val(r, hmap, "Shorts Title")
-                script_text = get_val(r, hmap, "Voiceover Script")
-                topic_text = get_val(r, hmap, "Story Topic")
-                mood_text = get_val(r, hmap, "Content Mood")
-                disclosure_flag = get_val(r, hmap, "AI Disclosure")
-                release_id = get_val(r, hmap, "Release ID")
-                disclose_ai = should_disclose_ai(disclosure_flag, topic_text, mood_text)
-                meta = generate_platform_metadata(raw_title, script_text, disclose_ai)
-
-                with requests.get(video_url, stream=True, timeout=120) as resp:
-                    resp.raise_for_status()
-                    with open(master_file, "wb") as f:
-                        for chunk in resp.iter_content(8192):
-                            if chunk:
-                                f.write(chunk)
-                create_unique_platform_variant(master_file, "tt", variant_file)
-                tt_url = publish_tiktok(variant_file, meta, disclose_ai)
-                if tt_url.startswith("SKIPPED_"):
-                    update_cells(ws, row_num, hmap, {"TikTok Status": "SKIPPED_NOT_CONFIGURED", "Cleanup Status": "RETAINED_FOR_TIKTOK"})
-                    return
-
-                update_cells(ws, row_num, hmap, {
-                    "TikTok Status": "PUBLISHED",
-                    "TikTok URL": tt_url,
-                    "Cleanup Status": "PENDING_CLEANUP",
-                    "Last Error": "",
-                })
-                cleaned = delete_release(release_id)
-                update_cells(ws, row_num, hmap, {"Cleanup Status": "DELETED" if cleaned else "RETAINED_RELEASE_DELETE_UNAVAILABLE"})
-                notify_telegram(f"🎵 <b>TikTok catch-up upload accepted (Row {row_num})</b>\n{tt_url}\nYouTube, Facebook and Instagram were not reposted.")
-                return
-            except Exception as exc:
-                update_cells(ws, row_num, hmap, {"TikTok Status": "PENDING_TIKTOK", "Cleanup Status": "RETAINED_FOR_TIKTOK", "Last Error": f"TikTok catch-up: {str(exc)[:500]}"})
-                notify_telegram(f"⚠️ <b>TikTok catch-up failed (Row {row_num})</b>\n{str(exc)[:700]}\nThe source release was retained; other platforms were not reposted.")
-                return
-            finally:
-                for path in (master_file, variant_file):
-                    if os.path.exists(path):
-                        os.remove(path)
-
-    # Normal publishing queue.
     for idx in range(1, len(rows)):
         row_num = idx + 1
         r = rows[idx]
-        st = get_val(r, hmap, "Status")
-        is_forced = (st == "FORCE_PUBLISH") or (FORCE_ROW and str(row_num) == FORCE_ROW)
+        status = get_val(r, hmap, "Status")
+        is_forced = status == "FORCE_PUBLISH" or (FORCE_ROW and str(row_num) == FORCE_ROW)
 
         if not is_forced:
             if published_today >= daily_limit:
-                print(f"Daily publish limit ({daily_limit}) reached. Locked until next UTC day.")
+                print(f"Daily publish limit ({daily_limit}) reached; waiting for next UTC day.")
                 return
-            if st == "APPROVED":
+            if status == "APPROVED":
                 pass
-            elif st == "SCHEDULED":
+            elif status == "SCHEDULED":
                 due = parse_utc(get_val(r, hmap, "Target Publish Slot (UTC)"))
-                if not due or now_utc < due:
+                if due is None or now_utc < due:
                     continue
             else:
                 continue
 
         video_url = get_val(r, hmap, "Video URL")
-        if not video_url.startswith("http"):
+        if not video_url.startswith("https://"):
+            update_cells(ws, row_num, hmap, {"Last Error": "Video URL is missing or is not HTTPS."})
             continue
 
         raw_title = get_val(r, hmap, "Shorts Title")
@@ -438,125 +338,110 @@ def main():
         release_id = get_val(r, hmap, "Release ID")
         disclose_ai = should_disclose_ai(disclosure_flag, topic_text, mood_text)
         meta = generate_platform_metadata(raw_title, script_text, disclose_ai)
-
         master_file = f"master_fh_{row_num}.mp4"
+
         try:
             with requests.get(video_url, stream=True, timeout=120) as resp:
                 resp.raise_for_status()
                 with open(master_file, "wb") as f:
-                    for chunk in resp.iter_content(8192):
+                    for chunk in resp.iter_content(1024 * 1024):
                         if chunk:
                             f.write(chunk)
+            if not os.path.exists(master_file) or os.path.getsize(master_file) < 1024:
+                raise RuntimeError("Downloaded video is empty or unexpectedly small.")
 
             yt_st = get_val(r, hmap, "YouTube Status")
             fb_st = get_val(r, hmap, "Facebook Status")
             ig_st = get_val(r, hmap, "Instagram Status")
-            tt_st = get_val(r, hmap, "TikTok Status")
             next_slot = (now_utc + timedelta(minutes=stagger_mins)).strftime("%Y-%m-%d %H:%M UTC")
+            published_any = False
 
-            if not is_done(yt_st):
-                v_yt = f"yt_var_{row_num}.mp4"
+            # Each scheduled run publishes at most one platform, preserving the existing stagger.
+            if yt_st != "PUBLISHED":
+                variant = f"yt_var_{row_num}.mp4"
                 try:
-                    create_unique_platform_variant(master_file, "yt", v_yt)
-                    yt_url = publish_youtube(v_yt, meta, disclose_ai)
+                    create_unique_platform_variant(master_file, "yt", variant)
+                    platform_url = publish_youtube(variant, meta, disclose_ai)
                 finally:
-                    if os.path.exists(v_yt):
-                        os.remove(v_yt)
+                    if os.path.exists(variant):
+                        os.remove(variant)
                 update_cells(ws, row_num, hmap, {
-                    "YouTube Status": "PUBLISHED", "YouTube URL": yt_url,
+                    "YouTube Status": "PUBLISHED", "YouTube URL": platform_url,
                     "Status": "FORCE_PUBLISH" if is_forced else "SCHEDULED",
                     "Target Publish Slot (UTC)": now_utc.strftime("%Y-%m-%d %H:%M UTC") if is_forced else next_slot,
                     "Last Error": "",
                 })
-                notify_telegram(f"▶️ <b>YouTube Published (Row {row_num}):</b>\n{yt_url}\nNext platform scheduled in {0 if is_forced else stagger_mins} min.")
+                notify_telegram(f"▶️ <b>YouTube published (Row {row_num})</b>\n{platform_url}")
+                published_any = True
                 if not is_forced:
                     return
 
-            if not is_done(fb_st):
-                v_fb = f"fb_var_{row_num}.mp4"
+            if fb_st != "PUBLISHED":
+                variant = f"fb_var_{row_num}.mp4"
                 try:
-                    create_unique_platform_variant(master_file, "fb", v_fb)
-                    fb_url = publish_facebook(v_fb, meta)
+                    create_unique_platform_variant(master_file, "fb", variant)
+                    platform_url = publish_facebook(variant, meta)
                 finally:
-                    if os.path.exists(v_fb):
-                        os.remove(v_fb)
+                    if os.path.exists(variant):
+                        os.remove(variant)
                 update_cells(ws, row_num, hmap, {
-                    "Facebook Status": "PUBLISHED", "Facebook URL": fb_url,
+                    "Facebook Status": "PUBLISHED", "Facebook URL": platform_url,
                     "Status": "FORCE_PUBLISH" if is_forced else "SCHEDULED",
                     "Target Publish Slot (UTC)": now_utc.strftime("%Y-%m-%d %H:%M UTC") if is_forced else next_slot,
                     "Last Error": "",
                 })
-                notify_telegram(f"📘 <b>Facebook Reels Published (Row {row_num}):</b>\n{fb_url}\nNext platform scheduled in {0 if is_forced else stagger_mins} min.")
+                notify_telegram(f"📘 <b>Facebook Reels published (Row {row_num})</b>\n{platform_url}")
+                published_any = True
                 if not is_forced:
                     return
 
-            if not is_done(ig_st):
-                ig_url = publish_instagram(video_url, meta)
-                if ig_url == "SKIPPED_NO_IG_CREDS":
-                    update_cells(ws, row_num, hmap, {"Instagram Status": "SKIPPED_NO_IG_CREDS"})
-                    notify_telegram(f"ℹ️ <b>Instagram skipped (Row {row_num}):</b> credentials are not configured.")
-                else:
-                    update_cells(ws, row_num, hmap, {
-                        "Instagram Status": "PUBLISHED", "Instagram URL": ig_url,
-                        "Status": "FORCE_PUBLISH" if is_forced else "SCHEDULED",
-                        "Target Publish Slot (UTC)": now_utc.strftime("%Y-%m-%d %H:%M UTC") if is_forced else next_slot,
-                        "Last Error": "",
-                    })
-                    notify_telegram(f"📸 <b>Instagram Reels Published (Row {row_num}):</b>\n{ig_url}\nNext platform scheduled in {0 if is_forced else stagger_mins} min.")
-                    if not is_forced:
-                        return
-
-            # TikTok is optional until the account/app is approved and its token is configured.
-            if not is_done(tt_st):
-                if not TIKTOK_ACCESS_TOKEN:
-                    update_cells(ws, row_num, hmap, {
-                        "TikTok Status": "SKIPPED_NOT_CONFIGURED",
-                        "Cleanup Status": "RETAINED_FOR_TIKTOK",
-                        "Status": "PUBLISHED",
-                        "Daily Slot Used": now_utc.strftime("%Y-%m-%d %H:%M UTC"),
-                        "Last Error": "",
-                    })
-                    notify_telegram(
-                        f"✅ <b>Configured platforms complete (Row {row_num})</b>\n"
-                        "YouTube, Facebook and Instagram are complete. TikTok was skipped because its token is not configured.\n"
-                        "The source release is retained for TikTok catch-up after approval."
-                    )
+            if ig_st != "PUBLISHED":
+                platform_url = publish_instagram(video_url, meta)
+                update_cells(ws, row_num, hmap, {
+                    "Instagram Status": "PUBLISHED", "Instagram URL": platform_url,
+                    "Status": "FORCE_PUBLISH" if is_forced else "SCHEDULED",
+                    "Target Publish Slot (UTC)": now_utc.strftime("%Y-%m-%d %H:%M UTC") if is_forced else next_slot,
+                    "Last Error": "",
+                })
+                notify_telegram(f"📸 <b>Instagram Reels published (Row {row_num})</b>\n{platform_url}")
+                published_any = True
+                if not is_forced:
                     return
 
-                v_tt = f"tt_var_{row_num}.mp4"
-                try:
-                    create_unique_platform_variant(master_file, "tt", v_tt)
-                    tt_url = publish_tiktok(v_tt, meta, disclose_ai)
-                finally:
-                    if os.path.exists(v_tt):
-                        os.remove(v_tt)
-
-                if tt_url.startswith("SKIPPED_"):
-                    update_cells(ws, row_num, hmap, {
-                        "TikTok Status": "SKIPPED_NOT_CONFIGURED", "Cleanup Status": "RETAINED_FOR_TIKTOK",
-                        "Status": "PUBLISHED", "Daily Slot Used": now_utc.strftime("%Y-%m-%d %H:%M UTC"),
-                    })
-                    notify_telegram(f"ℹ️ <b>TikTok skipped (Row {row_num}).</b> Source release retained for later catch-up.")
-                    return
-
-                update_cells(ws, row_num, hmap, {"TikTok Status": "PUBLISHED", "TikTok URL": tt_url, "Cleanup Status": "PENDING_CLEANUP"})
+            # All three configured platforms are published; TikTok is intentionally absent.
+            fresh_rows = ws.get_all_values()
+            fresh_row = fresh_rows[row_num - 1] if row_num - 1 < len(fresh_rows) else r
+            all_done = all(get_val(fresh_row, hmap, col) == "PUBLISHED" for col in ("YouTube Status", "Facebook Status", "Instagram Status"))
+            if all_done:
+                update_cells(ws, row_num, hmap, {
+                    "Status": "PUBLISHED",
+                    "Daily Slot Used": now_utc.strftime("%Y-%m-%d %H:%M UTC"),
+                    "Last Error": "",
+                })
                 cleaned = delete_release(release_id)
                 update_cells(ws, row_num, hmap, {
-                    "Status": "PUBLISHED", "Daily Slot Used": now_utc.strftime("%Y-%m-%d %H:%M UTC"),
-                    "Cleanup Status": "DELETED" if cleaned else "RETAINED_RELEASE_DELETE_UNAVAILABLE", "Last Error": "",
+                    "Cleanup Status": "DELETED" if cleaned else "RETAINED_RELEASE_DELETE_UNAVAILABLE"
                 })
-                notify_telegram(f"🎵 <b>All configured channels complete (Row {row_num})!</b>\nTikTok upload accepted: {tt_url}")
-                return
-
-            # TikTok may already be published, or all configured platforms may have been skipped.
-            if is_done(yt_st) and is_done(fb_st) and is_done(ig_st) and is_done(tt_st):
-                update_cells(ws, row_num, hmap, {"Status": "PUBLISHED", "Daily Slot Used": now_utc.strftime("%Y-%m-%d %H:%M UTC")})
-                return
+                notify_telegram(
+                    f"✅ <b>Furora Haven publishing complete (Row {row_num})</b>\n"
+                    "YouTube, Facebook and Instagram are published. TikTok is not part of this workflow."
+                )
+            return
 
         except Exception as exc:
-            update_cells(ws, row_num, hmap, {"Last Error": str(exc)[:1000]})
-            notify_telegram(f"❌ <b>Publishing failed (Row {row_num})</b>\n{str(exc)[:700]}")
-            raise
+            retry_slot = (datetime.now(timezone.utc) + timedelta(minutes=15)).strftime("%Y-%m-%d %H:%M UTC")
+            update_cells(ws, row_num, hmap, {
+                "Status": "FORCE_PUBLISH" if is_forced else "SCHEDULED",
+                "Target Publish Slot (UTC)": retry_slot,
+                "Last Error": f"{type(exc).__name__}: {str(exc)[:850]}",
+            })
+            notify_telegram(
+                f"⚠️ <b>Publishing attempt needs retry (Row {row_num})</b>\n"
+                f"{type(exc).__name__}: {str(exc)[:600]}\n"
+                "Already-published platform statuses were preserved; the failed step will be retried."
+            )
+            # Do not fail the whole GitHub Actions run; the next scheduled run retries this row.
+            return
         finally:
             if os.path.exists(master_file):
                 os.remove(master_file)
