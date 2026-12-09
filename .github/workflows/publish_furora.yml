@@ -4,9 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       force_row:
-        description: "Optional row number to force publish"
+        description: "Optional Google Sheets row number to process. Compliance PASS is still required."
         required: false
         default: ""
+        type: string
   schedule:
     - cron: "*/15 * * * *"
 
@@ -25,11 +26,15 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: requirements.txt
 
       - name: Install FFmpeg & Python Dependencies
         run: |
@@ -50,7 +55,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          FORCE_ROW: ${{ github.event.inputs.force_row }}
+          FORCE_ROW: ${{ inputs.force_row }}
         run: python publish_furora.py
