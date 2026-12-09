@@ -8,6 +8,10 @@ import html
 import asyncio
 import tempfile
 import subprocess
+import wave
+import hashlib
+import random
+from array import array
 from typing import List, Dict, Tuple
 
 import requests
@@ -19,17 +23,14 @@ from PIL import Image, ImageDraw, ImageFont, ImageFilter
 VOICE_NAME = os.environ.get("FURORA_VOICE", "en-US-AriaNeural")
 GITHUB_REPO = os.environ.get("GITHUB_REPOSITORY", "motiurinfofurora/furora-haven-bot")
 SHEET_NAME = "Furora_Queue"
-BGM_FILE = "bgm.mp3"
-LOGO_FILE = "logo.jpg"
+LOGO_FILE_CANDIDATES = ("logo.webp", "logo.png", "logo.jpg")
 
-BGM_VOICE_VOLUME = 0.16
-BGM_OUTRO_VOLUME = 0.26
+BGM_VOICE_VOLUME = 0.18
 
 VIDEO_WIDTH = 1080
 VIDEO_HEIGHT = 1920
 FPS = 30
-OUTRO_DURATION = 3.0
-COVER_DURATION = 0.25
+OUTRO_DURATION = 1.05  # brand mark overlays the moving final shot; no extra end-card duration
 
 # Strictly dangerous / policy-violating terms that must still block execution
 STRICT_BANNED_WORDS = {
@@ -217,74 +218,135 @@ def generate_english_voiceover(script: str, work_dir: str) -> Tuple[str, List[Di
     return final_wav, subtitle_segs
 
 
-def build_dynamic_bgm(total_dur: float, voice_dur: float, mood: str, work_dir: str) -> str:
-    out_bgm = os.path.join(work_dir, "dynamic_bgm.wav")
+def _music_profile(mood: str):
+    """Choose a musical palette from the story mood."""
     m = (mood or "").lower()
-    if "fun" in m or "entertain" in m:
-        tempo_hz = 2.8
-        f1, f2, f3 = 261.63, 329.63, 392.00
-    else:
-        tempo_hz = 1.85
-        f1, f2, f3 = 220.00, 261.63, 329.63
+    if any(k in m for k in ("fun", "entertain", "playful", "comedy", "cute")):
+        return {
+            "bpm": 112, "scale": [0, 2, 4, 7, 9],
+            "progression": [[0, 4, 7], [7, 11, 14], [9, 12, 16], [5, 9, 12]],
+            "pad": 0.050, "pluck": 0.090, "bass": 0.030, "minor": False
+        }
+    if any(k in m for k in ("suspense", "curious", "mystery", "surprise")):
+        return {
+            "bpm": 96, "scale": [0, 2, 3, 7, 9],
+            "progression": [[0, 3, 7], [5, 8, 12], [3, 7, 10], [7, 10, 14]],
+            "pad": 0.055, "pluck": 0.065, "bass": 0.038, "minor": True
+        }
+    if any(k in m for k in ("emotional", "heartwarm", "bond", "loyal", "friend")):
+        return {
+            "bpm": 84, "scale": [0, 2, 4, 7, 9],
+            "progression": [[0, 4, 7], [9, 12, 16], [5, 9, 12], [7, 11, 14]],
+            "pad": 0.060, "pluck": 0.075, "bass": 0.032, "minor": False
+        }
+    return {
+        "bpm": 100, "scale": [0, 2, 4, 7, 9],
+        "progression": [[0, 4, 7], [5, 9, 12], [7, 11, 14], [0, 4, 7]],
+        "pad": 0.052, "pluck": 0.080, "bass": 0.030, "minor": False
+    }
 
-    hook_end = min(3.5, voice_dur)
-    mid_end = min(max(hook_end + 0.5, voice_dur * 0.65), voice_dur)
-    fade_st = max(0.0, total_dur - 1.0)
 
-    if os.path.exists(BGM_FILE):
-        af = (
-            f"[0:a]aloop=loop=-1:size=2147483647,asetpts=PTS-STARTPTS,atrim=0:{total_dur:.2f},"
-            f"asplit=4[p0][p1][p2][p3];"
-            f"[p0]atrim=0:{hook_end:.2f},asetpts=PTS-STARTPTS,equalizer=f=1100:t=q:w=1.4:g=3.0,volume={BGM_VOICE_VOLUME*1.18:.4f}[s0];"
-            f"[p1]atrim={hook_end:.2f}:{mid_end:.2f},asetpts=PTS-STARTPTS,equalizer=f=340:t=q:w=1.0:g=2.0,volume={BGM_VOICE_VOLUME*0.95:.4f}[s1];"
-            f"[p2]atrim={mid_end:.2f}:{voice_dur:.2f},asetpts=PTS-STARTPTS,equalizer=f=650:t=q:w=1.2:g=2.5,volume={BGM_VOICE_VOLUME*1.08:.4f}[s2];"
-            f"[p3]atrim={voice_dur:.2f}:{total_dur:.2f},asetpts=PTS-STARTPTS,equalizer=f=520:t=q:w=1.0:g=2.0,volume={BGM_OUTRO_VOLUME}[s3];"
-            f"[s0][s1][s2][s3]concat=n=4:v=0:a=1,afade=t=in:st=0:d=0.35,afade=t=out:st={fade_st:.2f}:d=1.0,"
-            f"aformat=sample_rates=44100:channel_layouts=stereo[bgm_out]"
-        )
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-threads", "2", "-i", BGM_FILE,
-                "-filter_complex", af, "-map", "[bgm_out]",
-                "-c:a", "pcm_s16le", out_bgm
-            ],
-            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-        )
-    else:
-        expr = (
-            f"0.13*sin(2*PI*({f1}*(1+0.07*sin(2*PI*t/5.5)))*t)*(0.55+0.45*sin(2*PI*{tempo_hz}*t)) + "
-            f"0.10*sin(2*PI*({f2}*(1+0.05*cos(2*PI*t/7.0)))*t)*(0.5+0.5*sin(2*PI*{tempo_hz*0.5}*t)) + "
-            f"0.07*sin(2*PI*({f3}*(1-0.05*sin(2*PI*t/6.8)))*t)*(0.6+0.4*cos(2*PI*0.6*t))"
-        )
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-threads", "2",
-                "-f", "lavfi", "-i", f"aevalsrc='{expr}':s=44100:d={total_dur:.2f}",
-                "-af", f"lowpass=f=1500,highpass=f=90,afade=t=in:st=0:d=0.35,afade=t=out:st={fade_st:.2f}:d=1.0,aformat=sample_rates=44100:channel_layouts=stereo",
-                "-c:a", "pcm_s16le", out_bgm
-            ],
-            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-        )
+def build_dynamic_bgm(total_dur: float, voice_dur: float, mood: str, work_dir: str,
+                      story_seed: str = "") -> str:
+    """
+    Compose an original, mood-matched instrumental bed for this episode.
+    A stable story hash changes the arpeggio and melodic contour per episode.
+    Uses Python's standard library only; no external music API or copyrighted track.
+    """
+    out_bgm = os.path.join(work_dir, "dynamic_bgm.wav")
+    profile = _music_profile(mood)
+    seed = int(hashlib.sha256((story_seed + "|" + mood).encode("utf-8")).hexdigest()[:8], 16)
+    rng = random.Random(seed)
+
+    sample_rate = 22050
+    count = max(1, int(total_dur * sample_rate))
+    beat = 60.0 / profile["bpm"]
+    chord_len = beat * 4
+    scale = profile["scale"]
+    melody = []
+    for _ in range(max(1, int(total_dur / (beat * 0.5)) + 4)):
+        degree = rng.choice([0, 1, 2, 3, 4, 2, 1])
+        octave = rng.choice([0, 12, 12, 19])
+        melody.append(scale[degree] + octave)
+
+    progression = profile["progression"]
+    pcm = array("h")
+    two_pi = 2.0 * math.pi
+    root_midi = 48 if profile["minor"] else 50
+
+    for i in range(count):
+        t = i / sample_rate
+        chord_index = int(t / chord_len) % len(progression)
+        chord_age = t % chord_len
+        chord = progression[chord_index]
+        # Gentle chord pad with a slow attack/release, giving the track a warm bed.
+        attack = min(1.0, chord_age / 0.35)
+        release = min(1.0, max(0.0, (chord_len - chord_age) / 0.45))
+        pad_env = min(attack, release)
+        pad = 0.0
+        for j, semitone in enumerate(chord):
+            midi = root_midi + semitone
+            freq = 440.0 * (2.0 ** ((midi - 69) / 12.0))
+            pad += math.sin(two_pi * freq * t + j * 0.17) * 0.62
+            pad += math.sin(two_pi * freq * 2.002 * t + j * 0.31) * 0.12
+        pad = (pad / max(1, len(chord))) * profile["pad"] * pad_env
+
+        # Soft piano-like plucks: short decays and a per-episode melodic variation.
+        step_len = beat * 0.5
+        step = int(t / step_len)
+        local_t = t - step * step_len
+        note = melody[step % len(melody)]
+        midi = root_midi + 12 + note
+        freq = 440.0 * (2.0 ** ((midi - 69) / 12.0))
+        pluck_env = math.exp(-local_t * (5.2 if profile["bpm"] > 100 else 4.0))
+        pluck = (
+            math.sin(two_pi * freq * local_t) * 0.78
+            + math.sin(two_pi * freq * 2.01 * local_t) * 0.18
+            + math.sin(two_pi * freq * 3.0 * local_t) * 0.05
+        ) * profile["pluck"] * pluck_env
+
+        # Subtle bass pulse anchors the rhythm without competing with narration.
+        beat_phase = t % beat
+        bass_env = math.exp(-beat_phase * 7.0)
+        bass_freq = 55.0 if chord_index % 2 == 0 else 49.0
+        bass = math.sin(two_pi * bass_freq * t) * profile["bass"] * bass_env
+
+        # A gentle lift during the final payoff, then a smooth musical fade.
+        lift = 1.0 + 0.16 * min(1.0, max(0.0, (t - voice_dur * 0.68) / max(0.5, voice_dur * 0.22)))
+        fade_in = min(1.0, t / 0.35)
+        fade_out = min(1.0, max(0.0, (total_dur - t) / 0.75))
+        sample = max(-0.92, min(0.92, (pad + pluck + bass) * lift * fade_in * fade_out))
+        pcm.append(int(sample * 32767))
+
+    with wave.open(out_bgm, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm.tobytes())
     return out_bgm
 
 
 def load_clean_logo_image(icon_only: bool = False) -> Image.Image:
-    logo_candidates = [LOGO_FILE, "logo.png"]
-    for cand in logo_candidates:
-        if cand and os.path.exists(cand):
+    """
+    Load the complete Furora Haven logo (including its wordmark).
+    The old icon-only crop is intentionally disabled: the outro must show the
+    complete logo and the exact Furora Haven brand name.
+    """
+    for cand in LOGO_FILE_CANDIDATES:
+        if os.path.exists(cand):
             raw = Image.open(cand).convert("RGBA")
             w, h = raw.size
             px = raw.load()
-
             visited = set()
             stack = [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)]
-            bg_samples = [px[x, y][:3] for x, y in stack]
-            bg_r = sum(c[0] for c in bg_samples) // 4
-            bg_g = sum(c[1] for c in bg_samples) // 4
-            bg_b = sum(c[2] for c in bg_samples) // 4
+            samples = [px[x, y][:3] for x, y in stack]
+            bg_r = sum(c[0] for c in samples) // 4
+            bg_g = sum(c[1] for c in samples) // 4
+            bg_b = sum(c[2] for c in samples) // 4
 
             def is_bg(r: int, g: int, b: int) -> bool:
-                return abs(r - bg_r) + abs(g - bg_g) + abs(b - bg_b) < 75
+                # Only remove near-white background pixels connected to the edges.
+                return min(r, g, b) > 225 and (max(r, g, b) - min(r, g, b)) < 35
 
             while stack:
                 cx, cy = stack.pop()
@@ -294,24 +356,15 @@ def load_clean_logo_image(icon_only: bool = False) -> Image.Image:
                 r, g, b, a = px[cx, cy]
                 if is_bg(r, g, b):
                     px[cx, cy] = (r, g, b, 0)
-                    stack.extend([(cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)])
+                    stack.extend(((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)))
 
-            r_ch, g_ch, b_ch, a_ch = raw.split()
-            a_ch = a_ch.filter(ImageFilter.GaussianBlur(radius=1.0))
-            cleaned = Image.merge("RGBA", (r_ch, g_ch, b_ch, a_ch))
-
-            if icon_only:
-                cleaned = cleaned.crop((0, 0, w, int(h * 0.74)))
-
-            bbox = cleaned.getbbox()
+            # Slightly soften the cutout edge without erasing the logo details.
+            alpha = raw.getchannel("A").filter(ImageFilter.GaussianBlur(radius=0.7))
+            raw.putalpha(alpha)
+            bbox = raw.getbbox()
             if bbox:
-                cleaned = cleaned.crop(bbox)
-            return cleaned
-
-    img = Image.new("RGBA", (600, 600), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-    draw.ellipse([80, 80, 520, 520], fill=(250, 204, 21, 255))
-    return img
+                return raw.crop(bbox)
+    raise FileNotFoundError("Furora Haven logo not found. Add logo.webp (preferred) or logo.png/logo.jpg.")
 
 
 def create_corner_badge_png(base_logo: Image.Image, work_dir: str) -> str:
@@ -462,9 +515,10 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
         card_png = os.path.join(work_dir, f"fallback_card_{idx}.png")
         card_mp4 = os.path.join(work_dir, f"clip_{idx}.mp4")
         img = Image.new("RGB", (VIDEO_WIDTH, VIDEO_HEIGHT), (16, 32, 56))
+        # Neutral fallback visual only: never place the brand name inside the story.
         draw = ImageDraw.Draw(img)
-        fnt = find_font(48)
-        draw.text((140, 880), "Furora Haven", font=fnt, fill=(250, 204, 21))
+        draw.ellipse((250, 520, 830, 1100), fill=(28, 58, 88), outline=(245, 185, 55), width=8)
+        draw.ellipse((390, 660, 690, 960), fill=(244, 190, 75))
         img.save(card_png, "PNG")
         subprocess.run(
             [
@@ -555,36 +609,38 @@ def build_subtitle_track(segs: List[Dict], voice_dur: float, work_dir: str) -> s
     return out_mov
 
 
-def build_logo_only_outro_clip(base_logo: Image.Image, out_mp4: str, work_dir: str):
-    png_p = os.path.join(work_dir, "outro_logo.png")
-    bg = Image.new("RGBA", (VIDEO_WIDTH, VIDEO_HEIGHT), (10, 22, 42, 255))
-
-    halo = Image.new("RGBA", (VIDEO_WIDTH, VIDEO_HEIGHT), (0, 0, 0, 0))
-    hdraw = ImageDraw.Draw(halo)
-    hdraw.ellipse([170, 590, 910, 1330], fill=(250, 180, 30, 65))
-    halo = halo.filter(ImageFilter.GaussianBlur(radius=75))
-    bg = Image.alpha_composite(bg, halo)
-
-    max_dim = 560
-    ratio = min(max_dim / max(1, base_logo.width), max_dim / max(1, base_logo.height))
-    target_w = max(1, int(base_logo.width * ratio))
-    target_h = max(1, int(base_logo.height * ratio))
-    logo_big = base_logo.resize((target_w, target_h), Image.Resampling.LANCZOS)
-
-    lx = (VIDEO_WIDTH - target_w) // 2
-    ly = (VIDEO_HEIGHT - target_h) // 2
-    bg.paste(logo_big, (lx, ly), logo_big)
-    bg.convert("RGB").save(png_p, "PNG")
-
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-threads", "2", "-loop", "1", "-t", str(OUTRO_DURATION), "-i", png_p,
-            "-vf", f"scale={int(VIDEO_WIDTH*1.05)}:{int(VIDEO_HEIGHT*1.05)}:force_original_aspect_ratio=increase,crop={VIDEO_WIDTH}:{VIDEO_HEIGHT}:'(iw-ow)/2+10*sin(t)':(ih-oh)/2,format=yuv420p",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-r", str(FPS), out_mp4
-        ],
-        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+def build_branded_outro_overlay(full_logo: Image.Image, out_png: str):
+    """
+    Make a compact transparent logo plate that sits over the final moving shot.
+    It does not append a static end card or add extra runtime to the Short.
+    """
+    canvas = Image.new("RGBA", (VIDEO_WIDTH, VIDEO_HEIGHT), (0, 0, 0, 0))
+    max_w, max_h = 500, 500
+    ratio = min(max_w / full_logo.width, max_h / full_logo.height)
+    logo = full_logo.resize(
+        (max(1, int(full_logo.width * ratio)), max(1, int(full_logo.height * ratio))),
+        Image.Resampling.LANCZOS
     )
-    os.remove(png_p)
+
+    plate_w = min(570, logo.width + 64)
+    plate_h = min(570, logo.height + 54)
+    x = (VIDEO_WIDTH - plate_w) // 2
+    y = VIDEO_HEIGHT - plate_h - 170
+
+    plate = Image.new("RGBA", (plate_w, plate_h), (0, 0, 0, 0))
+    pd = ImageDraw.Draw(plate)
+    pd.rounded_rectangle(
+        (0, 0, plate_w - 1, plate_h - 1),
+        radius=42,
+        fill=(8, 22, 43, 172),
+        outline=(245, 185, 55, 105),
+        width=2
+    )
+    lx = (plate_w - logo.width) // 2
+    ly = (plate_h - logo.height) // 2
+    plate.alpha_composite(logo, (lx, ly))
+    canvas.alpha_composite(plate, (x, y))
+    canvas.save(out_png, "PNG")
 
 
 def create_thumbnail(title: str, first_clip: str, out_jpg: str, work_dir: str):
@@ -630,20 +686,23 @@ def create_thumbnail(title: str, first_clip: str, out_jpg: str, work_dir: str):
     canvas.convert("RGB").save(out_jpg, "JPEG", quality=92)
 
 
-def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb_jpg: str, mood: str, out_mp4: str, work_dir: str):
+def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb_jpg: str,
+                       mood: str, out_mp4: str, work_dir: str, story_seed: str = ""):
     probe = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", voice_wav],
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "default=noprint_wrappers=1:nokey=1", voice_wav],
         capture_output=True, text=True, check=True
     )
     voice_dur = max(1.0, float(probe.stdout.strip()))
-    total_dur = voice_dur + OUTRO_DURATION
+    total_dur = voice_dur  # no separate 3-second static outro
 
     sub_mov = build_subtitle_track(subs, voice_dur, work_dir)
-    icon_logo = load_clean_logo_image(icon_only=True)
-    badge_png = create_corner_badge_png(icon_logo, work_dir)
-    outro_mp4 = os.path.join(work_dir, "outro.mp4")
-    build_logo_only_outro_clip(icon_logo, outro_mp4, work_dir)
-    bgm_wav = build_dynamic_bgm(total_dur, voice_dur, mood, work_dir)
+    full_logo = load_clean_logo_image()
+    outro_png = os.path.join(work_dir, "branded_outro_overlay.png")
+    build_branded_outro_overlay(full_logo, outro_png)
+    bgm_wav = build_dynamic_bgm(
+        total_dur, voice_dur, mood, work_dir, story_seed=story_seed
+    )
 
     concat_list = os.path.join(work_dir, "clips_concat.txt")
     loops_needed = max(1, math.ceil(voice_dur / 2.2))
@@ -661,16 +720,15 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
     )
 
+    outro_start = max(0.0, total_dur - OUTRO_DURATION)
     filters = [
-        f"[0:v]tpad=stop_mode=clone:stop_duration={OUTRO_DURATION:.2f}[v0]",
-        f"[5:v]format=rgba[lg]",
-        f"[v0][lg]overlay=W-w-36:72:enable='between(t,0,{voice_dur:.2f})'[v_logo]",
-        f"[v_logo][2:v]overlay=(W-w)/2:1320:enable='between(t,0,{voice_dur:.2f})'[v1]",
-        f"[v1][3:v]overlay=0:0:enable='between(t,{voice_dur:.2f},{total_dur:.2f})'[v2]",
-        f"[4:v]scale={VIDEO_WIDTH}:{VIDEO_HEIGHT}:force_original_aspect_ratio=increase,crop={VIDEO_WIDTH}:{VIDEO_HEIGHT}[cov]",
-        f"[v2][cov]overlay=0:0:enable='between(t,0,{COVER_DURATION:.2f})'[v_out]",
-        f"[1:a]apad=pad_dur={OUTRO_DURATION:.2f}[vpad]",
-        f"[vpad][6:a]amix=inputs=2:duration=first:weights='1.0 1.0'[a_out]",
+        "[0:v]format=yuv420p[v0]",
+        f"[3:v]format=rgba,fade=t=in:st={outro_start:.2f}:d=0.30:alpha=1[endlogo]",
+        f"[v0][endlogo]overlay=0:0:enable='between(t,{outro_start:.2f},{total_dur:.2f})'[v1]",
+        "[v1][2:v]overlay=0:0:shortest=1[v_out]",
+        "[1:a]apad=pad_dur=0.15[voice]",
+        f"[4:a]volume={BGM_VOICE_VOLUME:.3f},afade=t=out:st={max(0.0,total_dur-0.8):.2f}:d=0.75[music]",
+        "[voice][music]amix=inputs=2:duration=first:dropout_transition=0:weights='1.0 0.75',loudnorm=I=-14:TP=-1.5:LRA=11[a_out]"
     ]
 
     subprocess.run(
@@ -679,9 +737,7 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
             "-i", stitched_mp4,
             "-i", voice_wav,
             "-i", sub_mov,
-            "-i", outro_mp4,
-            "-loop", "1", "-t", f"{COVER_DURATION:.2f}", "-i", thumb_jpg,
-            "-i", badge_png,
+            "-loop", "1", "-t", f"{total_dur:.2f}", "-i", outro_png,
             "-i", bgm_wav,
             "-filter_complex", ";".join(filters),
             "-map", "[v_out]", "-map", "[a_out]",
@@ -823,7 +879,7 @@ def main():
             vo_wav, sub_segs = generate_english_voiceover(script, work_dir)
             clips = download_safe_animal_clips(keywords, work_dir, needed=8, script_context=f"{title} {script}")
             create_thumbnail(title, clips[0], jpg_out, work_dir)
-            build_master_video(clips, vo_wav, sub_segs, jpg_out, mood, mp4_out, work_dir)
+            build_master_video(clips, vo_wav, sub_segs, jpg_out, mood, mp4_out, work_dir, story_seed=title + ' ' + script)
 
             rel_id, rel_url = upload_release(mp4_out, jpg_out, target_row, title)
             tg_vid, tg_msg = send_telegram_preview(mp4_out, jpg_out, target_row, title, mood)
