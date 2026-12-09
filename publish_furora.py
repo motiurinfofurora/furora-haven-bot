@@ -1,3 +1,9 @@
+"""
+Furora Haven publisher with a fail-closed Compliance Gate.
+Only queue rows whose Compliance Status is exactly PASS can publish.
+A forced row selection does not override this requirement.
+"""
+
 import os
 import re
 import json
@@ -287,10 +293,17 @@ def main():
     ss = get_spreadsheet()
     ws = ss.worksheet(QUEUE_SHEET)
     hmap = get_header_map(ws)
-    required = ["Status", "Video URL", "YouTube Status", "Facebook Status", "Instagram Status"]
+    required = [
+        "Status", "Video URL", "YouTube Status", "Facebook Status", "Instagram Status",
+        "Compliance Status", "Compliance Issues"
+    ]
     missing = [name for name in required if name not in hmap]
     if missing:
-        raise RuntimeError("Furora_Queue is missing required columns: " + ", ".join(missing))
+        raise RuntimeError(
+            "Publishing stopped safely. Furora_Queue is missing required compliance columns: "
+            + ", ".join(missing)
+            + ". Update the Google Sheets Apps Script and run setupFuroraSheet() first."
+        )
 
     settings = get_settings(ss)
     daily_limit = min(int(settings.get("daily_publish_limit", 2)), int(settings.get("max_daily_cap", 3)))
@@ -324,6 +337,24 @@ def main():
                     continue
             else:
                 continue
+
+        # Fail-closed gate: FORCE_ROW/FORCE_PUBLISH never bypass compliance.
+        compliance_status = get_val(r, hmap, "Compliance Status").strip().upper()
+        if compliance_status != "PASS":
+            compliance_issues = get_val(r, hmap, "Compliance Issues", "No details recorded.")
+            message = (
+                f"Compliance Gate blocked row {row_num}: status={compliance_status or 'MISSING'}. "
+                f"Issues: {compliance_issues[:500]}"
+            )
+            print(message)
+            update_cells(ws, row_num, hmap, {"Last Error": message[:900]})
+            notify_telegram(
+                f"⛔ <b>Publishing blocked by Compliance Gate (Row {row_num})</b>\\n"
+                f"Compliance Status: {compliance_status or 'MISSING'}\\n"
+                f"{compliance_issues[:650]}\\n"
+                "Resolve the review items and set Compliance Status to PASS only after verification."
+            )
+            continue
 
         video_url = get_val(r, hmap, "Video URL")
         if not video_url.startswith("https://"):
