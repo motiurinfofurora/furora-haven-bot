@@ -290,23 +290,43 @@ function getCreatedOrActiveTodayCount_(sheet, map) {
 
 // আগের সব টপিক ও টাইটেল সংগ্রহ করে ডুপ্লিকেট প্রতিরোধ করবে
 function getExistingTopicsAndTitles_(sheet, map) {
-  const lastRow = sheet.getLastRow();
-  if (lastRow < 2) return { list: [], normSet: {} };
-  const rows = sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues();
   const list = [];
   const normSet = {};
-  rows.forEach(r => {
-    const topic = String(r[map["Story Topic"] - 1] || "").trim();
-    const title = String(r[map["Shorts Title"] - 1] || "").trim();
-    if (topic) {
-      list.push(topic);
-      normSet[topic.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()] = true;
-    }
-    if (title) {
-      list.push(title);
-      normSet[title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()] = true;
-    }
-  });
+  const seen = {};
+
+  function addValue(value) {
+    const text = String(value || "").trim();
+    if (!text) return;
+    const norm = text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    if (!norm || seen[norm]) return;
+    seen[norm] = true;
+    list.push(text);
+    normSet[norm] = true;
+  }
+
+  // Include every row in the main Queue, regardless of publishing status.
+  const lastRow = sheet.getLastRow();
+  if (lastRow >= 2) {
+    const rows = sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues();
+    rows.forEach(r => {
+      addValue(r[map["Story Topic"] - 1]);
+      addValue(r[map["Shorts Title"] - 1]);
+    });
+  }
+
+  // Include archive-only records too, including older/legacy stories.
+  const history = getFuroraSpreadsheet_().getSheetByName(FURORA_CONFIG.STORY_HISTORY_SHEET);
+  if (history && history.getLastRow() > 1) {
+    const headers = history.getRange(1, 1, 1, history.getLastColumn()).getValues()[0].map(String);
+    const hm = {};
+    headers.forEach((h, i) => { hm[String(h).trim()] = i; });
+    const rows = history.getRange(2, 1, history.getLastRow() - 1, history.getLastColumn()).getValues();
+    rows.forEach(r => {
+      addValue(r[hm["Topic"]]);
+      addValue(r[hm["Title"]]);
+    });
+  }
+
   return { list: list, normSet: normSet };
 }
 
