@@ -393,11 +393,41 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     '"voiceover_script":"...","action_prompts":["scene 1","scene 2","scene 3"],"keywords":["kw1","kw2","kw3"],"character_dialogue":["MM:SS|speaker|short line"],' +
     '"story_dna":{"animal_roles":"...","hook_mechanic":"...","setting":"...","conflict":"...","reveal":"...","payoff":"...","visual_signature":"..."}}';
 
+  const responseSchema = {
+    type: "OBJECT",
+    properties: {
+      story_topic: { type: "STRING" },
+      content_mood: { type: "STRING" },
+      creative_style: { type: "STRING" },
+      shorts_title: { type: "STRING" },
+      voiceover_script: { type: "STRING" },
+      action_prompts: { type: "ARRAY", items: { type: "STRING" } },
+      keywords: { type: "ARRAY", items: { type: "STRING" } },
+      character_dialogue: { type: "ARRAY", items: { type: "STRING" } },
+      story_dna: {
+        type: "OBJECT",
+        properties: {
+          animal_roles: { type: "STRING" },
+          hook_mechanic: { type: "STRING" },
+          setting: { type: "STRING" },
+          conflict: { type: "STRING" },
+          reveal: { type: "STRING" },
+          payoff: { type: "STRING" },
+          visual_signature: { type: "STRING" }
+        },
+        required: ["animal_roles", "hook_mechanic", "setting", "conflict", "reveal", "payoff", "visual_signature"]
+      }
+    },
+    required: ["story_topic", "content_mood", "creative_style", "shorts_title", "voiceover_script", "action_prompts", "keywords", "story_dna"]
+  };
+
   const payload = {
     contents: [{ parts: [{ text: prompt }] }],
     generationConfig: {
       responseMimeType: "application/json",
-      temperature: 0.75
+      responseSchema: responseSchema,
+      temperature: 0.75,
+      maxOutputTokens: 8192
     }
   };
 
@@ -406,6 +436,8 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     .filter(Boolean);
 
   let rawResponseText = "";
+  let successfulUrl = "";
+  let successfulModel = "";
   let lastErr = null;
 
   for (let m = 0; m < models.length; m++) {
@@ -429,6 +461,8 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
 
       if (code === 200) {
         ok = true;
+        successfulUrl = url;
+        successfulModel = modelName;
         break;
       }
       lastErr = new Error("Gemini (" + modelName + ") HTTP " + code + ": " + rawResponseText.substring(0, 500));
@@ -443,21 +477,69 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
 
   if (!rawResponseText) throw lastErr || new Error("Gemini রেসপন্স পাওয়া যায়নি।");
 
-  const apiData = JSON.parse(rawResponseText);
-  if (apiData.error) throw lastErr || new Error(apiData.error.message || "Gemini error");
+  function parseStoryResponse_(responseBody) {
+    const data = JSON.parse(responseBody);
+    if (data.error) throw new Error(data.error.message || "Gemini API error");
+    const candidate = data.candidates && data.candidates[0] ? data.candidates[0] : {};
+    const responseParts = candidate.content && Array.isArray(candidate.content.parts)
+      ? candidate.content.parts : [];
+    let responseText = "";
+    responseParts.forEach(part => {
+      if (part.text && !part.thought) responseText += part.text;
+    });
+    responseText = responseText.replace(/```json/gi, "").replace(/```/g, "").trim();
+    if (!responseText) {
+      return {
+        parsed: {},
+        finishReason: candidate.finishReason || "NO_TEXT",
+        responsePreview: JSON.stringify(data).substring(0, 900)
+      };
+    }
+    return {
+      parsed: JSON.parse(responseText),
+      finishReason: candidate.finishReason || "UNKNOWN",
+      responsePreview: responseText.substring(0, 900)
+    };
+  }
 
-  const parts = apiData.candidates && apiData.candidates[0] && apiData.candidates[0].content
-    ? apiData.candidates[0].content.parts || []
-    : [];
-  let text = "";
-  parts.forEach(p => {
-    if (p.text && !p.thought) text += p.text;
-  });
-  text = text.replace(/```json/gi, "").replace(/```/g, "").trim();
-  const parsed = JSON.parse(text);
+  let responseInfo = parseStoryResponse_(rawResponseText);
+  let parsed = responseInfo.parsed;
+  let script = String(parsed.voiceover_script || parsed.voiceOverScript || parsed.voiceover || parsed.narration || "").trim();
 
-  const script = String(parsed.voiceover_script || "").trim();
-  if (!script) throw new Error("Voiceover script খালি এসেছে।");
+  // A successful HTTP response can still omit the required narration. Retry once
+  // with an explicit repair instruction instead of failing the Telegram request immediately.
+  if (!script && successfulUrl) {
+    const retryPayload = JSON.parse(JSON.stringify(payload));
+    retryPayload.contents[0].parts[0].text =
+      prompt + "\n\nCRITICAL OUTPUT REPAIR: Your previous response omitted voiceover_script. " +
+      "Generate the COMPLETE story again. voiceover_script is REQUIRED and MUST be a non-empty natural American-English narration of about 45-95 words. " +
+      "Do not return an empty string, null, or omit this key. Return the complete JSON object matching the response schema.";
+    const retryResp = UrlFetchApp.fetch(successfulUrl, {
+      method: "post",
+      contentType: "application/json",
+      payload: JSON.stringify(retryPayload),
+      muteHttpExceptions: true
+    });
+    if (retryResp.getResponseCode() === 200) {
+      responseInfo = parseStoryResponse_(retryResp.getContentText());
+      parsed = responseInfo.parsed;
+      script = String(parsed.voiceover_script || parsed.voiceOverScript || parsed.voiceover || parsed.narration || "").trim();
+    } else {
+      lastErr = new Error("Gemini narration retry (" + successfulModel + ") HTTP " +
+        retryResp.getResponseCode() + ": " + retryResp.getContentText().substring(0, 400));
+    }
+  }
+
+  if (!script) {
+    const returnedKeys = Object.keys(parsed || {}).join(", ") || "(no JSON keys)";
+    throw new Error(
+      "Gemini narration missing after automatic retry. Model: " + (successfulModel || "unknown") +
+      "; finishReason: " + responseInfo.finishReason +
+      "; returned keys: " + returnedKeys +
+      "; response: " + responseInfo.responsePreview +
+      (lastErr ? "; retry detail: " + lastErr.message : "")
+    );
+  }
 
   const prompts = Array.isArray(parsed.action_prompts)
     ? parsed.action_prompts.map(x => String(x).trim()).filter(Boolean).slice(0, 3)
