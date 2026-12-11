@@ -18,6 +18,7 @@ TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
 
 ANALYTICS_SHEET = "Furora_Analytics"
 GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.1-flash-lite"]
+GEMINI_FAILURE_NOTIFIED = False
 
 
 def get_spreadsheet():
@@ -53,11 +54,13 @@ def draft_human_reply(platform: str, comment_text: str) -> dict:
         "If safe, write a warm, short, natural human-like reply (1 sentence, max 18 words, genuine tone, no robotic templates).\n"
         'Return ONLY valid JSON: {"should_reply": true/false, "reply": "..."}'
     )
+    errors = []
     for model in GEMINI_MODELS:
         try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
             res = requests.post(url, json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=20)
             if res.status_code != 200:
+                errors.append(f"{model}: HTTP {res.status_code} {res.text[:180]}")
                 continue
             parts = res.json().get("candidates", [{}])[0].get("content", {}).get("parts", [])
             txt = "".join(p.get("text", "") for p in parts if not p.get("thought")).replace("```json", "").replace("```", "").strip()
@@ -67,8 +70,14 @@ def draft_human_reply(platform: str, comment_text: str) -> dict:
                     "should_reply": bool(parsed.get("should_reply", True)),
                     "reply": str(parsed.get("reply", "")).strip()
                 }
-        except Exception:
-            continue
+            errors.append(f"{model}: response was not a JSON object")
+        except Exception as exc:
+            errors.append(f"{model}: {type(exc).__name__}: {str(exc)[:180]}")
+    global GEMINI_FAILURE_NOTIFIED
+    if errors and not GEMINI_FAILURE_NOTIFIED:
+        GEMINI_FAILURE_NOTIFIED = True
+        send_telegram("⚠️ <b>Furora Haven Gemini reply assistant</b>\nAll configured Gemini models failed; using the safe fallback reply for now.\n" +
+                      html.escape(" | ".join(errors)[:900]))
     return {"should_reply": True, "reply": "So glad this brought a smile to your day! 🐾"}
 
 
@@ -82,11 +91,14 @@ def process_facebook_comments(analytics_ws):
             timeout=25
         )
         if resp.status_code != 200:
-            print(f"FB posts fetch failed ({resp.status_code}): {resp.text[:300]}")
+            detail = f"Facebook posts API HTTP {resp.status_code}: {resp.text[:300]}"
+            print(detail)
+            send_telegram("⚠️ <b>Furora Haven Facebook engagement error</b>\n" + html.escape(detail))
             return
         posts = resp.json().get("data", [])
     except Exception as e:
         print(f"FB engagement error: {e}")
+        send_telegram("⚠️ <b>Furora Haven Facebook engagement error</b>\n" + html.escape(f"{type(e).__name__}: {e}"))
         return
 
     existing_notes = "\n".join(analytics_ws.col_values(8)[-60:])
@@ -139,11 +151,14 @@ def process_instagram_comments(analytics_ws):
             timeout=25
         )
         if resp.status_code != 200:
-            print(f"IG media fetch failed ({resp.status_code}): {resp.text[:300]}")
+            detail = f"Instagram media API HTTP {resp.status_code}: {resp.text[:300]}"
+            print(detail)
+            send_telegram("⚠️ <b>Furora Haven Instagram engagement error</b>\n" + html.escape(detail))
             return
         media_list = resp.json().get("data", [])
     except Exception as e:
         print(f"IG engagement error: {e}")
+        send_telegram("⚠️ <b>Furora Haven Instagram engagement error</b>\n" + html.escape(f"{type(e).__name__}: {e}"))
         return
 
     existing_notes = "\n".join(analytics_ws.col_values(8)[-60:])
