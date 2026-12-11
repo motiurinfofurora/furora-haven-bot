@@ -312,12 +312,25 @@ def main():
     today_prefix = now_utc.strftime("%Y-%m-%d")
     rows = ws.get_all_values()
 
-    # Count only episodes that have completed all three configured platforms.
-    published_today = sum(
-        1 for r in rows[1:]
-        if get_val(r, hmap, "Status") == "PUBLISHED"
-        and get_val(r, hmap, "Daily Slot Used").startswith(today_prefix)
-    )
+    # Count unique episodes that started publishing today, not just fully completed
+    # episodes. In-progress episodes may finish their remaining platforms, but a new
+    # episode cannot start once the daily episode cap has been reached.
+    started_today_rows = set()
+    for i, existing in enumerate(rows[1:], start=2):
+        stamp = get_val(existing, hmap, "Last Platform Publish At (UTC)")
+        daily_stamp = get_val(existing, hmap, "Daily Slot Used")
+        if stamp.startswith(today_prefix) or daily_stamp.startswith(today_prefix):
+            started_today_rows.add(i)
+    started_today = len(started_today_rows)
+
+    # A shared queue-wide cooldown prevents multiple approved episodes from publishing
+    # back-to-back. FORCE_ROW/FORCE_PUBLISH intentionally bypasses this cooldown.
+    last_activity = None
+    if "Last Platform Publish At (UTC)" in hmap:
+        for existing in rows[1:]:
+            stamp = parse_utc(get_val(existing, hmap, "Last Platform Publish At (UTC)"))
+            if stamp and (last_activity is None or stamp > last_activity):
+                last_activity = stamp
 
     for idx in range(1, len(rows)):
         row_num = idx + 1
@@ -326,17 +339,19 @@ def main():
         is_forced = status == "FORCE_PUBLISH" or (FORCE_ROW and str(row_num) == FORCE_ROW)
 
         if not is_forced:
-            if published_today >= daily_limit:
-                print(f"Daily publish limit ({daily_limit}) reached; waiting for next UTC day.")
-                return
-            if status == "APPROVED":
-                pass
-            elif status == "SCHEDULED":
-                due = parse_utc(get_val(r, hmap, "Target Publish Slot (UTC)"))
-                if due is None or now_utc < due:
-                    continue
-            else:
+            if status not in {"APPROVED", "SCHEDULED"}:
                 continue
+            row_already_started_today = row_num in started_today_rows
+            if started_today >= daily_limit and not row_already_started_today:
+                print(f"Daily episode limit ({daily_limit}) reached; no new episode will start until next UTC day.")
+                return
+            due = parse_utc(get_val(r, hmap, "Target Publish Slot (UTC)"))
+            if due is None or now_utc < due:
+                continue
+            if last_activity and now_utc < last_activity + timedelta(minutes=stagger_mins):
+                next_allowed = last_activity + timedelta(minutes=stagger_mins)
+                print(f"Queue cooldown active until {next_allowed:%Y-%m-%d %H:%M UTC}; no episode will publish yet.")
+                return
 
         # Fail-closed gate: FORCE_ROW/FORCE_PUBLISH never bypass compliance.
         compliance_status = get_val(r, hmap, "Compliance Status").strip().upper()
@@ -400,6 +415,7 @@ def main():
                     "YouTube Status": "PUBLISHED", "YouTube URL": platform_url,
                     "Status": "FORCE_PUBLISH" if is_forced else "SCHEDULED",
                     "Target Publish Slot (UTC)": now_utc.strftime("%Y-%m-%d %H:%M UTC") if is_forced else next_slot,
+                    "Last Platform Publish At (UTC)": now_utc.strftime("%Y-%m-%d %H:%M UTC"),
                     "Last Error": "",
                 })
                 notify_telegram(f"▶️ <b>YouTube published (Row {row_num})</b>\n{platform_url}")
@@ -419,6 +435,7 @@ def main():
                     "Facebook Status": "PUBLISHED", "Facebook URL": platform_url,
                     "Status": "FORCE_PUBLISH" if is_forced else "SCHEDULED",
                     "Target Publish Slot (UTC)": now_utc.strftime("%Y-%m-%d %H:%M UTC") if is_forced else next_slot,
+                    "Last Platform Publish At (UTC)": now_utc.strftime("%Y-%m-%d %H:%M UTC"),
                     "Last Error": "",
                 })
                 notify_telegram(f"📘 <b>Facebook Reels published (Row {row_num})</b>\n{platform_url}")
@@ -432,6 +449,7 @@ def main():
                     "Instagram Status": "PUBLISHED", "Instagram URL": platform_url,
                     "Status": "FORCE_PUBLISH" if is_forced else "SCHEDULED",
                     "Target Publish Slot (UTC)": now_utc.strftime("%Y-%m-%d %H:%M UTC") if is_forced else next_slot,
+                    "Last Platform Publish At (UTC)": now_utc.strftime("%Y-%m-%d %H:%M UTC"),
                     "Last Error": "",
                 })
                 notify_telegram(f"📸 <b>Instagram Reels published (Row {row_num})</b>\n{platform_url}")
