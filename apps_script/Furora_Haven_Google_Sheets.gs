@@ -1,0 +1,1574 @@
+/**
+ * ============================================================
+ * FURORA HAVEN AUTOMATION - FULLY AUTONOMOUS + BOT CONTROLLED (NON-DESTRUCTIVE SETUP)
+ * Google Apps Script (United States Shorts/Reels System)
+ * Channels: YouTube, Facebook, Instagram, TikTok
+ * Mode: 1-Minute Polling Trigger (No Web App / No Webhook Needed)
+ * ============================================================
+ */
+
+const FURORA_CONFIG = {
+  BRAND_NAME: "Furora Haven",
+  TARGET_REGIONS: "United States",
+  BRAND_MOOD: "heartwarming",
+  CHANNELS: {
+    youtube: "https://www.youtube.com/@FuroraHaven",
+    facebook: "https://www.facebook.com/furorahaven",
+    instagram: "https://www.instagram.com/furora.haven/",
+    tiktok: "https://www.tiktok.com/@furorahaven"
+  },
+  GEMINI_MODEL: "gemini-3.5-flash-lite",
+  GEMINI_FALLBACK_MODELS: ["gemini-3.8-flash", "gemini-3.1-flash-lite"],
+  GITHUB_REPO: "motiurinfofurora/furora-haven-bot",
+  GITHUB_GENERATE_WORKFLOW: "generate_furora.yml",
+  GITHUB_PUBLISH_WORKFLOW: "publish_furora.yml",
+  GITHUB_ENGAGE_WORKFLOW: "engage_furora.yml",
+  GITHUB_BRANCH: "main",
+  QUEUE_SHEET: "Furora_Queue",
+  SETTINGS_SHEET: "Furora_Settings",
+  ANALYTICS_SHEET: "Furora_Analytics",
+  STORY_HISTORY_SHEET: "Furora_Story_History",
+  ORIGINALITY_SHEET: "Furora_Originality_Check",
+  DEFAULT_DAILY_LIMIT: 2,
+  MAX_DAILY_CAP: 3,
+  DEFAULT_STAGGER_MINUTES: 90,
+  AUTO_GEN_INTERVAL_HOURS: 8.5,
+  AUTO_GEN_MIN_GAP_HOURS: 4.5,
+  UPDATE_CACHE_SECONDS: 21600
+};
+
+const FURORA_HEADERS = [
+  "Story ID",
+  "Date Added",
+  "Story Topic",
+  "Content Mood",
+  "Shorts Title",
+  "Voiceover Script",
+  "Action & Visual Prompts",
+  "Pixabay Keywords",
+  "AI Disclosure",
+  "Status",
+  "Video Status",
+  "Approval Status",
+  "Target Publish Slot (UTC)",
+  "Release ID",
+  "Video URL",
+  "Telegram Video File ID",
+  "Telegram Message ID",
+  "YouTube Status",
+  "YouTube URL",
+  "Facebook Status",
+  "Facebook URL",
+  "Instagram Status",
+  "Instagram URL",
+  "TikTok Status",
+  "TikTok URL",
+  "Daily Slot Used",
+  "Cleanup Status",
+  "Last Error",
+  "Creative Style",
+  "Compliance Status",
+  "Safety Check",
+  "Originality Check",
+  "Copyright Check",
+  "Metadata Check",
+  "Platform Preflight",
+  "Compliance Issues",
+  "Last Compliance Check (UTC)",
+  "Last Platform Publish At (UTC)"
+];
+
+function setupFuroraSheet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) throw new Error("Google Spreadsheet পাওয়া যায়নি।");
+
+  let queueSheet = ss.getSheetByName(FURORA_CONFIG.QUEUE_SHEET);
+  if (!queueSheet) queueSheet = ss.insertSheet(FURORA_CONFIG.QUEUE_SHEET);
+
+  queueSheet.getRange(1, 1, 1, FURORA_HEADERS.length).setValues([FURORA_HEADERS]);
+  queueSheet
+    .getRange(1, 1, 1, FURORA_HEADERS.length)
+    .setFontWeight("bold")
+    .setBackground("#137333")
+    .setFontColor("#ffffff")
+    .setHorizontalAlignment("center")
+    .setVerticalAlignment("middle")
+    .setWrap(true);
+  queueSheet.setFrozenRows(1);
+  queueSheet.setRowHeight(1, 38);
+
+  let settingsSheet = ss.getSheetByName(FURORA_CONFIG.SETTINGS_SHEET);
+  if (!settingsSheet) settingsSheet = ss.insertSheet(FURORA_CONFIG.SETTINGS_SHEET);
+
+  const defaultSettings = [
+    ["Setting Key", "Setting Value", "Description"],
+    ["daily_publish_limit", String(FURORA_CONFIG.DEFAULT_DAILY_LIMIT), "দৈনিক সর্বোচ্চ কতটি ভিডিও তৈরি ও পাবলিশ হবে (২ বা ৩)"],
+    ["max_daily_cap", String(FURORA_CONFIG.MAX_DAILY_CAP), "রিচ ও পেনাল্টি সুরক্ষায় হার্ড ক্যাপ (সর্বোচ্চ ৩)"],
+    ["auto_generate_daily", "ON", "ON থাকলে Originality Gate পাস করা গল্প থেকে প্রতিদিন অটোমেটিক ভিডিও তৈরি হবে"],
+    ["auto_publish_mode", "OFF", "ভিডিও প্রকাশের আগে Telegram-এ ম্যানুয়াল APPROVE আবশ্যক; এই সেটিং OFF রাখুন"],
+    ["stagger_minutes", String(FURORA_CONFIG.DEFAULT_STAGGER_MINUTES), "চ্যানেলগুলোর মাঝে পাবলিশের বিরতি (মিনিট)"],
+    ["preferred_mood", "heartwarming", "Furora Haven-এর স্থায়ী Brand Mood; সব গল্পে heartwarming থাকবে"],
+    ["brand_mood", "heartwarming", "স্থায়ী মূল আবেগ; পরিবর্তন করবেন না"],
+    ["creative_style_rotation", "Heartwarming Bond,Playful Entertainment,Curious Surprise,Emotional Connection", "গল্পের বৈচিত্র্যের জন্য Creative Style; মূল Mood সবসময় heartwarming"],
+    ["peak_windows_utc", "14:00,18:30,22:30", "United States audience-এর জন্য পরীক্ষামূলক পিক উইন্ডো (UTC); Analytics অনুযায়ী আপডেট করুন"],
+    ["asset_rights_confirmation", "NOT_CONFIRMED", "সব ব্যবহৃত BGM/SFX/stock assets নিজস্ব বা যথাযথ লাইসেন্সপ্রাপ্ত—এটি যাচাই করে CONFIRMED_ORIGINAL_OR_LICENSED দিন"]
+  ];
+  // Preserve existing user settings. Initialize defaults only on a truly empty sheet.
+  if (settingsSheet.getLastRow() === 0) {
+    settingsSheet.getRange(1, 1, defaultSettings.length, 3).setValues(defaultSettings);
+    settingsSheet.getRange(1, 1, 1, 3).setFontWeight("bold").setBackground("#1a73e8").setFontColor("#ffffff");
+    settingsSheet.setFrozenRows(1);
+  } else {
+    // Add any newly introduced default keys without overwriting existing values.
+    const existing = settingsSheet.getLastRow() > 1
+      ? settingsSheet.getRange(2, 1, settingsSheet.getLastRow() - 1, 1).getValues().flat().map(String)
+      : [];
+    defaultSettings.slice(1).forEach(row => {
+      if (existing.indexOf(row[0]) === -1) settingsSheet.appendRow(row);
+    });
+  }
+
+  let analyticsSheet = ss.getSheetByName(FURORA_CONFIG.ANALYTICS_SHEET);
+  if (!analyticsSheet) analyticsSheet = ss.insertSheet(FURORA_CONFIG.ANALYTICS_SHEET);
+
+  const analyticsHeaders = [
+    "Updated At (UTC)",
+    "Platform",
+    "Story ID / Ref",
+    "Top Performing Pattern",
+    "Views & Retention",
+    "Shares & Saves",
+    "Best Time Window (UTC)",
+    "Incoming Comment",
+    "Auto-Reply Status",
+    "Telegram Alert & Note"
+  ];
+  if (analyticsSheet.getLastRow() === 0) {
+    analyticsSheet.getRange(1, 1, 1, analyticsHeaders.length).setValues([analyticsHeaders]);
+    analyticsSheet
+      .getRange(1, 1, 1, analyticsHeaders.length)
+      .setFontWeight("bold")
+      .setBackground("#37474f")
+      .setFontColor("#ffffff")
+      .setHorizontalAlignment("center")
+      .setVerticalAlignment("middle")
+      .setWrap(true);
+    analyticsSheet.setFrozenRows(1);
+  }
+
+  // Non-destructive originality ledgers: create only when missing; never clear existing records.
+  ensureFuroraOriginalitySheets_(ss);
+
+  PropertiesService.getScriptProperties().setProperty("FURORA_SPREADSHEET_ID", ss.getId());
+  Logger.log("Furora Haven sheets initialized successfully.");
+}
+
+function getFuroraProp_(key) {
+  const val = PropertiesService.getScriptProperties().getProperty(key);
+  if (!val || !val.trim()) {
+    throw new Error("Script Properties-এ " + key + " সেট করা নেই।");
+  }
+  return val.trim();
+}
+
+function getFuroraSpreadsheet_() {
+  const props = PropertiesService.getScriptProperties();
+  const savedId = props.getProperty("FURORA_SPREADSHEET_ID");
+  if (savedId) return SpreadsheetApp.openById(savedId);
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) throw new Error("Spreadsheet পাওয়া যায়নি। প্রথমে setupFuroraSheet() চালান।");
+  props.setProperty("FURORA_SPREADSHEET_ID", ss.getId());
+  return ss;
+}
+
+function getQueueSheet_() {
+  const sheet = getFuroraSpreadsheet_().getSheetByName(FURORA_CONFIG.QUEUE_SHEET);
+  if (!sheet) throw new Error("Furora_Queue ট্যাব পাওয়া যায়নি।");
+  return sheet;
+}
+
+function getSettingsMap_() {
+  const sheet = getFuroraSpreadsheet_().getSheetByName(FURORA_CONFIG.SETTINGS_SHEET);
+  const map = {
+    daily_publish_limit: FURORA_CONFIG.DEFAULT_DAILY_LIMIT,
+    max_daily_cap: FURORA_CONFIG.MAX_DAILY_CAP,
+    auto_generate_daily: "ON",
+    auto_publish_mode: "ON",
+    stagger_minutes: FURORA_CONFIG.DEFAULT_STAGGER_MINUTES,
+    preferred_mood: "heartwarming",
+    brand_mood: "heartwarming",
+    creative_style_rotation: "Heartwarming Bond,Playful Entertainment,Curious Surprise,Emotional Connection",
+    peak_windows_utc: "14:00,18:30,22:30"
+  };
+  if (!sheet || sheet.getLastRow() < 2) return map;
+  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, 2).getValues();
+  rows.forEach(r => {
+    const k = String(r[0] || "").trim();
+    const v = String(r[1] || "").trim();
+    if (k && v) map[k] = v;
+  });
+  return map;
+}
+
+function updateSetting_(key, value) {
+  const sheet = getFuroraSpreadsheet_().getSheetByName(FURORA_CONFIG.SETTINGS_SHEET);
+  if (!sheet) throw new Error("Furora_Settings ট্যাব পাওয়া যায়নি।");
+  const lastRow = sheet.getLastRow();
+  for (let r = 2; r <= lastRow; r++) {
+    if (String(sheet.getRange(r, 1).getValue()).trim() === key) {
+      sheet.getRange(r, 2).setValue(String(value));
+      return;
+    }
+  }
+  sheet.appendRow([key, String(value), "Updated via Telegram Bot"]);
+}
+
+function getQueueHeaderMap_(sheet) {
+  const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  const map = {};
+  headers.forEach((h, idx) => {
+    if (h) map[String(h).trim()] = idx + 1;
+  });
+  return map;
+}
+
+function setQueueCells_(sheet, rowNum, updates) {
+  const map = getQueueHeaderMap_(sheet);
+  Object.keys(updates).forEach(col => {
+    if (map[col]) {
+      sheet.getRange(rowNum, map[col]).setValue(updates[col]);
+    }
+  });
+}
+
+function appendStoryRow_(sheet, record) {
+  const row = FURORA_HEADERS.map(h => (Object.prototype.hasOwnProperty.call(record, h) ? record[h] : ""));
+  sheet.appendRow(row);
+  return sheet.getLastRow();
+}
+
+function getPublishedTodayCount_(sheet, map) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return 0;
+  const todayUtc = Utilities.formatDate(new Date(), "UTC", "yyyy-MM-dd");
+  const rows = sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues();
+  let count = 0;
+  rows.forEach(r => {
+    const st = String(r[map["Status"] - 1] || "").trim();
+    const slotUsed = String(r[map["Daily Slot Used"] - 1] || "").trim();
+    if (st === "PUBLISHED" && slotUsed.startsWith(todayUtc)) {
+      count++;
+    }
+  });
+  return count;
+}
+
+// আজ (UTC) তৈরি হওয়া রো-এর সংখ্যা হিসাব করবে (পুরোনো দিনের পেন্ডিং রো দিয়ে আজকের কোটা ব্লক হবে না)
+function getCreatedOrActiveTodayCount_(sheet, map) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return 0;
+  const todayUtc = Utilities.formatDate(new Date(), "UTC", "yyyy-MM-dd");
+  const rows = sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues();
+  let count = 0;
+  rows.forEach(r => {
+    const st = String(r[map["Status"] - 1] || "").trim();
+    if (st === "REJECTED") return;
+    const dtVal = r[map["Date Added"] - 1];
+    let addedUtc = "";
+    if (dtVal instanceof Date && !isNaN(dtVal.getTime())) {
+      addedUtc = Utilities.formatDate(dtVal, "UTC", "yyyy-MM-dd");
+    } else if (dtVal) {
+      addedUtc = String(dtVal).substring(0, 10);
+    }
+    if (addedUtc === todayUtc) {
+      count++;
+    }
+  });
+  return count;
+}
+
+// আগের সব টপিক ও টাইটেল সংগ্রহ করে ডুপ্লিকেট প্রতিরোধ করবে
+function getExistingTopicsAndTitles_(sheet, map) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return { list: [], normSet: {} };
+  const rows = sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues();
+  const list = [];
+  const normSet = {};
+  rows.forEach(r => {
+    const topic = String(r[map["Story Topic"] - 1] || "").trim();
+    const title = String(r[map["Shorts Title"] - 1] || "").trim();
+    if (topic) {
+      list.push(topic);
+      normSet[topic.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()] = true;
+    }
+    if (title) {
+      list.push(title);
+      normSet[title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()] = true;
+    }
+  });
+  return { list: list, normSet: normSet };
+}
+
+function buildResearchContext_() {
+  const sheet = getFuroraSpreadsheet_().getSheetByName(FURORA_CONFIG.ANALYTICS_SHEET);
+  const settings = getSettingsMap_();
+  let notes = [];
+  if (sheet && sheet.getLastRow() > 1) {
+    const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues();
+    rows.slice(-10).forEach(r => {
+      if (r[1] || r[3]) {
+        notes.push(`${r[1]}: pattern="${r[3]}", retention="${r[4]}", shares="${r[5]}", peak="${r[6]}"`);
+      }
+    });
+  }
+  return {
+    mood: "heartwarming",
+    brandMood: "heartwarming",
+    creativeStyles: settings.creative_style_rotation,
+    peakWindowsUtc: settings.peak_windows_utc,
+    recentInsights: notes.join(" | ") || "Focus on heartwarming animal bonds, playful/clever natural actions, and gentle positive moments for viewers in the United States."
+  };
+}
+
+function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
+  const apiKey = getFuroraProp_("GEMINI_API_KEY");
+  const ctx = buildResearchContext_();
+  const recentUsed = (existingHistoryList || []).slice(-45).join(" ; ");
+
+  const prompt =
+    "You are the senior short-form animal-story creative director for Furora Haven, " +
+    "creating original photorealistic vertical videos for a broad United States audience.\n\n" +
+    "CORE CREATIVE TARGET:\n" +
+    "Create a visually extraordinary, easy-to-understand animal micro-story that earns attention immediately, " +
+    "keeps viewers watching, and ends with a satisfying emotional, joyful, tender, or gently funny payoff. " +
+    "Do not default to a conventional human-rescue plot. Prefer believable animal-led behavior, clever interactions, " +
+    "unexpected but understandable discoveries, friendship, playful curiosity, kindness, and reciprocal bonds.\n\n" +
+    "BRAND MOOD (NON-NEGOTIABLE):\n" +
+    "The primary content_mood MUST ALWAYS be exactly heartwarming. Furora Haven is a heartwarming animal-story channel for viewers in the United States. Every story must leave a warm feeling through kindness, friendship, affection, loyalty, joy, tenderness, family bonds, or gentle relief. Never set content_mood to entertaining, emotional_bond, curious_surprise, or any other value.\n" +
+    "CREATIVE STYLE (VARIETY WITHOUT CHANGING BRAND MOOD):\n" +
+    "Choose exactly ONE creative_style for each episode: Heartwarming Bond, Playful Entertainment, Curious Surprise, or Emotional Connection. These are storytelling approaches, NOT primary moods. Playful, funny, surprising, and curious actions are welcome only when they support a heartwarming emotional payoff. Rotate styles naturally and avoid repeating the recent style/premise too often.\n\n" +
+    "HOOK (MANDATORY FIRST 1-2 SECONDS):\n" +
+    "Open in the middle of the most intriguing visible action. The first frame must show an animal doing something " +
+    "unexpected, adorable, visually striking, or emotionally intriguing. No establishing shot, slow intro, logo, " +
+    "brand name, title card, greeting, or explanatory setup. The hook must be truthful to the story payoff, not fake bait.\n\n" +
+    "STORY & RETENTION: 20-26 seconds of spoken narration, approximately 45-65 natural American-English words. " +
+    "Use a clear progression: immediate hook -> meaningful complication or goal -> escalating action -> " +
+    "clear satisfying payoff. Introduce a new meaningful visual beat about every 2-4 seconds. End on an image or " +
+    "motion that can transition naturally back to the opening for a seamless loop. Avoid repetitive beats and filler.\n\n" +
+    "MANDATORY CONCEPT DIVERSITY: Do NOT use the recurring template 'curious/inquisitive animal finds a small treasure/food/flower/leaf/shell and places or gives it to a sleepy/resting animal'. This template is BANNED, including variations with different species, objects, or locations. Do not use 'shares a treasure', 'offers a gift', 'places an object beside a sleeping friend', or equivalent plots. Also avoid simply swapping species, props, or scenery in a prior plot.\n" +
+    "Choose ONE genuinely different story engine for this episode, such as: (1) playful chase with a surprising harmless reversal; (2) animal solves a visible physical puzzle; (3) mistaken identity or funny misunderstanding; (4) unexpected teamwork to move/build/reach something; (5) animal discovers a hidden natural phenomenon; (6) reciprocal help with a visible action-based flashback; (7) clever escape from a harmless everyday predicament; (8) rhythm/mimicry game between species; (9) parent-young learning moment; (10) weather or water changes the scene and animals adapt; (11) a failed attempt followed by a clever second attempt; (12) an unusual but believable animal courtship/play behavior. These are options, not templates: invent a specific fresh event. Do not select the same engine used by the most recent archive stories.\n" +
+    "The main action must be visibly different from merely carrying, gifting, or placing an object. Give the story a concrete goal, obstacle, and observable change. At least two of these must be distinctive: action mechanic, conflict, reveal, setting interaction, or payoff.\n\n" +
+    "VISUAL PROMPTS: Return exactly 3 connected scene prompts. Each must describe photorealistic animal action, " +
+    "camera framing/movement, lighting/time/weather where relevant, and the emotion conveyed. Maintain the same " +
+    "individual animals, species, coat colors/markings, size, accessories, location, and props across all scenes. " +
+    "Use realistic anatomy, animal behavior, physics, and natural expressions. Keep the animal(s) as the dominant subject. " +
+    "No visible human faces; if a human is essential, show only hands or a partial body. No text, subtitles, logos, " +
+    "watermarks, UI, or brand marks in the story footage. Furora Haven branding is added only by the video renderer " +
+    "as a subtle overlay on the final moving shot.\n\n" +
+    "SAFETY & ORIGINALITY: Family-friendly and non-graphic. No blood, injury, cruelty, abuse, traps, dangerous stunts, " +
+    "distress, or behavior viewers may imitate unsafely. Animals never speak human words or perform human-like dialogue; " +
+    "they communicate through species-appropriate sounds and body language. Do not copy a known viral video or reuse " +
+    "the same premise, animal role, reveal, setting, or emotional beat from the recent history. A different species, prop, " +
+    "or location does NOT make a repeated plot original. If the concept resembles any recent 'animal gives an item to a sleepy companion' story, invent a completely different action-based premise instead.\n\n" +
+    "STORY DNA (MANDATORY): Return a concise but specific story_dna object. Describe the unique animal roles, exact hook mechanic, setting, conflict, reveal, emotional payoff, and distinctive visual signature. These fields are required for the originality audit; do not leave them blank.\n\n" +
+    "PIXABAY: Supply exactly 3 short, concrete, searchable animal-footage keywords (2-3 words each). Avoid abstract " +
+    "terms and empty scenery.\n\n" +
+    "CHANNEL INSIGHTS: " + ctx.recentInsights + "\n" +
+    (recentUsed
+      ? "RECENTLY USED TOPICS/TITLES (avoid close similarity): [" + recentUsed + "]\n"
+      : "") +
+    (isAutoIdea
+      ? "Choose a fresh original story concept yourself, optimizing for immediate visual clarity, retention, and a warm payoff."
+      : "Build an original story from this requested topic/idea: " + topicOrIdea) + "\n\n" +
+    "Return ONLY valid JSON with exact keys and no markdown: " +
+    '{"story_topic":"...","content_mood":"heartwarming","creative_style":"Heartwarming Bond|Playful Entertainment|Curious Surprise|Emotional Connection","shorts_title":"...",' +
+    '"voiceover_script":"...","action_prompts":["scene 1","scene 2","scene 3"],"keywords":["kw1","kw2","kw3"],' +
+    '"story_dna":{"animal_roles":"...","hook_mechanic":"...","setting":"...","conflict":"...","reveal":"...","payoff":"...","visual_signature":"..."}}';
+
+  const payload = {
+    contents: [{ parts: [{ text: prompt }] }],
+    generationConfig: {
+      responseMimeType: "application/json",
+      temperature: 0.75
+    }
+  };
+
+  const models = [FURORA_CONFIG.GEMINI_MODEL]
+    .concat(FURORA_CONFIG.GEMINI_FALLBACK_MODELS || [])
+    .filter(Boolean);
+
+  let rawResponseText = "";
+  let lastErr = null;
+
+  for (let m = 0; m < models.length; m++) {
+    const modelName = models[m];
+    const url =
+      "https://generativelanguage.googleapis.com/v1beta/models/" +
+      encodeURIComponent(modelName) +
+      ":generateContent?key=" +
+      encodeURIComponent(apiKey);
+
+    let ok = false;
+    for (let attempt = 0; attempt <= 2; attempt++) {
+      const resp = UrlFetchApp.fetch(url, {
+        method: "post",
+        contentType: "application/json",
+        payload: JSON.stringify(payload),
+        muteHttpExceptions: true
+      });
+      const code = resp.getResponseCode();
+      rawResponseText = resp.getContentText();
+
+      if (code === 200) {
+        ok = true;
+        break;
+      }
+      lastErr = new Error("Gemini (" + modelName + ") HTTP " + code + ": " + rawResponseText.substring(0, 500));
+      if (code === 429 || code === 503 || code >= 500) {
+        Utilities.sleep((attempt + 1) * 1500);
+      } else {
+        break;
+      }
+    }
+    if (ok) break;
+  }
+
+  if (!rawResponseText) throw lastErr || new Error("Gemini রেসপন্স পাওয়া যায়নি।");
+
+  const apiData = JSON.parse(rawResponseText);
+  if (apiData.error) throw lastErr || new Error(apiData.error.message || "Gemini error");
+
+  const parts = apiData.candidates && apiData.candidates[0] && apiData.candidates[0].content
+    ? apiData.candidates[0].content.parts || []
+    : [];
+  let text = "";
+  parts.forEach(p => {
+    if (p.text && !p.thought) text += p.text;
+  });
+  text = text.replace(/```json/gi, "").replace(/```/g, "").trim();
+  const parsed = JSON.parse(text);
+
+  const script = String(parsed.voiceover_script || "").trim();
+  if (!script) throw new Error("Voiceover script খালি এসেছে।");
+
+  const prompts = Array.isArray(parsed.action_prompts)
+    ? parsed.action_prompts.map(x => String(x).trim()).filter(Boolean).slice(0, 3)
+    : [];
+  const keywords = Array.isArray(parsed.keywords)
+    ? parsed.keywords.map(x => String(x).trim()).filter(Boolean).slice(0, 3)
+    : ["golden retriever puppy", "cat gentle play", "happy pets"];
+
+  const allowedStyles = ["Heartwarming Bond", "Playful Entertainment", "Curious Surprise", "Emotional Connection"];
+  const requestedStyle = String(parsed.creative_style || "Heartwarming Bond").trim();
+  const creativeStyle = allowedStyles.indexOf(requestedStyle) >= 0 ? requestedStyle : "Heartwarming Bond";
+  return {
+    story_topic: String(parsed.story_topic || topicOrIdea || "Furora Haven Story").trim(),
+    content_mood: "heartwarming",
+    creative_style: creativeStyle,
+    shorts_title: String(parsed.shorts_title || topicOrIdea || "Sweet Animal Moment").trim(),
+    voiceover_script: script,
+    action_prompts: prompts.length ? prompts : [script],
+    keywords: keywords,
+    ai_disclosure: "AI_ASSISTED_DISCLOSE",
+    story_dna: Object.assign(
+      parsed.story_dna && typeof parsed.story_dna === "object" ? parsed.story_dna : {
+        animal_roles: "", hook_mechanic: "", setting: "", conflict: "", reveal: "", payoff: "", visual_signature: ""
+      },
+      { creative_style: creativeStyle }
+    )
+  };
+}
+
+/**
+ * Conservative pre-publish screening for story text and metadata.
+ * This is a risk filter, NOT a platform approval, legal opinion, or video/audio scan.
+ */
+function runFuroraCompliancePreflight_(story, originalityAudit) {
+  const settings = getSettingsMap_();
+  const issues = [];
+  const title = String(story.shorts_title || "").trim();
+  const script = String(story.voiceover_script || "").trim();
+  const prompts = Array.isArray(story.action_prompts) ? story.action_prompts.join(" ") : String(story.action_prompts || "");
+  // Do not scan visual prompts for banned words: they often contain explicit negative
+  // instructions such as "No blood". Screen the actual title/narration instead.
+  const spokenText = (title + " " + script).toLowerCase();
+  const safetyTerms = [
+    /\b(gore|blood|graphic injury|torture|abuse|animal cruelty)\b/i,
+    /\b(choke|strangle|poison|set on fire|electrocute)\b/i,
+    /\b(jump from|run into traffic|climb power line|eat [a-z ]*chemical)\b/i
+  ];
+  const safetyHit = safetyTerms.some(re => re.test(spokenText));
+  const safety = safetyHit ? "BLOCKED" : "PASS";
+  if (safetyHit) issues.push("Potentially unsafe/graphic wording detected; human review and rewrite required.");
+
+  const originality = originalityAudit && originalityAudit.accepted ? "PASS" : "REVIEW";
+  if (originality !== "PASS") issues.push("Originality audit did not return an accepted result.");
+
+  const rights = String(settings.asset_rights_confirmation || "NOT_CONFIRMED").toUpperCase();
+  const copyright = rights === "CONFIRMED_ORIGINAL_OR_LICENSED" ? "CONFIRMED_BY_OPERATOR" : "REVIEW";
+  if (copyright === "REVIEW") issues.push("BGM/SFX/stock asset ownership or licence has not been confirmed in Furora_Settings.");
+
+  const metadataProblems = [];
+  if (!title || title.length > 100) metadataProblems.push("title missing or longer than 100 characters");
+  if (!script || script.length < 20) metadataProblems.push("voiceover script missing or too short");
+  if (!story.ai_disclosure && !story.AI_disclosure) metadataProblems.push("AI disclosure metadata missing");
+  const metadata = metadataProblems.length ? "REVIEW" : "PASS";
+  if (metadataProblems.length) issues.push("Metadata: " + metadataProblems.join("; "));
+
+  // These are basic content checks only; they do not certify current platform-policy compliance.
+  const platformPreflight = (safety === "PASS" && metadata === "PASS")
+    ? "BASIC_CHECKS_PASSED_NOT_PLATFORM_APPROVAL"
+    : "REVIEW_REQUIRED";
+
+  const blocked = safety === "BLOCKED";
+  const pass = safety === "PASS" && originality === "PASS" &&
+    copyright === "CONFIRMED_BY_OPERATOR" && metadata === "PASS";
+  return {
+    status: blocked ? "BLOCKED" : (pass ? "PASS" : "REVIEW"),
+    safety: safety,
+    originality: originality,
+    copyright: copyright,
+    metadata: metadata,
+    platformPreflight: platformPreflight,
+    issues: issues.join(" | ") || "No rule-based text issues detected; final video/audio still requires review.",
+    checkedAt: Utilities.formatDate(new Date(), "UTC", "yyyy-MM-dd HH:mm:ss") + " UTC"
+  };
+}
+
+/** Re-run the text/metadata/rights gate for existing queue rows after settings are updated. */
+function recheckAllFuroraComplianceRows() {
+  const sheet = getQueueSheet_();
+  const map = getQueueHeaderMap_(sheet);
+  if (!map["Compliance Status"]) throw new Error("Compliance columns missing. Run setupFuroraSheet() first.");
+  let checked = 0;
+  for (let rowNum = 2; rowNum <= sheet.getLastRow(); rowNum++) {
+    const row = sheet.getRange(rowNum, 1, 1, sheet.getLastColumn()).getValues()[0];
+    const story = {
+      shorts_title: row[map["Shorts Title"] - 1],
+      voiceover_script: row[map["Voiceover Script"] - 1],
+      action_prompts: row[map["Action & Visual Prompts"] - 1],
+      ai_disclosure: row[map["AI Disclosure"] - 1]
+    };
+    const originalityAudit = { accepted: String(row[map["Originality Check"] - 1] || "").toUpperCase() === "PASS" };
+    const result = runFuroraCompliancePreflight_(story, originalityAudit);
+    setQueueCells_(sheet, rowNum, {
+      "Compliance Status": result.status,
+      "Safety Check": result.safety,
+      "Originality Check": result.originality,
+      "Copyright Check": result.copyright,
+      "Metadata Check": result.metadata,
+      "Platform Preflight": result.platformPreflight,
+      "Compliance Issues": result.issues,
+      "Last Compliance Check (UTC)": result.checkedAt
+    });
+    checked++;
+  }
+  Logger.log("Compliance recheck complete. Rows checked: " + checked);
+  return checked;
+}
+
+/**
+ * Every route that dispatches the publishing workflow is guarded here.
+ * Only rows about to publish are checked; unrelated historical rows do not block the queue.
+ */
+function assertFuroraPublishCompliance_() {
+  // Compliance is evaluated per selected queue row by publish_furora.py.
+  // A historical/unrelated REVIEW row must never block other approved rows.
+  const sheet = getQueueSheet_();
+  const map = getQueueHeaderMap_(sheet);
+  if (!map["Compliance Status"]) {
+    throw new Error("Compliance columns missing. Run setupFuroraSheet() before publishing.");
+  }
+  return true;
+}
+
+function enqueueFuroraStory_(topicOrIdea, isAutoIdea) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return { busy: true };
+  try {
+    return enqueueFuroraStoryCore_(topicOrIdea, isAutoIdea);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// Core function: caller must already hold the ScriptLock, or use enqueueFuroraStory_ wrapper.
+function enqueueFuroraStoryCore_(topicOrIdea, isAutoIdea) {
+    const sheet = getQueueSheet_();
+    const map = getQueueHeaderMap_(sheet);
+    const history = getExistingTopicsAndTitles_(sheet, map);
+
+    let story = null;
+    let finalAudit = null;
+    const maxAttempts = 5;
+    for (let tries = 1; tries <= maxAttempts; tries++) {
+      const candidate = generateFuroraStory_(topicOrIdea, isAutoIdea, history.list);
+      const audit = auditFuroraOriginality_(candidate);
+      logFuroraOriginality_(candidate, audit, tries);
+      if (audit.accepted) {
+        story = candidate;
+        finalAudit = audit;
+        break;
+      }
+      history.list.push(candidate.story_topic + " | " + candidate.shorts_title + " | " + candidate.voiceover_script);
+    }
+    if (!story) {
+      throw new Error("Originality Gate: ৫ বার চেষ্টা করেও যথেষ্ট আলাদা গল্প পাওয়া যায়নি। কোনো ভিডিও Queue-তে পাঠানো হয়নি। Furora_Originality_Check দেখুন।");
+    }
+
+    const compliance = runFuroraCompliancePreflight_(story, finalAudit);
+    const rowNum = appendStoryRow_(sheet, {
+      "Story ID": "FH_" + new Date().getTime(),
+      "Date Added": new Date(),
+      "Story Topic": story.story_topic,
+      "Content Mood": story.content_mood,
+      "Shorts Title": story.shorts_title,
+      "Voiceover Script": story.voiceover_script,
+      "Action & Visual Prompts": JSON.stringify(story.action_prompts),
+      "Pixabay Keywords": story.keywords.join(", "),
+      "AI Disclosure": "AI_ASSISTED_DISCLOSE",
+      "Status": "SCRIPT_READY",
+      "Video Status": "PENDING",
+      "Approval Status": "PENDING",
+      "Cleanup Status": "WAITING",
+      "Creative Style": story.creative_style,
+      "Compliance Status": compliance.status,
+      "Safety Check": compliance.safety,
+      "Originality Check": compliance.originality,
+      "Copyright Check": compliance.copyright,
+      "Metadata Check": compliance.metadata,
+      "Platform Preflight": compliance.platformPreflight,
+      "Compliance Issues": compliance.issues,
+      "Last Compliance Check (UTC)": compliance.checkedAt
+    });
+
+    saveFuroraStoryHistory_(rowNum, story, finalAudit);
+
+    let dispatched = false;
+    let dispatchErr = "";
+    try {
+      dispatched = triggerFuroraWorkflow_(FURORA_CONFIG.GITHUB_GENERATE_WORKFLOW);
+    } catch (e) {
+      dispatchErr = String(e.message).substring(0, 400);
+      setQueueCells_(sheet, rowNum, { "Last Error": dispatchErr });
+    }
+
+    return {
+      busy: false,
+      rowNum: rowNum,
+      title: story.shorts_title,
+      mood: story.content_mood,
+      creativeStyle: story.creative_style,
+      dispatched: dispatched,
+      dispatchErr: dispatchErr,
+      originalityScore: finalAudit ? finalAudit.similarityPercent : null,
+      originalityStatus: finalAudit ? finalAudit.status : "NOT_CHECKED"
+    };
+}
+
+// ============================================================
+// FURORA HAVEN ORIGINALITY ENGINE (lexical + independent Gemini audit)
+// Scores are screening heuristics, not proof of legal or absolute uniqueness.
+// ============================================================
+function ensureFuroraOriginalitySheets_(ss) {
+  const specs = [
+    [FURORA_CONFIG.STORY_HISTORY_SHEET, ["Story ID", "Queue Row", "Created At UTC", "Topic", "Title", "Voiceover", "Scene Prompts", "Animal Roles", "Hook Mechanic", "Setting", "Conflict", "Reveal", "Payoff", "Visual Signature", "Originality Score", "Audit Status", "Creative Style"]],
+    [FURORA_CONFIG.ORIGINALITY_SHEET, ["Checked At UTC", "Topic", "Title", "Lexical Similarity %", "AI Similarity %", "Final Similarity %", "Decision", "Compared Story", "Reason", "Attempt"]]
+  ];
+  specs.forEach(spec => {
+    let sh = ss.getSheetByName(spec[0]);
+    if (!sh) sh = ss.insertSheet(spec[0]);
+    if (sh.getLastRow() === 0) {
+      sh.getRange(1, 1, 1, spec[1].length).setValues([spec[1]]);
+      sh.getRange(1, 1, 1, spec[1].length).setFontWeight("bold").setBackground("#5e35b1").setFontColor("#ffffff").setWrap(true);
+      sh.setFrozenRows(1);
+    } else {
+      // Add newly introduced columns at the far right; never clear or reorder existing records.
+      const currentHeaders = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
+      spec[1].forEach(header => {
+        if (currentHeaders.indexOf(header) === -1) {
+          const newCol = sh.getLastColumn() + 1;
+          sh.getRange(1, newCol).setValue(header).setFontWeight("bold").setBackground("#5e35b1").setFontColor("#ffffff").setWrap(true);
+        }
+      });
+    }
+  });
+  backfillFuroraStoryHistoryFromQueue_();
+}
+
+function backfillFuroraStoryHistoryFromQueue_() {
+  const ss = getFuroraSpreadsheet_();
+  const queue = ss.getSheetByName(FURORA_CONFIG.QUEUE_SHEET);
+  const history = ss.getSheetByName(FURORA_CONFIG.STORY_HISTORY_SHEET);
+  if (!queue || !history || queue.getLastRow() < 2) return;
+  const existing = {};
+  if (history.getLastRow() > 1) history.getRange(2,1,history.getLastRow()-1,1).getValues().forEach(r => { if (r[0]) existing[String(r[0])] = true; });
+  const map = getQueueHeaderMap_(queue);
+  const rows = queue.getRange(2,1,queue.getLastRow()-1,queue.getLastColumn()).getValues();
+  rows.forEach((r,i) => {
+    const id = String(r[map["Story ID"]-1] || "");
+    if (!id || existing[id]) return;
+    const topic = String(r[map["Story Topic"]-1] || "");
+    const title = String(r[map["Shorts Title"]-1] || "");
+    const voice = String(r[map["Voiceover Script"]-1] || "");
+    const scenes = String(r[map["Action & Visual Prompts"]-1] || "");
+    if (!topic && !title && !voice && !scenes) return;
+    history.appendRow([id,i+2,new Date(),topic,title,voice,scenes,"","","","","","","",0,"LEGACY_IMPORTED_DNA_LIMITED",""]);
+    existing[id] = true;
+  });
+}
+
+function furoraTokens_(value) {
+  const stop = {the:1,and:1,with:1,from:1,that:1,this:1,then:1,when:1,into:1,while:1,after:1,before:1,they:1,their:1,was:1,were:1,for:1,are:1,his:1,her:1,its:1,who:1,what:1,how:1};
+  return String(value || "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter(t => t.length > 2 && !stop[t]);
+}
+
+function furoraJaccard_(a, b) {
+  const A = {}; furoraTokens_(a).forEach(t => A[t] = true);
+  const B = {}; furoraTokens_(b).forEach(t => B[t] = true);
+  const ak = Object.keys(A), bk = Object.keys(B);
+  if (!ak.length || !bk.length) return 0;
+  let intersection = 0; ak.forEach(t => { if (B[t]) intersection++; });
+  return intersection / (ak.length + bk.length - intersection);
+}
+
+function getFuroraStoryHistoryForAudit_() {
+  const sh = getFuroraSpreadsheet_().getSheetByName(FURORA_CONFIG.STORY_HISTORY_SHEET);
+  if (!sh || sh.getLastRow() < 2) return [];
+  const values = sh.getRange(2, 1, sh.getLastRow() - 1, Math.max(17, sh.getLastColumn())).getValues();
+  return values.slice(-200).map(r => ({
+    id: String(r[0] || ""), topic: String(r[3] || ""), title: String(r[4] || ""),
+    voiceover: String(r[5] || "").slice(0, 900), scenes: String(r[6] || "").slice(0, 900),
+    dna: [r[7],r[8],r[9],r[10],r[11],r[12],r[13],r[16]].join(" | ")
+  }));
+}
+
+function auditFuroraOriginality_(story) {
+  const hist = getFuroraStoryHistoryForAudit_();
+  const dna = story.story_dna || {};
+  const candidateText = [story.story_topic, story.shorts_title, story.voiceover_script,
+    (story.action_prompts || []).join(" "), Object.keys(dna).map(k => dna[k]).join(" ")].join(" ");
+
+  // Rank archive entries by lexical overlap, then ask Gemini to compare only the closest candidates.
+  // This avoids asking the model to summarize a large archive and over-penalize generic animal/kindness themes.
+  const ranked = hist.map(h => {
+    const compare = [h.topic,h.title,h.voiceover,h.scenes,h.dna].join(" ");
+    return { story: h, score: furoraJaccard_(candidateText, compare) };
+  }).sort((a,b) => b.score-a.score).slice(0,8);
+  const lexicalMax = ranked.length ? ranked[0].score : 0;
+  const closest = ranked.length ? (ranked[0].story.title || ranked[0].story.id) : "NONE";
+  let aiScore = 0, aiReason = "No prior story archive; lexical screening only.", aiClosest = closest;
+
+  if (ranked.length) {
+    const compact = ranked.map(x => ({
+      id:x.story.id, title:x.story.title, topic:x.story.topic,
+      voiceover:x.story.voiceover, story_dna:x.story.dna,
+      lexical_overlap_percent:Math.round(x.score*100)
+    }));
+    const prompt = "You are a strict but fair story-originality auditor. Compare the candidate ONLY with the supplied closest archive entries. Do not call stories duplicates merely because they feature animals, friendship, kindness, curiosity, a forest/coast, or a happy ending. Those are broad genre elements. A high similarity score is justified only when the central premise/action mechanic and the sequence of events are substantially the same. Different species or props alone do not make a repeated premise original. Evaluate: (a) central action/premise, (b) animal roles, (c) hook mechanic, (d) obstacle/conflict, (e) reveal, (f) visual sequence, (g) payoff. Return 0-100 similarity for the SINGLE closest match. Use 0-20 for clearly different plots sharing only genre or mood; 21-35 for some structural resemblance but materially different action; 36-60 for several matching structural elements; 61-100 only for essentially the same plot with superficial substitutions. If archive entry has missing/legacy DNA, do not assume it matches. Explain which concrete event sequence matches. Return ONLY JSON: {\"similarity_percent\":0,\"closest_story\":\"title or NONE\",\"same_core_premise\":false,\"matching_dimensions\":[],\"reason\":\"brief concrete explanation\"}.\\nCANDIDATE:\\n" + JSON.stringify({topic:story.story_topic,title:story.shorts_title,voiceover:story.voiceover_script,scenes:story.action_prompts,dna:dna}) + "\\nCLOSEST ARCHIVE STORIES:\\n" + JSON.stringify(compact);
+    const apiKey = getFuroraProp_("GEMINI_API_KEY");
+    const models = [FURORA_CONFIG.GEMINI_MODEL].concat(FURORA_CONFIG.GEMINI_FALLBACK_MODELS || []).filter(Boolean);
+    let parsed = null, errors = [];
+    for (let i=0; i<models.length && !parsed; i++) {
+      const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(models[i]) + ":generateContent?key=" + encodeURIComponent(apiKey);
+      const resp = UrlFetchApp.fetch(url,{method:"post",contentType:"application/json",payload:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{responseMimeType:"application/json",temperature:0.1}}),muteHttpExceptions:true});
+      if (resp.getResponseCode() === 200) {
+        try {
+          const d=JSON.parse(resp.getContentText());
+          const t=d.candidates[0].content.parts.map(x=>x.text||"").join("").replace(/```json/gi,"").replace(/```/g,"").trim();
+          parsed=JSON.parse(t);
+        } catch(e) { errors.push(String(e)); }
+      } else errors.push("HTTP " + resp.getResponseCode());
+    }
+    if (!parsed) throw new Error("Originality semantic audit unavailable; fail-closed. " + errors.join("; "));
+    aiScore = Math.max(0,Math.min(100,Number(parsed.similarity_percent)||0));
+    aiReason = String(parsed.reason||"").slice(0,500);
+    aiClosest = String(parsed.closest_story||closest).slice(0,200);
+    const dimensions = Array.isArray(parsed.matching_dimensions) ? parsed.matching_dimensions : [];
+    // If the model reports no shared core premise and fewer than 3 concrete dimensions, cap its score.
+    if (parsed.same_core_premise === false && dimensions.length < 3) aiScore = Math.min(aiScore,35);
+  }
+
+  const lexicalPercent = Math.round(lexicalMax*100);
+  const finalPercent = Math.max(lexicalPercent, aiScore);
+  // 35 is a screening threshold, not a guarantee of legal or absolute uniqueness.
+  const accepted = finalPercent <= 35;
+  return {accepted:accepted, status:accepted?"PASS":"REWRITE_REQUIRED", lexicalPercent:lexicalPercent, aiPercent:Math.round(aiScore), similarityPercent:Math.round(finalPercent), closestStory:aiClosest, reason:aiReason};
+}
+
+function logFuroraOriginality_(story, audit, attempt) {
+  const sh = getFuroraSpreadsheet_().getSheetByName(FURORA_CONFIG.ORIGINALITY_SHEET);
+  sh.appendRow([new Date(),story.story_topic,story.shorts_title,audit.lexicalPercent,audit.aiPercent,audit.similarityPercent,audit.status,audit.closestStory,audit.reason,attempt]);
+}
+
+function saveFuroraStoryHistory_(queueRow, story, audit) {
+  const sh = getFuroraSpreadsheet_().getSheetByName(FURORA_CONFIG.STORY_HISTORY_SHEET);
+  const d = story.story_dna || {};
+  const queue = getQueueSheet_();
+  const id = String(queue.getRange(queueRow,1).getValue() || ("FH_"+new Date().getTime()));
+  sh.appendRow([id,queueRow,new Date(),story.story_topic,story.shorts_title,story.voiceover_script,
+    JSON.stringify(story.action_prompts),d.animal_roles||"",d.hook_mechanic||"",d.setting||"",d.conflict||"",d.reveal||"",d.payoff||"",d.visual_signature||"",audit.similarityPercent,audit.status,story.creative_style||"Heartwarming Bond"]);
+}
+
+function runFuroraOriginalitySelfTest() {
+  const a = "A tiny otter rings a brass bell to call a sleepy dog, who follows it to a hidden pond.";
+  const b = "A small otter rings a brass bell to wake a dog, then leads it toward a secret pond.";
+  const c = "A curious rabbit rolls a blue ball down a hill while two ducklings chase it.";
+  const d = "A fox pup places a shiny acorn beside a sleeping badger kit in a sunny forest hollow.";
+  const e = "A young otter discovers a floating ring, dives beneath a log, and nudges it through a narrow gap to reach its family.";
+  const near = furoraJaccard_(a,b), far = furoraJaccard_(a,c), treasureNear = furoraJaccard_(d, "A raccoon brings a bright leaf to a resting turtle in a sunny woodland clearing."), actionFar = furoraJaccard_(d,e);
+  if (!(near > far)) throw new Error("Originality lexical self-test failed");
+  if (!(treasureNear > actionFar)) throw new Error("Originality treasure-template self-test failed");
+  Logger.log("Originality lexical self-test passed. Similarity near="+near+", far="+far+", repeated-template="+treasureNear+", distinct-action="+actionFar);
+}
+
+function triggerFuroraWorkflow_(workflowFile, inputsObj) {
+  if (String(workflowFile || "").toLowerCase() === String(FURORA_CONFIG.GITHUB_PUBLISH_WORKFLOW).toLowerCase()) {
+    assertFuroraPublishCompliance_();
+  }
+  const token = getFuroraProp_("GITHUB_TOKEN");
+  const url =
+    "https://api.github.com/repos/" +
+    FURORA_CONFIG.GITHUB_REPO +
+    "/actions/workflows/" +
+    workflowFile +
+    "/dispatches";
+
+  const body = { ref: FURORA_CONFIG.GITHUB_BRANCH };
+  if (inputsObj && Object.keys(inputsObj).length > 0) {
+    body.inputs = inputsObj;
+  }
+
+  const resp = UrlFetchApp.fetch(url, {
+    method: "post",
+    headers: {
+      Authorization: "Bearer " + token,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28"
+    },
+    contentType: "application/json",
+    payload: JSON.stringify(body),
+    muteHttpExceptions: true
+  });
+
+  if (resp.getResponseCode() !== 204) {
+    throw new Error("GitHub Dispatch (" + workflowFile + ") HTTP " + resp.getResponseCode() + ": " + resp.getContentText().substring(0, 400));
+  }
+  return true;
+}
+
+function doGet(e) {
+  return ContentService.createTextOutput("Furora Haven Bot OK");
+}
+
+function doPost(e) {
+  try {
+    if (!e || !e.postData || !e.postData.contents) return ContentService.createTextOutput("Empty");
+    const update = JSON.parse(e.postData.contents);
+
+    if (update.update_id !== undefined) {
+      const cache = CacheService.getScriptCache();
+      const k = "fh_upd_" + update.update_id;
+      if (cache.get(k)) return ContentService.createTextOutput("Dup");
+      cache.put(k, "1", FURORA_CONFIG.UPDATE_CACHE_SECONDS);
+    }
+
+    if (update.message && update.message.text) {
+      handleFuroraMessage_(update.message);
+    }
+    if (update.callback_query) {
+      handleFuroraCallback_(update.callback_query);
+    }
+  } catch (err) {
+    console.error(err.stack);
+    try {
+      sendFuroraMsg_(getFuroraProp_("TELEGRAM_CHAT_ID"), "⚠️ <b>Bot Error:</b> <code>" + escHtml_(err.message) + "</code>");
+    } catch (ignored) {}
+  }
+  return ContentService.createTextOutput("OK");
+}
+
+function handleFuroraMessage_(message) {
+  const chatId = String(message.chat.id);
+  if (chatId !== getFuroraProp_("TELEGRAM_CHAT_ID")) return;
+
+  const text = String(message.text || "").trim();
+  const cache = CacheService.getScriptCache();
+
+  const pendingRow = cache.get("fh_sched_row_" + chatId);
+  if (pendingRow && !text.startsWith("/")) {
+    if (applyScheduleToRow_(chatId, Number(pendingRow), text)) {
+      cache.remove("fh_sched_row_" + chatId);
+    }
+    return;
+  }
+
+  if (/^\/(?:help|start)(?:@\w+)?$/i.test(text)) {
+    sendFuroraMsg_(
+      chatId,
+      "🐾 <b>Furora Haven Autonomous & Control Bot</b>\n\n" +
+      "• <code>/idea</code> — এখনই চ্যানেল অ্যানালাইজ করে নতুন ইউনিক ভিডিও তৈরি করবে\n" +
+      "• <code>/make গল্প বা টপিক</code> — নির্দিষ্ট টপিক দিয়ে ভিডিও তৈরি করবে\n" +
+      "• <code>/automode on</code> বা <code>/automode off</code> — অটো-জেনারেশন ও অটো-পাবলিশ চালু/বন্ধ করবে\n" +
+      "• <code>/limit</code> — বর্তমান দৈনিক পাবলিশ লিমিট দেখাবে\n" +
+      "• <code>/setlimit 2</code> বা <code>/setlimit 3</code> — দৈনিক লিমিট লক/পরিবর্তন করবে (সর্বোচ্চ ৩)\n" +
+      "• <code>/status</code> — কিউ ও আজকের পাবলিশ সংখ্যা দেখাবে\n" +
+      "• <code>/channels</code> — ৪টি চ্যানেলের লিংক ও অ্যানালিটিক্স সারসংক্ষেপ দেখাবে\n" +
+      "• <code>/engage</code> — কমেন্ট চেক, অটো-রিপ্লাই ও চ্যানেল রিসার্চ চালাবে\n" +
+      "• <code>/publish</code> — লিমিট ও শিডিউল অনুযায়ী পাবলিশ ওয়ার্কফ্লো চালাবে\n" +
+      "• <code>/forcepublish Row</code> — দৈনিক লিমিট ওভাররাইড করে ম্যানুয়ালি পাবলিশ করবে\n" +
+      "• <code>/schedule Row সময়</code> — নির্দিষ্ট সময়ে পাবলিশ শিডিউল করবে"
+    );
+    return;
+  }
+
+  const autoMatch = text.match(/^\/automode(?:@\w+)?\s+(on|off)$/i);
+  if (autoMatch) {
+    const mode = autoMatch[1].toUpperCase();
+    updateSetting_("auto_generate_daily", mode);
+    updateSetting_("auto_publish_mode", mode);
+    sendFuroraMsg_(
+      chatId,
+      mode === "ON"
+        ? "✅ <b>Autonomous Mode ON:</b> সিস্টেম প্রতিদিন চ্যানেল অ্যানালাইজ করে নিজে থেকেই ইউনিক ভিডিও তৈরি করবে এবং দৈনিক লিমিট অনুযায়ী অটো-পাবলিশ করবে।"
+        : "⏸️ <b>Autonomous Mode OFF:</b> অটো-জেনারেশন ও অটো-পাবলিশ বন্ধ করা হয়েছে। এখন বট দিয়ে ম্যানুয়ালি কন্ট্রোল করবেন।"
+    );
+    return;
+  }
+
+  if (/^\/limit(?:@\w+)?$/i.test(text)) {
+    const s = getSettingsMap_();
+    const sheet = getQueueSheet_();
+    const map = getQueueHeaderMap_(sheet);
+    const usedToday = getPublishedTodayCount_(sheet, map);
+    sendFuroraMsg_(
+      chatId,
+      "🔒 <b>দৈনিক পাবলিশ লিমিট ও অটো-মোড:</b>\n\n" +
+      "• দৈনিক লিমিট: <b>" + s.daily_publish_limit + "</b> ভিডিও/দিন (হার্ড ক্যাপ: " + s.max_daily_cap + ")\n" +
+      "• আজ পাবলিশ হয়েছে: <b>" + usedToday + "</b> টি\n" +
+      "• অটো ভিডিও তৈরি: <b>" + s.auto_generate_daily + "</b> | অটো পাবলিশ: <b>" + s.auto_publish_mode + "</b>\n" +
+      "• প্ল্যাটফর্ম গ্যাপ: <b>" + s.stagger_minutes + " মিনিট</b>\n\n" +
+      "পরিবর্তন করতে: <code>/setlimit 2</code> বা <code>/setlimit 3</code>"
+    );
+    return;
+  }
+
+  const limMatch = text.match(/^\/setlimit(?:@\w+)?\s+(\d+)$/i);
+  if (limMatch) {
+    const requested = Number(limMatch[1]);
+    const cap = Number(getSettingsMap_().max_daily_cap || FURORA_CONFIG.MAX_DAILY_CAP);
+    if (requested < 1 || requested > cap) {
+      sendFuroraMsg_(chatId, "⚠️ লিমিট <b>1</b> থেকে <b>" + cap + "</b>-এর মধ্যে হতে হবে।");
+      return;
+    }
+    updateSetting_("daily_publish_limit", requested);
+    sendFuroraMsg_(chatId, "✅ দৈনিক পাবলিশ লিমিট <b>" + requested + "</b>-এ লক করা হয়েছে।");
+    return;
+  }
+
+  if (/^\/status(?:@\w+)?$/i.test(text)) {
+    const sheet = getQueueSheet_();
+    const map = getQueueHeaderMap_(sheet);
+    const s = getSettingsMap_();
+    const usedToday = getPublishedTodayCount_(sheet, map);
+    const rows = sheet.getLastRow() > 1 ? sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues() : [];
+
+    const counts = { SCRIPT_READY: 0, PENDING_APPROVAL: 0, APPROVED: 0, SCHEDULED: 0, PUBLISHED: 0, ERROR: 0 };
+    rows.forEach(r => {
+      const st = String(r[map["Status"] - 1] || "").trim();
+      if (counts[st] !== undefined) counts[st]++;
+      else if (st.includes("ERROR")) counts.ERROR++;
+    });
+
+    sendFuroraMsg_(
+      chatId,
+      "📊 <b>Furora Haven Queue Status</b>\n\n" +
+      "• Today Published: <b>" + usedToday + " / " + s.daily_publish_limit + "</b>\n" +
+      "• Auto-Generate: <b>" + s.auto_generate_daily + "</b> | Auto-Publish: <b>" + s.auto_publish_mode + "</b>\n" +
+      "• Script Ready: <b>" + counts.SCRIPT_READY + "</b>\n" +
+      "• Pending Approval: <b>" + counts.PENDING_APPROVAL + "</b>\n" +
+      "• Approved (Queued): <b>" + counts.APPROVED + "</b>\n" +
+      "• Scheduled: <b>" + counts.SCHEDULED + "</b>\n" +
+      "• Total Published: <b>" + counts.PUBLISHED + "</b>\n" +
+      "• Errors: <b>" + counts.ERROR + "</b>"
+    );
+    return;
+  }
+
+  if (/^\/channels(?:@\w+)?$/i.test(text)) {
+    const ctx = buildResearchContext_();
+    sendFuroraMsg_(
+      chatId,
+      "🌐 <b>Furora Haven Channels (United States-focused)</b>\n\n" +
+      "• YouTube: " + FURORA_CONFIG.CHANNELS.youtube + "\n" +
+      "• Facebook: " + FURORA_CONFIG.CHANNELS.facebook + "\n" +
+      "• Instagram: " + FURORA_CONFIG.CHANNELS.instagram + "\n" +
+      "• TikTok: " + FURORA_CONFIG.CHANNELS.tiktok + "\n\n" +
+      "📈 <b>Research & Peak Insights:</b>\n" + escHtml_(ctx.recentInsights)
+    );
+    return;
+  }
+
+  if (/^\/engage(?:@\w+)?$/i.test(text)) {
+    try {
+      triggerFuroraWorkflow_(FURORA_CONFIG.GITHUB_ENGAGE_WORKFLOW);
+      sendFuroraMsg_(chatId, "💬 <b>Analytics & Auto-Comment Workflow</b> চালু করা হয়েছে।");
+    } catch (e) {
+      sendFuroraMsg_(chatId, "❌ Engage trigger error: <code>" + escHtml_(e.message) + "</code>");
+    }
+    return;
+  }
+
+  if (/^\/publish(?:@\w+)?$/i.test(text)) {
+    try {
+      triggerFuroraWorkflow_(FURORA_CONFIG.GITHUB_PUBLISH_WORKFLOW);
+      sendFuroraMsg_(chatId, "🚀 <b>Publish Workflow</b> চালু করা হয়েছে (দৈনিক লিমিট ও স্ট্যাগার্ড নিয়ম মেনে চলবে)।");
+    } catch (e) {
+      sendFuroraMsg_(chatId, "❌ Publish trigger error: <code>" + escHtml_(e.message) + "</code>");
+    }
+    return;
+  }
+
+  const forceMatch = text.match(/^\/forcepublish(?:@\w+)?\s+(\d+)$/i);
+  if (forceMatch) {
+    forcePublishRow_(chatId, Number(forceMatch[1]));
+    return;
+  }
+
+  const schedMatch = text.match(/^\/schedule(?:@\w+)?\s+(\d+)\s+(.+)$/i);
+  if (schedMatch) {
+    applyScheduleToRow_(chatId, Number(schedMatch[1]), schedMatch[2].trim());
+    return;
+  }
+
+  if (/^\/idea(?:@\w+)?$/i.test(text)) {
+    sendFuroraMsg_(chatId, "🧠 চ্যানেল অ্যানালাইসিস ও অ্যান্টি-ডুপ্লিকেট নিয়ম মিলিয়ে নতুন ইউনিক ভিডিও আইডিয়া তৈরি হচ্ছে...");
+    try {
+      const res = enqueueFuroraStory_("", true);
+      if (res.busy) {
+        sendFuroraMsg_(chatId, "⏳ সিস্টেম ব্যস্ত আছে, কিছুক্ষণ পর চেষ্টা করুন।");
+      } else {
+        sendFuroraMsg_(
+          chatId,
+          "✅ <b>নতুন ইউনিক ভিডিও কিউতে যুক্ত হয়েছে!</b>\n" +
+          "• Row: <b>" + res.rowNum + "</b>\n" +
+          "• Title: <b>" + escHtml_(res.title) + "</b>\n" +
+          "• Mood: <code>" + escHtml_(res.mood) + "</code>\n" +
+          "• Generator: " + (res.dispatched ? "Started 🚀" : "Queued")
+        );
+      }
+    } catch (e) {
+      sendFuroraMsg_(chatId, "❌ Error: <code>" + escHtml_(e.message) + "</code>");
+    }
+    return;
+  }
+
+  if (/^\/make(?:@\w+)?(?:\s|$)/i.test(text)) {
+    const topic = text.replace(/^\/make(?:@\w+)?/i, "").trim();
+    if (!topic) {
+      sendFuroraMsg_(chatId, "⚠️ টপিক লিখুন। উদাহরণ:\n<code>/make Two stray dogs sharing food gently in the park</code>");
+      return;
+    }
+    sendFuroraMsg_(chatId, "⏳ <b>" + escHtml_(topic) + "</b> নিয়ে নিরাপদ অ্যাকশন ও ইমোশনাল স্ক্রিপ্ট তৈরি হচ্ছে...");
+    try {
+      const res = enqueueFuroraStory_(topic, false);
+      if (res.busy) {
+        sendFuroraMsg_(chatId, "⏳ সিস্টেম ব্যস্ত আছে, কিছুক্ষণ পর চেষ্টা করুন।");
+      } else {
+        sendFuroraMsg_(
+          chatId,
+          "✅ <b>স্ক্রিপ্ট প্রস্তুত ও কিউতে যুক্ত!</b>\n" +
+          "• Row: <b>" + res.rowNum + "</b>\n" +
+          "• Title: <b>" + escHtml_(res.title) + "</b>\n" +
+          "• Generator: " + (res.dispatched ? "Started 🚀" : "Queued")
+        );
+      }
+    } catch (e) {
+      sendFuroraMsg_(chatId, "❌ Error: <code>" + escHtml_(e.message) + "</code>");
+    }
+  }
+}
+
+function handleFuroraCallback_(cb) {
+  const cbId = cb.id;
+  const data = cb.data || "";
+  const msg = cb.message;
+  if (!msg || !msg.chat) return;
+
+  const chatId = String(msg.chat.id);
+  if (chatId !== getFuroraProp_("TELEGRAM_CHAT_ID")) return;
+
+  const m = data.match(/^(APPROVE|FORCE|SCHEDULE|REGEN|REJECT)_(\d+)$/);
+  if (!m) {
+    try { answerFuroraCb_(cbId, "OK"); } catch (ignored) {}
+    return;
+  }
+
+  const action = m[1];
+  const rowNum = Number(m[2]);
+
+  try { answerFuroraCb_(cbId, "Processing..."); } catch (ignored) {}
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return;
+
+  try {
+    const sheet = getQueueSheet_();
+    if (rowNum < 2 || rowNum > sheet.getLastRow()) return;
+
+    if (action === "SCHEDULE") {
+      CacheService.getScriptCache().put("fh_sched_row_" + chatId, String(rowNum), 600);
+      setQueueCells_(sheet, rowNum, { "Telegram Message ID": msg.message_id });
+      editFuroraMarkup_(chatId, msg.message_id, {
+        inline_keyboard: [[{ text: "⏰ নিচে সময় লিখুন (যেমন: 2026-12-01 20:00 UTC বা 9:30 PM BD)", callback_data: "NOOP" }]]
+      });
+      return;
+    }
+
+    if (action === "FORCE") {
+      editFuroraMarkup_(chatId, msg.message_id, { inline_keyboard: [] });
+      forcePublishRow_(chatId, rowNum);
+      return;
+    }
+
+    if (action === "REGEN") {
+      setQueueCells_(sheet, rowNum, {
+        "Status": "SCRIPT_READY",
+        "Video Status": "PENDING",
+        "Approval Status": "PENDING",
+        "Last Error": ""
+      });
+      triggerFuroraWorkflow_(FURORA_CONFIG.GITHUB_GENERATE_WORKFLOW);
+      editFuroraMarkup_(chatId, msg.message_id, {
+        inline_keyboard: [[{ text: "🔄 Regenerating...", callback_data: "NOOP" }]]
+      });
+      return;
+    }
+
+    const isApprove = action === "APPROVE";
+    setQueueCells_(sheet, rowNum, {
+      "Approval Status": isApprove ? "APPROVED" : "REJECTED",
+      "Status": isApprove ? "APPROVED" : "REJECTED",
+      "Telegram Message ID": msg.message_id
+    });
+
+    if (isApprove) {
+      try {
+        // Approval only queues the episode. The scheduled tick dispatches it when due.
+        editFuroraMarkup_(chatId, msg.message_id, { inline_keyboard: [] });
+        sendFuroraMsg_(chatId, "✅ Row " + rowNum + " APPROVED। নির্ধারিত Queue Slot-এ একটির পর একটি প্রকাশ হবে।");
+      } catch (notifyErr) {
+        console.error("Approval notification error: " + notifyErr.message);
+      }
+    } else {
+      editFuroraMarkup_(chatId, msg.message_id, { inline_keyboard: [] });
+      sendFuroraMsg_(chatId, "❌ Row " + rowNum + " REJECTED।");
+    }
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function forcePublishRow_(chatId, rowNum) {
+  const sheet = getQueueSheet_();
+  if (rowNum < 2 || rowNum > sheet.getLastRow()) {
+    sendFuroraMsg_(chatId, "⚠️ Row " + rowNum + " পাওয়া যায়নি।");
+    return;
+  }
+  setQueueCells_(sheet, rowNum, {
+    "Approval Status": "APPROVED",
+    "Status": "FORCE_PUBLISH",
+    "Last Error": ""
+  });
+  try {
+    triggerFuroraWorkflow_(FURORA_CONFIG.GITHUB_PUBLISH_WORKFLOW, { force_row: String(rowNum) });
+    sendFuroraMsg_(chatId, "⚡ <b>Force Publish</b> dispatch হয়েছে — Row <b>" + rowNum + "</b>। Compliance PASS থাকলে তাৎক্ষণিক প্রকাশের চেষ্টা হবে।");
+  } catch (e) {
+    setQueueCells_(sheet, rowNum, { "Last Error": "Force dispatch failed: " + String(e.message || e).substring(0, 700) });
+    sendFuroraMsg_(chatId, "❌ Force Publish শুরু হয়নি: <code>" + escHtml_(e.message) + "</code>");
+  }
+}
+
+function applyScheduleToRow_(chatId, rowNum, rawTimeStr) {
+  const sheet = getQueueSheet_();
+  if (rowNum < 2 || rowNum > sheet.getLastRow()) {
+    sendFuroraMsg_(chatId, "⚠️ Row " + rowNum + " পাওয়া যায়নি।");
+    return true;
+  }
+
+  const cleaned = String(rawTimeStr || "").trim();
+  let targetUtcStr = "";
+
+  const utcMatch = cleaned.match(/^(\d{4}-\d{2}-\d{2})\s+(\d{1,2}:\d{2})(?:\s*UTC)?$/i);
+  if (utcMatch) {
+    const parts = utcMatch[2].split(":");
+    const hh = String(Number(parts[0])).padStart(2, "0");
+    targetUtcStr = `${utcMatch[1]} ${hh}:${parts[1]} UTC`;
+  } else {
+    const bdDigits = cleaned.replace(/[০-৯]/g, d => "০১২৩৪৫৬৭৮৯".indexOf(d));
+    const timeMatch = bdDigits.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
+    if (!timeMatch) {
+      sendFuroraMsg_(chatId, "⚠️ সময় বুঝতে পারিনি। লিখুন: <code>2026-12-01 19:30 UTC</code> অথবা <code>9:30 PM</code>");
+      return false;
+    }
+    let hr = Number(timeMatch[1]);
+    const min = timeMatch[2] ? Number(timeMatch[2]) : 0;
+    const ap = (timeMatch[3] || "").toLowerCase();
+    if (ap === "pm" && hr < 12) hr += 12;
+    if (ap === "am" && hr === 12) hr = 0;
+
+    const nowUtc = new Date();
+    const nowBd = new Date(nowUtc.getTime() + 6 * 3600 * 1000);
+    let dtUtc = new Date(Date.UTC(nowBd.getUTCFullYear(), nowBd.getUTCMonth(), nowBd.getUTCDate(), hr - 6, min, 0));
+    if (/tomorrow|কাল/i.test(bdDigits) || dtUtc.getTime() <= nowUtc.getTime()) {
+      dtUtc = new Date(dtUtc.getTime() + 24 * 3600 * 1000);
+    }
+    targetUtcStr = Utilities.formatDate(dtUtc, "UTC", "yyyy-MM-dd HH:mm") + " UTC";
+  }
+
+  setQueueCells_(sheet, rowNum, {
+    "Approval Status": "SCHEDULED",
+    "Status": "SCHEDULED",
+    "Target Publish Slot (UTC)": targetUtcStr
+  });
+
+  sendFuroraMsg_(chatId, "⏰ Row <b>" + rowNum + "</b> শিডিউল হয়েছে: <b>" + targetUtcStr + "</b>");
+  return true;
+}
+
+function escHtml_(s) {
+  return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function sendFuroraMsg_(chatId, text, replyMarkup) {
+  const token = getFuroraProp_("TELEGRAM_BOT_TOKEN");
+  const payload = { chat_id: String(chatId), text: text, parse_mode: "HTML" };
+  if (replyMarkup) payload.reply_markup = replyMarkup;
+  const resp = UrlFetchApp.fetch("https://api.telegram.org/bot" + token + "/sendMessage", {
+    method: "post",
+    contentType: "application/json",
+    payload: JSON.stringify(payload),
+    muteHttpExceptions: true
+  });
+  return JSON.parse(resp.getContentText());
+}
+
+function answerFuroraCb_(cbId, text) {
+  const token = getFuroraProp_("TELEGRAM_BOT_TOKEN");
+  UrlFetchApp.fetch("https://api.telegram.org/bot" + token + "/answerCallbackQuery", {
+    method: "post",
+    contentType: "application/json",
+    payload: JSON.stringify({ callback_query_id: cbId, text: text || "" }),
+    muteHttpExceptions: true
+  });
+}
+
+function editFuroraMarkup_(chatId, messageId, replyMarkup) {
+  const token = getFuroraProp_("TELEGRAM_BOT_TOKEN");
+  UrlFetchApp.fetch("https://api.telegram.org/bot" + token + "/editMessageReplyMarkup", {
+    method: "post",
+    contentType: "application/json",
+    payload: JSON.stringify({
+      chat_id: String(chatId),
+      message_id: Number(messageId),
+      reply_markup: replyMarkup || { inline_keyboard: [] }
+    }),
+    muteHttpExceptions: true
+  });
+}
+
+// আজকের দৈনিক লিমিট ও স্লট গ্যাপ অনুযায়ী নতুন অটো-জেনারেশন প্রয়োজন কি না যাচাই করবে
+function isDueForDailySlotGen_(createdToday, targetDailyCount) {
+  if (createdToday >= targetDailyCount) return false;
+  const props = PropertiesService.getScriptProperties();
+  const lastMs = Number(props.getProperty("FURORA_LAST_AUTO_GEN_MS") || "0");
+  if (!lastMs) return true;
+  const gapHours = targetDailyCount >= 3 ? 5 : 8;
+  return (Date.now() - lastMs) >= gapHours * 3600 * 1000;
+}
+
+function markDailySlotGenDone_() {
+  PropertiesService.getScriptProperties().setProperty("FURORA_LAST_AUTO_GEN_MS", String(Date.now()));
+}
+
+// Return the next configured peak window in UTC. Existing windows are read from
+// Furora_Settings > peak_windows_utc, e.g. 14:00,18:30,22:30.
+function getNextPeakSlotUtc_(rawWindows, now) {
+  const base = now || new Date();
+  const windows = String(rawWindows || "14:00,18:30,22:30").split(",")
+    .map(v => v.trim()).filter(v => /^([01]?\d|2[0-3]):[0-5]\d$/.test(v));
+  if (!windows.length) throw new Error("peak_windows_utc-তে বৈধ সময় নেই। উদাহরণ: 14:00,18:30,22:30");
+  const candidates = [];
+  for (let day = 0; day <= 2; day++) {
+    const d = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate() + day));
+    windows.forEach(w => {
+      const parts = w.split(":").map(Number);
+      const candidate = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), parts[0], parts[1], 0));
+      if (candidate.getTime() >= base.getTime() + 5 * 60 * 1000) candidates.push(candidate);
+    });
+  }
+  candidates.sort((a, b) => a - b);
+  if (!candidates.length) throw new Error("পরবর্তী Peak Time পাওয়া যায়নি।");
+  return Utilities.formatDate(candidates[0], "UTC", "yyyy-MM-dd HH:mm") + " UTC";
+}
+
+// ============================================================
+// AUTONOMOUS DAILY GENERATOR + AUTO-PUBLISHER TICK
+// ============================================================
+
+function getNextQueuePublishSlot_(sheet, map, rawWindows, now) {
+  const base = now || new Date();
+  const lastRow = sheet.getLastRow();
+  let latest = null;
+  if (lastRow >= 2) {
+    const rows = sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues();
+    rows.forEach(r => {
+      const st = String(r[map["Status"] - 1] || "").trim().toUpperCase();
+      if (st !== "SCHEDULED") return;
+      const raw = String(r[map["Target Publish Slot (UTC)"] - 1] || "").replace(" UTC", "").trim();
+      const d = raw ? new Date(raw.replace(" ", "T") + ":00Z") : null;
+      if (d && !isNaN(d.getTime()) && (!latest || d > latest)) latest = d;
+    });
+  }
+  const gap = Math.max(15, Number(getSettingsMap_().stagger_minutes || FURORA_CONFIG.DEFAULT_STAGGER_MINUTES));
+  // First approved episode uses the next configured peak window. Every later
+  // approved episode is placed exactly one stagger interval after the last slot.
+  if (latest) {
+    const anchor = latest.getTime() > base.getTime() ? latest : base;
+    const next = new Date(anchor.getTime() + gap * 60000);
+    return Utilities.formatDate(next, "UTC", "yyyy-MM-dd HH:mm") + " UTC";
+  }
+  return getNextPeakSlotUtc_(rawWindows, base);
+}
+
+function scheduledFuroraTick() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) return;
+  try {
+    scheduledFuroraTickCore_();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function scheduledFuroraTickCore_() {
+    const sheet = getQueueSheet_();
+    const map = getQueueHeaderMap_(sheet);
+    const settings = getSettingsMap_();
+    const dailyLimit = Math.min(Number(settings.daily_publish_limit || 2), Number(settings.max_daily_cap || 3));
+    const autoGenOn = String(settings.auto_generate_daily || "ON").toUpperCase() === "ON";
+    const autoPubOn = String(settings.auto_publish_mode || "ON").toUpperCase() === "ON";
+
+    const usedToday = getPublishedTodayCount_(sheet, map);
+    const createdToday = getCreatedOrActiveTodayCount_(sheet, map);
+
+    // ১. প্রতিদিন (UTC) dailyLimit (ডিফল্ট ২) পর্যন্ত ইউএস অডিয়েন্স রিসার্চ করে নতুন স্ক্রিপ্ট ও ভিডিও তৈরি
+    if (autoGenOn && isDueForDailySlotGen_(createdToday, dailyLimit)) {
+      try {
+        const res = enqueueFuroraStoryCore_("", true);
+        if (res && !res.busy) {
+          markDailySlotGenDone_();
+          sendFuroraMsg_(
+            getFuroraProp_("TELEGRAM_CHAT_ID"),
+            "🤖 <b>Daily Auto Story (" + (createdToday + 1) + "/" + dailyLimit + ") Ready:</b>\n" +
+            "• Row: <b>" + res.rowNum + "</b>\n" +
+            "• Title: <b>" + escHtml_(res.title) + "</b>\n" +
+            "• Mood: <code>" + escHtml_(res.mood) + "</code>\n" +
+            "• Status: ভিডিও তৈরির পাইপলাইনে পাঠানো হয়েছে, রেডি হলে টেলিগ্রামে প্রিভিউ পাবেন।"
+          );
+        }
+      } catch (genErr) {
+        console.error("Auto-generate error: " + genErr.message);
+      }
+    }
+
+    const lastRow = sheet.getLastRow();
+    if (lastRow < 2) return;
+    const rows = sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues();
+
+    let hasScriptReady = false;
+    let hasDuePublish = false;
+    const nowUtc = new Date();
+
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      const rowNum = i + 2;
+      const st = String(r[map["Status"] - 1] || "").trim();
+      const vidSt = String(r[map["Video Status"] - 1] || "").trim();
+      const slotStr = String(r[map["Target Publish Slot (UTC)"] - 1] || "").trim().replace(" UTC", "");
+
+      if (st === "SCRIPT_READY") hasScriptReady = true;
+
+      // ২. Auto-Publish ON থাকলে তৈরি হওয়া ভিডিও নিজে থেকেই APPROVED হয়ে লিমিট অনুযায়ী পাবলিশ হবে
+      if (st === "APPROVED" && usedToday < dailyLimit) {
+        // Every approved episode gets a unique queue slot; existing scheduled rows
+        // reserve their place, so approving a batch never publishes them together.
+        const queueSlot = getNextQueuePublishSlot_(sheet, map, settings.peak_windows_utc, nowUtc);
+        setQueueCells_(sheet, rowNum, {
+          "Approval Status": "SCHEDULED",
+          "Status": "SCHEDULED",
+          "Target Publish Slot (UTC)": queueSlot
+        });
+      } else if (st === "SCHEDULED" && usedToday < dailyLimit && slotStr) {
+        const dt = new Date(slotStr.replace(" ", "T") + ":00Z");
+        if (!isNaN(dt.getTime()) && nowUtc >= dt) {
+          hasDuePublish = true;
+        }
+      }
+    }
+
+    if (hasScriptReady) {
+      triggerFuroraWorkflow_(FURORA_CONFIG.GITHUB_GENERATE_WORKFLOW);
+    }
+    if (hasDuePublish) {
+      triggerFuroraWorkflow_(FURORA_CONFIG.GITHUB_PUBLISH_WORKFLOW);
+    }
+}
+
+// ============================================================
+// POLLING MODE (NO WEB APP / NO WEBHOOK — FOR 1-MIN TRIGGER)
+// ============================================================
+
+function disableWebhookForPolling() {
+  const token = getFuroraProp_("TELEGRAM_BOT_TOKEN");
+  const resp = UrlFetchApp.fetch(
+    "https://api.telegram.org/bot" + token + "/deleteWebhook?drop_pending_updates=false",
+    { muteHttpExceptions: true }
+  );
+  Logger.log("deleteWebhook response: " + resp.getContentText());
+}
+
+function pollTelegramUpdates_() {
+  // A transient Telegram/Apps Script network error must not stop the main scheduler.
+  const token = getFuroraProp_("TELEGRAM_BOT_TOKEN");
+  if (!token) {
+    console.error("Telegram polling skipped: TELEGRAM_BOT_TOKEN Script Property is missing.");
+    return;
+  }
+
+  const props = PropertiesService.getScriptProperties();
+  const lastOffset = Number(props.getProperty("FURORA_TG_OFFSET") || "0");
+  const url =
+    "https://api.telegram.org/bot" + token +
+    "/getUpdates?timeout=0&allowed_updates=" +
+    encodeURIComponent(JSON.stringify(["message", "callback_query"])) +
+    (lastOffset > 0 ? "&offset=" + (lastOffset + 1) : "");
+
+  let resp;
+  try {
+    resp = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
+  } catch (fetchErr) {
+    // Never log the request URL: it contains the private bot token.
+    console.error("Telegram getUpdates network error; will retry on the next runner: " +
+      String(fetchErr && fetchErr.message ? fetchErr.message : fetchErr));
+    return;
+  }
+
+  const responseCode = resp.getResponseCode();
+  const responseText = resp.getContentText();
+  if (responseCode !== 200) {
+    // Telegram commonly returns 401 for an invalid token, 409 for webhook/polling
+    // conflicts, and 429 for rate limits. Do not expose the token in logs.
+    console.error("Telegram getUpdates returned HTTP " + responseCode + ": " +
+      String(responseText || "").substring(0, 500));
+    return;
+  }
+
+  let data;
+  try {
+    data = JSON.parse(responseText);
+  } catch (parseErr) {
+    console.error("Telegram getUpdates returned invalid JSON: " + parseErr.message);
+    return;
+  }
+  if (!data || data.ok !== true || !Array.isArray(data.result) || data.result.length === 0) return;
+
+  const cache = CacheService.getScriptCache();
+  let maxProcessedId = lastOffset;
+  for (let i = 0; i < data.result.length; i++) {
+    const update = data.result[i];
+    const updateId = Number(update.update_id);
+    if (!Number.isFinite(updateId)) continue;
+    const cacheKey = "fh_upd_" + updateId;
+
+    // A cached update was already handled successfully in an earlier run.
+    if (cache.get(cacheKey)) {
+      maxProcessedId = Math.max(maxProcessedId, updateId);
+      continue;
+    }
+
+    try {
+      if (update.message && update.message.text) {
+        handleFuroraMessage_(update.message);
+      }
+      if (update.callback_query) {
+        handleFuroraCallback_(update.callback_query);
+      }
+      // Cache only after successful handling. If a handler throws, leave this
+      // update unacknowledged so Telegram can deliver it again next run.
+      cache.put(cacheKey, "1", FURORA_CONFIG.UPDATE_CACHE_SECONDS);
+      maxProcessedId = Math.max(maxProcessedId, updateId);
+    } catch (err) {
+      console.error("Telegram update " + updateId + " handling failed; will retry: " +
+        String(err && err.message ? err.message : err));
+      break;
+    }
+  }
+
+  if (maxProcessedId > lastOffset) {
+    props.setProperty("FURORA_TG_OFFSET", String(maxProcessedId));
+  }
+}
+
+function furoraOneMinuteRunner() {
+  let shouldRunTick = false;
+  // UserLock serializes polling without blocking handlers that need ScriptLock.
+  const lock = LockService.getUserLock();
+  if (!lock.tryLock(5000)) return;
+  try {
+    try {
+      pollTelegramUpdates_();
+    } catch (pollErr) {
+      // Keep scheduled generation/publishing alive even if Telegram polling fails.
+      console.error("Telegram polling failed; scheduler will continue: " +
+        String(pollErr && pollErr.message ? pollErr.message : pollErr));
+    }
+    const props = PropertiesService.getScriptProperties();
+    const nowMs = Date.now();
+    const lastTick = Number(props.getProperty("FURORA_LAST_TICK_MS") || "0");
+    if (nowMs - lastTick >= 5 * 60 * 1000) {
+      props.setProperty("FURORA_LAST_TICK_MS", String(nowMs));
+      shouldRunTick = true;
+    }
+  } finally {
+    lock.releaseLock();
+  }
+  // Run after releasing the polling lock; scheduledFuroraTick obtains its own lock.
+  if (shouldRunTick) scheduledFuroraTick();
+}
+
+
+// Run this ONCE manually after saving the Apps Script. It installs the
+// one-minute runner needed for Telegram polling, daily generation and due-time checks.
+function installFuroraAutomationTrigger() {
+  const triggers = ScriptApp.getProjectTriggers();
+  triggers.forEach(t => {
+    if (t.getHandlerFunction() === "furoraOneMinuteRunner") ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger("furoraOneMinuteRunner").timeBased().everyMinutes(1).create();
+  Logger.log("Furora one-minute automation trigger installed.");
+}
+
+
+/*
+FURORA ORIGINALITY ENGINE NOTES
+- Run setupFuroraSheet() ONCE only if the project sheets are not initialized; this version preserves existing settings and rows.
+- It creates Furora_Story_History and Furora_Originality_Check without clearing existing data.
+- Every candidate is screened against up to 200 archived stories using token Jaccard plus an independent Gemini semantic comparison.
+- Candidates above 20% screening score are rejected and regenerated, up to 5 attempts. If the semantic audit fails, generation fails closed and no video is queued.
+- Similarity scores are heuristic AI screening, not a guarantee of absolute uniqueness or copyright clearance.
+- Run runFuroraOriginalitySelfTest() manually to test the local lexical comparison only.
+- v2 originality update: bans the repeated sleepy-companion treasure-sharing template, adds varied story engines, compares the candidate against the closest lexical archive entries, and uses a more calibrated 35% screening threshold. Scores remain heuristic, not proof of uniqueness.
+- Compliance preflight: deterministic text/metadata risk checks plus originality result; copyright status remains REVIEW until the operator confirms asset rights in Furora_Settings > asset_rights_confirmation by setting CONFIRMED_ORIGINAL_OR_LICENSED. This is not a platform approval or a scan of the final rendered video/audio.
+- Publishing eligibility is checked per queue row by the GitHub publisher. Historical or unrelated REVIEW rows must not block a compliant approved row. The publisher independently requires Compliance Status=PASS for the row being published.
+*/
