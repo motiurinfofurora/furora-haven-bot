@@ -13,7 +13,7 @@ Prioritize finished-video quality over generation volume. Automated checks canno
 - Never substitute generic placeholder graphics for missing footage.
 - If fewer than four relevant clips are found, fail the row for review.
 - Aim for up to 16 relevant animal clips to reduce visual repetition across the longer runtime.
-- Optional Google Sheet column: `Character Dialogue`. Add one short timed line per row using `MM:SS|speaker|dialogue` (example: `00:08|puppy|Wait for me!`). Maximum 6 lines; leave blank if not needed. This adds character voice acting, not lip-synced animal speech.
+- The generator automatically adds an optional Google Sheet column named `Character Dialogue` if missing. Add one short timed line per row using `MM:SS|speaker|dialogue` (example: `00:08|puppy|Wait for me!`). Maximum 6 lines; leave blank if not needed. This adds character voice acting, not lip-synced animal speech.
 - Preserve vertical 9:16 output and keep story footage free of burned-in captions/UI overlays.
 - Final rendered runtime must be 34–50 seconds; reject outputs outside this range.
 
