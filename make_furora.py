@@ -989,7 +989,7 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
         f"[v0][endlogo]overlay=0:0:enable='between(t,{outro_start:.2f},{total_dur:.2f})'[v1]",
         "[v1]null[v_out]",  # Keep story footage clean: no burned-in subtitles or UI.
         f"[1:a]apad,atrim=duration={total_dur:.2f}[voice]",
-        f"[4:a]loudnorm=I=-25:TP=-10:LRA=7,volume={BGM_VOICE_VOLUME:.3f},afade=t=out:st={max(0.0,total_dur-0.8):.2f}:d=0.75[music]",
+        f"[4:a]loudnorm=I=-25:TP=-9:LRA=7,volume={BGM_VOICE_VOLUME:.3f},afade=t=out:st={max(0.0,total_dur-0.8):.2f}:d=0.75[music]",
         "[5:a]volume=0.65[character]",
         "[6:a]volume=0.90[animal]",
         "[voice][character][music][animal]amix=inputs=4:duration=first:dropout_transition=0:weights='1.0 0.65 0.90 0.95',loudnorm=I=-14:TP=-1.5:LRA=11[a_out]"
