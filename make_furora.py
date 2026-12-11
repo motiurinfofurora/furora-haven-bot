@@ -735,7 +735,7 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
     )
 
     concat_list = os.path.join(work_dir, "clips_concat.txt")
-    average_clip_duration = sum(float(x) for x in clip_durations) / len(clip_durations)
+    average_clip_duration = 2.75  # mean of the 2.4–3.2 second animal-shot presets
     loops_needed = max(1, math.ceil(voice_dur / average_clip_duration))
     with open(concat_list, "w", encoding="utf-8") as f:
         for i in range(loops_needed):
