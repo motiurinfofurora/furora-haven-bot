@@ -38,6 +38,13 @@ ANIMAL_SOUND_SEARCH_MAP = [
     (("rabbit", "bunny"), "rabbit squeaking"),
     (("fox",), "fox vocalization"),
     (("deer",), "deer call"),
+    # Action Foley is only searched when the story text actually signals that action.
+    (("splash", "splashes", "splashed", "puddle"), "water splash sound effect"),
+    (("running", "trotting", "walking", "footsteps", "paws"), "soft footsteps on grass"),
+    (("flapping", "wings", "flutter", "flying"), "bird wings flapping sound effect"),
+    (("rustling", "rustle", "leaves"), "leaves rustling sound effect"),
+    (("jumping", "jump", "leap", "hopping", "hop"), "soft whoosh sound effect"),
+    (("door", "gate"), "door opening sound effect"),
 ]
 OPENVERSE_AUDIO_API = "https://api.openverse.org/v1/audio/"
 
@@ -498,11 +505,12 @@ def build_animal_sound_track(sound_files: List[str], total_dur: float, work_dir:
     inputs = []
     filters = []
     labels = []
-    # A first natural reaction and, when a second distinct recording exists,
-    # one later story beat. No repeated loop and no human-style animal dialogue.
-    for idx, sound_path in enumerate(sound_files[:2]):
+    # Sparse story accents: opening reaction, middle action, and payoff.
+    # Each recording is used once; no repeated loop or human-style animal dialogue.
+    cue_positions = (0.14, 0.42, 0.70)
+    for idx, sound_path in enumerate(sound_files[:3]):
         inputs.extend(["-i", sound_path])
-        start = total_dur * (0.14 if idx == 0 else 0.64)
+        start = total_dur * cue_positions[idx]
         delay_ms = int(max(0.8, min(start, max(0.8, total_dur - 2.5))) * 1000)
         label = f"animal{idx}"
         filters.append(f"[{idx}:a]adelay={delay_ms}|{delay_ms},volume=0.88[{label}]")
@@ -954,7 +962,7 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
         total_dur, voice_dur, mood, work_dir, story_seed=story_seed
     )
     dialogue_wav = generate_character_dialogue(character_dialogue, total_dur, work_dir)
-    animal_sound_files = download_open_licensed_animal_sounds(story_seed, work_dir, max_sounds=2)
+    animal_sound_files = download_open_licensed_animal_sounds(story_seed, work_dir, max_sounds=3)
     animal_sound_wav = build_animal_sound_track(animal_sound_files, total_dur, work_dir)
 
     concat_list = os.path.join(work_dir, "clips_concat.txt")
