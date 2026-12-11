@@ -25,7 +25,7 @@ GITHUB_REPO = os.environ.get("GITHUB_REPOSITORY", "motiurinfofurora/furora-haven
 SHEET_NAME = "Furora_Queue"
 LOGO_FILE_CANDIDATES = ("logo.webp", "logo.png", "logo.jpg")
 
-BGM_VOICE_VOLUME = 0.18
+BGM_VOICE_VOLUME = 0.38  # audible but still below narration
 
 VIDEO_WIDTH = 1080
 VIDEO_HEIGHT = 1920
@@ -121,8 +121,9 @@ def enforce_content_safety(title: str, script: str, keywords: str) -> Tuple[str,
 def validate_story_quality(title: str, script: str, keywords: str) -> None:
     """Preflight the story brief before rendering; not a virality guarantee."""
     words = re.findall(r"\b[\w']+\b", script)
-    if len(words) < 60 or len(words) > 115:
-        raise ValueError(f"Quality Gate: voiceover must be 60–115 words for a 25–50 second Short; got {len(words)}.")
+    # No fixed word-count target: the final runtime is carried by visual beats,
+    # character reactions, optional dialogue, and the soundtrack. Actual TTS
+    # runtime is checked later to prevent narration from exceeding 50 seconds.
     sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", script) if s.strip()]
     if not sentences:
         raise ValueError("Quality Gate: missing opening hook.")
@@ -249,10 +250,10 @@ def generate_english_voiceover(script: str, work_dir: str) -> Tuple[str, List[Di
     return final_wav, subtitle_segs
 
 
-def _music_profile(mood: str):
-    """Choose a musical palette from the story mood."""
-    m = (mood or "").lower()
-    if any(k in m for k in ("fun", "entertain", "playful", "comedy", "cute")):
+def _music_profile(mood: str, story_text: str = ""):
+    """Choose a musical palette from mood and story keywords."""
+    m = f"{mood or ''} {story_text or ''}".lower()
+    if any(k in m for k in ("fun", "entertain", "playful", "comedy", "silly", "mischief", "goofy", "laugh")):
         return {
             "bpm": 112, "scale": [0, 2, 4, 7, 9],
             "progression": [[0, 4, 7], [7, 11, 14], [9, 12, 16], [5, 9, 12]],
@@ -285,7 +286,7 @@ def build_dynamic_bgm(total_dur: float, voice_dur: float, mood: str, work_dir: s
     Uses Python's standard library only; no external music API or copyrighted track.
     """
     out_bgm = os.path.join(work_dir, "dynamic_bgm.wav")
-    profile = _music_profile(mood)
+    profile = _music_profile(mood, story_seed)
     seed = int(hashlib.sha256((story_seed + "|" + mood).encode("utf-8")).hexdigest()[:8], 16)
     rng = random.Random(seed)
 
@@ -355,6 +356,58 @@ def build_dynamic_bgm(total_dur: float, voice_dur: float, mood: str, work_dir: s
         wf.setframerate(sample_rate)
         wf.writeframes(pcm.tobytes())
     return out_bgm
+
+
+def generate_character_dialogue(dialogue_text: str, total_dur: float, work_dir: str) -> str:
+    """Render optional timed character voice lines from the Character Dialogue sheet column.
+    Format: MM:SS|speaker|short line. This is voice acting, not lip-sync."""
+    out_wav = os.path.join(work_dir, "character_dialogue.wav")
+    entries = []
+    for raw in (dialogue_text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        parts = [p.strip() for p in line.split("|", 2)]
+        if len(parts) != 3:
+            raise ValueError("Character Dialogue format: MM:SS|speaker|short line.")
+        stamp, speaker, words = parts
+        match = re.fullmatch(r"(\d{1,2}):([0-5]\d)", stamp)
+        if not match or not speaker or not words:
+            raise ValueError(f"Invalid Character Dialogue entry: {line[:100]}")
+        start = int(match.group(1)) * 60 + int(match.group(2))
+        if start < total_dur:
+            entries.append((start, speaker.lower(), words))
+    if len(entries) > 6:
+        raise ValueError("Use no more than 6 short character dialogue lines per Short.")
+    if not entries:
+        subprocess.run(["ffmpeg", "-y", "-threads", "2", "-f", "lavfi", "-i",
+                        "anullsrc=r=44100:cl=stereo", "-t", f"{total_dur:.2f}", out_wav],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return out_wav
+    inputs, filters = [], []
+    for idx, (start, speaker, words) in enumerate(entries):
+        if any(k in speaker for k in ("cat", "kitten", "feline")):
+            voice = "en-US-AnaNeural"
+        elif any(k in speaker for k in ("dog", "puppy", "pup")):
+            voice = "en-US-GuyNeural"
+        else:
+            voice = "en-US-JennyNeural"
+        mp3 = os.path.join(work_dir, f"character_{idx}.mp3")
+        wav = os.path.join(work_dir, f"character_{idx}.wav")
+        asyncio.run(edge_tts.Communicate(text=words, voice=voice, rate="+0%", pitch="+2Hz").save(mp3))
+        subprocess.run(["ffmpeg", "-y", "-threads", "2", "-i", mp3, "-ar", "44100", "-ac", "2", wav],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if os.path.exists(mp3):
+            os.remove(mp3)
+        inputs.extend(["-i", wav])
+        delay = int(start * 1000)
+        filters.append(f"[{idx}:a]adelay={delay}|{delay},volume=0.95[d{idx}]")
+    labels = "".join(f"[d{i}]" for i in range(len(entries)))
+    filters.append(f"{labels}amix=inputs={len(entries)}:duration=longest:normalize=0,apad,atrim=duration={total_dur:.2f}[dlg]")
+    subprocess.run(["ffmpeg", "-y", "-threads", "2", *inputs, "-filter_complex", ";".join(filters),
+                    "-map", "[dlg]", "-ar", "44100", "-ac", "2", out_wav],
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return out_wav
 
 
 def load_clean_logo_image(icon_only: bool = False) -> Image.Image:
@@ -479,7 +532,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 12, s
     clip_durations = ["2.4", "2.8", "3.0", "2.6", "3.2", "2.5"]
 
     if api_key:
-        per_kw_target = 4
+        per_kw_target = 5
         for kw in dedup_kws:
             if len(downloaded) >= needed:
                 break
@@ -712,19 +765,22 @@ def create_thumbnail(title: str, first_clip: str, out_jpg: str, work_dir: str):
 
 
 def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb_jpg: str,
-                       mood: str, out_mp4: str, work_dir: str, story_seed: str = ""):
+                       mood: str, out_mp4: str, work_dir: str, story_seed: str = "",
+                       character_dialogue: str = ""):
     probe = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration",
          "-of", "default=noprint_wrappers=1:nokey=1", voice_wav],
         capture_output=True, text=True, check=True
     )
     voice_dur = max(1.0, float(probe.stdout.strip()))
-    if not (MIN_SHORT_DURATION <= voice_dur <= MAX_SHORT_DURATION):
+    if voice_dur > MAX_SHORT_DURATION:
         raise RuntimeError(
-            f"Duration Quality Gate: voiceover runtime must be 25–50 seconds; got {voice_dur:.2f}s. "
-            "Adjust the script length or narration pacing before rendering."
+            f"Duration Quality Gate: narration alone is {voice_dur:.2f}s; keep it under 50 seconds. "
+            "Use character action, short dialogue, and visual-only beats instead of lengthening narration."
         )
-    total_dur = voice_dur  # branded mark overlays the moving final shot
+    # Visual action and character moments complete the story; narration need not
+    # fill the runtime. Aim for 34–42 seconds while respecting the 50s ceiling.
+    total_dur = min(MAX_SHORT_DURATION, max(34.0, voice_dur + 8.0))
 
     sub_mov = build_subtitle_track(subs, voice_dur, work_dir)
     full_logo = load_clean_logo_image()
@@ -733,10 +789,11 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
     bgm_wav = build_dynamic_bgm(
         total_dur, voice_dur, mood, work_dir, story_seed=story_seed
     )
+    dialogue_wav = generate_character_dialogue(character_dialogue, total_dur, work_dir)
 
     concat_list = os.path.join(work_dir, "clips_concat.txt")
     average_clip_duration = 2.75  # mean of the 2.4–3.2 second animal-shot presets
-    loops_needed = max(1, math.ceil(voice_dur / average_clip_duration))
+    loops_needed = max(1, math.ceil(total_dur / average_clip_duration))
     with open(concat_list, "w", encoding="utf-8") as f:
         for i in range(loops_needed):
             f.write(f"file '{escape_ff_path(clips[i % len(clips)])}'\n")
@@ -746,7 +803,7 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
         [
             "ffmpeg", "-y", "-threads", "2", "-f", "concat", "-safe", "0", "-i", concat_list,
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
-            "-r", str(FPS), "-t", f"{voice_dur:.2f}", stitched_mp4
+            "-r", str(FPS), "-t", f"{total_dur:.2f}", stitched_mp4
         ],
         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
     )
@@ -757,9 +814,10 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
         f"[3:v]format=rgba,fade=t=in:st={outro_start:.2f}:d=0.30:alpha=1[endlogo]",
         f"[v0][endlogo]overlay=0:0:enable='between(t,{outro_start:.2f},{total_dur:.2f})'[v1]",
         "[v1]null[v_out]",  # Keep story footage clean: no burned-in subtitles or UI.
-        "[1:a]apad=pad_dur=0.15[voice]",
+        f"[1:a]apad,atrim=duration={total_dur:.2f}[voice]",
         f"[4:a]volume={BGM_VOICE_VOLUME:.3f},afade=t=out:st={max(0.0,total_dur-0.8):.2f}:d=0.75[music]",
-        "[voice][music]amix=inputs=2:duration=first:dropout_transition=0:weights='1.0 0.75',loudnorm=I=-14:TP=-1.5:LRA=11[a_out]"
+        "[5:a]volume=0.95[character]",
+        "[voice][character][music]amix=inputs=3:duration=first:dropout_transition=0:weights='1.0 0.95 0.85',loudnorm=I=-14:TP=-1.5:LRA=11[a_out]"
     ]
 
     subprocess.run(
@@ -770,6 +828,7 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
             "-i", sub_mov,
             "-loop", "1", "-t", f"{total_dur:.2f}", "-i", outro_png,
             "-i", bgm_wav,
+            "-i", dialogue_wav,
             "-filter_complex", ";".join(filters),
             "-map", "[v_out]", "-map", "[a_out]",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
@@ -897,6 +956,11 @@ def main():
     sheet = get_google_sheet()
     headers = [str(h).strip() for h in sheet.row_values(1)]
     col = {h: i + 1 for i, h in enumerate(headers)}
+    # Add the optional dialogue field without requiring a manual sheet edit.
+    if "Character Dialogue" not in col:
+        sheet.add_cols(1)
+        col["Character Dialogue"] = len(headers) + 1
+        sheet.update_cell(1, col["Character Dialogue"], "Character Dialogue")
     rows = sheet.get_all_values()
 
     status_idx = col.get("Status")
@@ -935,6 +999,7 @@ def main():
         raw_script = cell_val("Voiceover Script")
         raw_kw = cell_val("Pixabay Keywords", "cute puppy playing")
         mood = cell_val("Content Mood", "emotional_bond") or "emotional_bond"
+        character_dialogue = cell_val("Character Dialogue", "")
 
         title, script, keywords = enforce_content_safety(raw_title, raw_script, raw_kw)
         validate_story_quality(title, script, keywords)
@@ -944,9 +1009,12 @@ def main():
             jpg_out = os.path.join(work_dir, f"thumb_row_{target_row}.jpg")
 
             vo_wav, sub_segs = generate_english_voiceover(script, work_dir)
-            clips = download_safe_animal_clips(keywords, work_dir, needed=12, script_context=f"{title} {script}")
+            clips = download_safe_animal_clips(keywords, work_dir, needed=16, script_context=f"{title} {script}")
             create_thumbnail(title, clips[0], jpg_out, work_dir)
-            build_master_video(clips, vo_wav, sub_segs, jpg_out, mood, mp4_out, work_dir, story_seed=title + ' ' + script)
+            build_master_video(
+                clips, vo_wav, sub_segs, jpg_out, mood, mp4_out, work_dir,
+                story_seed=title + " " + script, character_dialogue=character_dialogue
+            )
             validate_rendered_video(mp4_out)
 
             rel_id, rel_url = upload_release(mp4_out, jpg_out, target_row, title)
