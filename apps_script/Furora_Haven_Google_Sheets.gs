@@ -350,8 +350,10 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     "Choose exactly ONE creative_style for each episode: Heartwarming Bond, Playful Entertainment, Curious Surprise, or Emotional Connection. These are storytelling approaches, NOT primary moods. Playful, funny, surprising, and curious actions are welcome only when they support a heartwarming emotional payoff. Rotate styles naturally and avoid repeating the recent style/premise too often.\n\n" +
     "HOOK (MANDATORY FIRST 1-2 SECONDS):\n" +
     "Open in the middle of the most intriguing visible action. The first frame must show an animal doing something " +
-    "unexpected, adorable, visually striking, or emotionally intriguing. No establishing shot, slow intro, logo, " +
-    "brand name, title card, greeting, or explanatory setup. The hook must be truthful to the story payoff, not fake bait.\n\n" +
+    "unexpected, adorable, visually striking, or emotionally intriguing. The FIRST spoken sentence must describe that visible action immediately, " +
+    "using a concrete present-tense or vivid action verb. Never begin narration with framing phrases such as Once upon a time, There was, One day, " +
+    "In a quiet, Meet, This is, Today we, or Imagine. Do not introduce the animal or setting before the action begins. " +
+    "No establishing shot, slow intro, logo, brand name, title card, greeting, or explanatory setup. The hook must be truthful to the story payoff, not fake bait.\n\n" +
     "STORY & RETENTION: Let the story decide the finished runtime; do NOT force every Short to the same length. " +
     "A simple, visually clear premise should naturally fit roughly 20-30 seconds; a story needing more development, suspense, teamwork, a reveal, a visible flashback, or a richer emotional payoff may use roughly 30-40 seconds. " +
     "The absolute finished-video limit is 18-50 seconds. Never design below 18 seconds or above 50 seconds. Use concise narration and meaningful visual-only action; no filler, repeated shots, unnecessary dialogue, or slow pauses just to reach a duration. Never cut off the story before its payoff to make it shorter. The renderer derives runtime from actual narration plus a brief visual payoff allowance, within 18-50 seconds. " +
@@ -539,6 +541,49 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
       "; response: " + responseInfo.responsePreview +
       (lastErr ? "; retry detail: " + lastErr.message : "")
     );
+  }
+
+  // A non-empty narration can still violate the action-first hook requirement.
+  // Give Gemini one focused repair attempt before the story is saved to the queue.
+  const hasWeakOpening = text => {
+    const first = String(text || "").trim().split(/(?<=[.!?])\\s+/)[0].toLowerCase();
+    return /^(once upon a time|there was|one day|in a quiet|meet\\s|this is|today we|imagine a)\\b/.test(first);
+  };
+  if (hasWeakOpening(script) && successfulUrl) {
+    const repairPayload = JSON.parse(JSON.stringify(payload));
+    repairPayload.contents[0].parts[0].text =
+      prompt + "\\n\\nCRITICAL HOOK REPAIR: Your previous narration began with a weak introductory phrase. " +
+      "Rewrite the COMPLETE story so its FIRST spoken sentence opens in the middle of a concrete, visible animal action. " +
+      "Do not use Once upon a time, There was, One day, In a quiet, Meet, This is, Today we, or Imagine. " +
+      "Keep the same core premise, characters, continuity, emotional payoff, and truthful events. Return the complete valid JSON object.";
+    const repairResp = UrlFetchApp.fetch(successfulUrl, {
+      method: "post",
+      contentType: "application/json",
+      payload: JSON.stringify(repairPayload),
+      muteHttpExceptions: true
+    });
+    if (repairResp.getResponseCode() === 200) {
+      const repairedInfo = parseStoryResponse_(repairResp.getContentText());
+      const repairedParsed = repairedInfo.parsed;
+      const repairedScript = String(repairedParsed.voiceover_script || repairedParsed.voiceOverScript ||
+        repairedParsed.voiceover || repairedParsed.narration || "").trim();
+      if (repairedScript && !hasWeakOpening(repairedScript)) {
+        responseInfo = repairedInfo;
+        parsed = repairedParsed;
+        script = repairedScript;
+      } else {
+        throw new Error(
+          "Story hook repair did not produce an action-first opening. Model: " + (successfulModel || "unknown") +
+          "; finishReason: " + repairedInfo.finishReason +
+          "; opening: " + repairedScript.substring(0, 180)
+        );
+      }
+    } else {
+      throw new Error(
+        "Story hook repair failed. Model: " + (successfulModel || "unknown") +
+        "; HTTP " + repairResp.getResponseCode() + ": " + repairResp.getContentText().substring(0, 350)
+      );
+    }
   }
 
   const prompts = Array.isArray(parsed.action_prompts)
