@@ -652,7 +652,7 @@ def simplify_query_keyword(kw: str) -> str:
         w for w in words
         if w not in stop and w not in STRICT_BANNED_WORDS and w not in SOFT_SANITIZE_MAP
     ]
-    return " ".join(filtered[:3]) if filtered else "cute animal"
+    return " ".join(filtered[:4]) if filtered else "cute animal"
 
 
 def extract_story_animal_keywords(script: str, title: str) -> List[str]:
@@ -671,7 +671,14 @@ def extract_story_animal_keywords(script: str, title: str) -> List[str]:
         ("owl", "cute owl"),
         ("bird", "cute bird"),
         ("fox", "cute fox"),
+        ("duckling", "cute duckling"),
         ("duck", "cute duckling"),
+        ("horse", "horse"),
+        ("deer", "deer"),
+        ("squirrel", "squirrel"),
+        ("otter", "otter"),
+        ("hedgehog", "hedgehog"),
+        ("hamster", "hamster"),
     ]
     for token, q in animal_map:
         if re.search(rf"\b{re.escape(token)}s?\b", text) and q not in animal_queries:
@@ -679,14 +686,69 @@ def extract_story_animal_keywords(script: str, title: str) -> List[str]:
     return animal_queries
 
 
+def extract_hook_visual_queries(script_context: str, keywords: str) -> List[str]:
+    """
+    Build action-led Pixabay searches from the opening story beat.
+    The first shot is searched independently from the broad supporting animal shots.
+    """
+    opening_sentences = [
+        s.strip() for s in re.split(r"(?<=[.!?])\s+", script_context or "") if s.strip()
+    ][:2]
+    opening = " ".join(opening_sentences).lower()
+    animals = extract_story_animal_keywords(script_context, keywords)
+    animal = animals[0] if animals else simplify_query_keyword(keywords.split(",")[0] if keywords else "cute animal")
+
+    action_map = [
+        ((r"\b(jump|jumps|jumping|leap|leaps|leaping|hop|hops|hopping)\b",), "jumping"),
+        ((r"\b(run|runs|running|dash|dashes|dashing|race|races|racing|chase|chases|chasing)\b",), "running"),
+        ((r"\b(splash|splashes|splashing|puddle|puddles|swim|swims|swimming)\b",), "splashing in water"),
+        ((r"\b(carry|carries|carrying|hold|holds|holding|deliver|delivers|delivering|fetch|fetches|fetching)\b",), "carrying an object"),
+        ((r"\b(spin|spins|spinning|twirl|twirls|twirling|dance|dances|dancing)\b",), "spinning"),
+        ((r"\b(slide|slides|sliding|slip|slips|slipping)\b",), "sliding"),
+        ((r"\b(roll|rolls|rolling)\b",), "rolling"),
+        ((r"\b(peek|peeks|peeking|pop|pops|popping|emerge|emerges|emerging)\b",), "peeking out"),
+        ((r"\b(tap|taps|tapping|paw|paws|pawing|nudge|nudges|nudging|push|pushes|pushing)\b",), "pawing and nudging"),
+        ((r"\b(catch|catches|catching|snatch|snatches|snatching)\b",), "catching an object"),
+        ((r"\b(flap|flaps|flapping|flutter|flutters|fluttering|fly|flies|flying)\b",), "flapping wings"),
+        ((r"\b(bow|bows|bowing|stretch|stretches|stretching)\b",), "stretching"),
+    ]
+
+    actions = []
+    for patterns, query_action in action_map:
+        if any(re.search(pattern, opening) for pattern in patterns):
+            actions.append(query_action)
+
+    queries = []
+    for action in actions[:2]:
+        q = f"{animal} {action}".strip()
+        if q not in queries:
+            queries.append(q)
+
+    # If the opening uses an unusual action not covered above, retain its own
+    # concrete opening words instead of falling back to generic puppy/kitten searches.
+    if not queries and opening:
+        opening_terms = simplify_query_keyword(opening)
+        q = f"{animal} {opening_terms}".strip()
+        if q not in queries:
+            queries.append(q[:90])
+
+    return queries
+
+
 def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 12, script_context: str = "") -> List[str]:
     api_key = os.environ.get("PIXABAY_API_KEY", "").strip()
     story_kws = extract_story_animal_keywords(script_context, keywords)
+    hook_kws = extract_hook_visual_queries(script_context, keywords)
     raw_kws = [simplify_query_keyword(k) for k in keywords.split(",") if k.strip()]
+
+    # Hook searches always run first. Generic puppy/kitten/rabbit fallbacks are
+    # deliberately removed so one episode's opening is not repeatedly generic.
     dedup_kws = []
-    for k in story_kws + raw_kws + ["cute puppy", "cute kitten", "cute rabbit"]:
+    for k in hook_kws + story_kws + raw_kws:
         if k and k not in dedup_kws:
             dedup_kws.append(k)
+    if not dedup_kws:
+        dedup_kws = ["cute animal"]
 
     downloaded = []
     seen_ids = set()
@@ -698,7 +760,6 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 12, s
         f"scale={VIDEO_WIDTH}:{VIDEO_HEIGHT}:force_original_aspect_ratio=increase,crop={VIDEO_WIDTH}:{VIDEO_HEIGHT}",
     ]
 
-    # Dynamic clip durations for better Shorts pacing & viewer retention
     clip_durations = ["2.4", "2.8", "3.0", "2.6", "3.2", "2.5"]
 
     if api_key:
@@ -710,26 +771,51 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 12, s
             try:
                 url = (
                     f"https://pixabay.com/api/videos/?key={api_key}"
-                    f"&q={requests.utils.quote(kw)}&category=animals&order=popular&per_page=14&safesearch=true"
+                    f"&q={requests.utils.quote(kw)}&category=animals&order=popular&per_page=30&safesearch=true"
                 )
                 hits = requests.get(url, timeout=20).json().get("hits", [])
+                # Shuffle equal-quality candidates so the same popular Pixabay
+                # result is not automatically selected as every episode's first shot.
+                random.shuffle(hits)
+
+                query_tokens = {
+                    t for t in re.findall(r"[a-z]+", kw.lower())
+                    if t not in {"cute", "friendly", "animal", "animals", "puppy", "kitten", "rabbit", "bunny", "dog", "cat"}
+                }
+                hook_search = kw in hook_kws and len(downloaded) == 0
+
+                def hook_relevance(hit):
+                    tags_text = str(hit.get("tags", "")).lower()
+                    return sum(
+                        1 for token in query_tokens
+                        if re.search(rf"\b{re.escape(token)}s?\b", tags_text)
+                    )
+
+                if hook_search and query_tokens:
+                    hits.sort(key=hook_relevance, reverse=True)
+
                 for h in hits:
                     if len(downloaded) >= needed or got_for_kw >= per_kw_target:
                         break
                     vid_id = h.get("id")
-                    if vid_id in seen_ids:
+                    if vid_id is None or vid_id in seen_ids:
                         continue
                     tags = str(h.get("tags", "")).lower()
                     if any(re.search(rf"\b{re.escape(b)}\b", tags) for b in STRICT_BANNED_WORDS):
                         continue
                     if not any(re.search(rf"\b{re.escape(a)}\b", tags) for a in REQUIRED_ANIMAL_TAGS):
                         continue
-                    # Keep search results aligned with animals actually in this episode.
+
+                    # Enforce the episode's actual animal, but don't require every
+                    # word in a multi-word breed name to appear in Pixabay tags.
                     expected_phrases = extract_story_animal_keywords(script_context, "")
-                    expected_tokens = {token for phrase in expected_phrases for token in phrase.lower().split()
-                                       if token not in {"cute", "friendly"}}
-                    if expected_tokens and not any(re.search(rf"\b{re.escape(token)}\b", tags)
-                                                   for token in expected_tokens):
+                    expected_tokens = {
+                        token for phrase in expected_phrases for token in phrase.lower().split()
+                        if token not in {"cute", "friendly"}
+                    }
+                    if expected_tokens and not any(
+                        re.search(rf"\b{re.escape(token)}s?\b", tags) for token in expected_tokens
+                    ):
                         continue
 
                     vids = h.get("videos", {})
@@ -740,12 +826,16 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 12, s
                     raw_p = os.path.join(work_dir, f"raw_clip_{len(downloaded)}.mp4")
                     norm_p = os.path.join(work_dir, f"clip_{len(downloaded)}.mp4")
                     data = requests.get(vinfo["url"], timeout=45).content
+                    if not data:
+                        continue
                     with open(raw_p, "wb") as f:
                         f.write(data)
                     del data
 
                     if len(downloaded) == 0:
-                        mot = motion_presets[0]
+                        # Keep the established cinematic look, but vary the
+                        # opening camera movement between episodes.
+                        mot = random.choice(motion_presets)
                         vf_chain = f"{mot},eq=contrast=1.10:saturation=1.16:brightness=0.02"
                     else:
                         mot = motion_presets[1 + ((len(downloaded) - 1) % (len(motion_presets) - 1))]
@@ -771,7 +861,6 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 12, s
             except Exception:
                 continue
 
-    # Never replace missing animal footage with generic placeholder graphics.
     if len(downloaded) < 4:
         raise RuntimeError(
             f"Visual Quality Gate: only {len(downloaded)} relevant animal clips found; "
@@ -779,7 +868,6 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 12, s
         )
 
     return downloaded
-
 
 def create_subtitle_png(text: str, is_hook: bool, out_png: str):
     w, h = 980, 240
