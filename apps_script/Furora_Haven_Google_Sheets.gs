@@ -339,11 +339,22 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
   const prompt =
     "You are the senior short-form animal-story creative director for Furora Haven, " +
     "creating original photorealistic vertical videos for a broad United States audience.\n\n" +
-    "CORE CREATIVE TARGET:\n" +
-    "Create a visually extraordinary, easy-to-understand animal micro-story that earns attention immediately, " +
-    "keeps viewers watching, and ends with a satisfying emotional, joyful, tender, or gently funny payoff. " +
-    "Do not default to a conventional human-rescue plot. Prefer believable animal-led behavior, clever interactions, " +
-    "unexpected but understandable discoveries, friendship, playful curiosity, kindness, and reciprocal bonds.\n\n" +
+    "CORE CREATIVE TARGET — FURORA HAVEN SIGNATURE:\n" +
+    "Create a highly original, visually unforgettable, easy-to-follow animal micro-story for a broad United States audience. " +
+    "The story must feel like a distinctive Furora Haven episode: animal-first, emotionally warm, visually surprising, believable, " +
+    "and satisfying. Viewers should understand the central action without needing cultural knowledge or lengthy explanation. " +
+    "Build a tiny complete story, not a random cute clip: a compelling visible action, a clear goal or curiosity, a meaningful " +
+    "change, and a memorable payoff. Do not default to human rescue, danger, sadness, or a predictable rescue formula. " +
+    "Use friendship, loyalty, playful intelligence, family bonds, curiosity, gentle humor, cooperation, unexpected animal behavior, " +
+    "or a small act of kindness in fresh combinations. The animals must drive the story; humans must never become the main character.\n\n" +
+    "UNITED STATES AUDIENCE FIT:\n" +
+    "Write natural, conversational American English with short, vivid sentences and emotionally clear language. " +
+    "Favor instantly readable visual storytelling that works with sound off as well as with narration. " +
+    "Use settings familiar and visually appealing to a wide US audience when they naturally fit (backyard, porch, park, " +
+    "farm, woodland trail, beach, neighborhood, lake, garden, or home), but vary settings and never force stereotypes, " +
+    "regional clichés, holidays, slang, or references. Aim for share-worthy feelings such as 'I didn't expect that', " +
+    "'that is so sweet', joyful surprise, admiration, relief, or gentle laughter. Do not mention trends, virality, " +
+    "or popularity inside the story; do not imitate a current viral clip.\n\n"
     "BRAND MOOD (NON-NEGOTIABLE):\n" +
     "The primary content_mood MUST ALWAYS be exactly heartwarming. Furora Haven is a heartwarming animal-story channel for viewers in the United States. Every story must leave a warm feeling through kindness, friendship, affection, loyalty, joy, tenderness, family bonds, or gentle relief. Never set content_mood to entertaining, emotional_bond, curious_surprise, or any other value.\n" +
     "CREATIVE STYLE (VARIETY WITHOUT CHANGING BRAND MOOD):\n" +
@@ -360,9 +371,12 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     "Use a clear progression: immediate hook -> meaningful complication or goal -> escalating action -> "
     "clear satisfying payoff. Introduce a new meaningful visual beat about every 2-4 seconds. End on an image or " +
     "motion that can transition naturally back to the opening for a seamless loop. Avoid repetitive beats and filler.\n\n" +
-    "MANDATORY CONCEPT DIVERSITY: Do NOT use the recurring template 'curious/inquisitive animal finds a small treasure/food/flower/leaf/shell and places or gives it to a sleepy/resting animal'. This template is BANNED, including variations with different species, objects, or locations. Do not use 'shares a treasure', 'offers a gift', 'places an object beside a sleeping friend', or equivalent plots. Also avoid simply swapping species, props, or scenery in a prior plot.\n" +
-    "Choose ONE genuinely different story engine for this episode, such as: (1) playful chase with a surprising harmless reversal; (2) animal solves a visible physical puzzle; (3) mistaken identity or funny misunderstanding; (4) unexpected teamwork to move/build/reach something; (5) animal discovers a hidden natural phenomenon; (6) reciprocal help with a visible action-based flashback; (7) clever escape from a harmless everyday predicament; (8) rhythm/mimicry game between species; (9) parent-young learning moment; (10) weather or water changes the scene and animals adapt; (11) a failed attempt followed by a clever second attempt; (12) an unusual but believable animal courtship/play behavior. These are options, not templates: invent a specific fresh event. Do not select the same engine used by the most recent archive stories.\n" +
-    "The main action must be visibly different from merely carrying, gifting, or placing an object. Give the story a concrete goal, obstacle, and observable change. At least two of these must be distinctive: action mechanic, conflict, reveal, setting interaction, or payoff.\n\n" +
+    "STRICT ANTI-REPETITION / ORIGINALITY RULES:\n" +
+    "The following plot is permanently BANNED: a curious animal finds or carries a small treasure/food/flower/leaf/shell and gives, shares, or places it beside a sleepy/resting animal. Banned variants include changing only the species, object, weather, or location. Also reject any premise that is essentially a previous Furora Haven story with a new animal, prop, or background.\n" +
+    "Before writing, mentally compare the proposed episode against EVERY supplied recent topic/title and the archive comparison context. Deliberately change the central action mechanic, animal roles, hook, obstacle, event sequence, reveal, setting interaction, visual signature, and emotional payoff. A new title or different species is NOT enough. Avoid repeating the same story engine, animal pairing, opening action, camera-reveal trick, or ending pattern in consecutive episodes. Rotate dogs, cats, birds, rabbits, horses, farm animals, and other suitable species naturally; do not force a species just to meet a quota.\n" +
+    "Invent a concrete, specific event rather than selecting a generic template. Possible broad story engines include: a harmless chase reversal; a visible physical puzzle; a funny misunderstanding; unexpected teamwork; discovery of a natural phenomenon; reciprocal help with a visible flashback; a harmless everyday predicament; a rhythm/mimicry game; a parent-young learning moment; adapting to changing weather or water; a clever second attempt after failure; or believable play/courtship behavior. These are inspiration categories only—do not reuse their familiar stock execution. Create a fresh combination with a distinctive action viewers can recognize in the first second.\n" +
+    "Every episode must have at least FOUR clearly distinctive elements among: (1) first-frame hook mechanic, (2) central animal action, (3) animal roles/relationship, (4) obstacle or conflict, (5) reveal/twist, (6) setting interaction, (7) visual signature, (8) final emotional payoff. At least TWO of these must be genuinely new compared with the closest archive stories, and the central action/event sequence must not substantially match any previous story.\n" +
+    "Do not force danger, rescue, gifts, object carrying, sleeping companions, or a human intervention. Do not use fake suspense, misleading hooks, random magical behavior, impossible animal intelligence, or anthropomorphic actions. The main action must be physically visible, species-plausible, and different from simply carrying, gifting, or placing an object.\n\n"
     "VISUAL PROMPTS: Return exactly 3 connected scene prompts. Each must describe photorealistic animal action, " +
     "camera framing/movement, lighting/time/weather where relevant, and the emotion conveyed. Maintain the same " +
     "individual animals, species, coat colors/markings, size, accessories, location, and props across all scenes. " +
@@ -383,10 +397,14 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     "If dialogue adds no value, return an empty array.\n\n" +
     "PIXABAY: Supply exactly 3 short, concrete, searchable animal-footage keywords (2-3 words each). Avoid abstract " +
     "terms and empty scenery.\n\n" +
-    "CHANNEL INSIGHTS: " + ctx.recentInsights + "\n" +
+    "CHANNEL INSIGHTS / LEARN WITHOUT COPYING: " + ctx.recentInsights + "\n" +
+    "Use performance insights only to understand broad audience response (for example, clear hooks, visual progression, " +
+    "emotional payoff, and shareable warmth). Never reproduce a successful episode's premise, scene sequence, title wording, " +
+    "or signature visual. A high-performing pattern may inform pacing or clarity, never the actual story idea.\n" +
     (recentUsed
-      ? "RECENTLY USED TOPICS/TITLES (avoid close similarity): [" + recentUsed + "]\n"
-      : "") +
+      ? "RECENTLY USED TOPICS/TITLES — HARD AVOID LIST: [" + recentUsed + "]\n" +
+        "Do not reuse, paraphrase, remix, or make a near-neighbor of these ideas. If your first concept resembles any item, discard it and invent a different premise before returning JSON.\n"
+      : "ARCHIVE NOTE: No recent topic/title list was supplied. Still create a specific, non-cliché premise and avoid stock animal-video plots.\n") +
     (isAutoIdea
       ? "Choose a fresh original story concept yourself, optimizing for immediate visual clarity, retention, and a warm payoff."
       : "Build an original story from this requested topic/idea: " + topicOrIdea) + "\n\n" +
