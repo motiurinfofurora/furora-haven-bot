@@ -64,6 +64,18 @@ def get_header_map(ws):
     return {h.strip(): i + 1 for i, h in enumerate(ws.row_values(1))}
 
 
+def ensure_metadata_columns(ws):
+    """Add cache columns at the end without changing or moving existing queue columns."""
+    headers = ws.row_values(1)
+    changed = False
+    for name in ("Platform Metadata JSON", "Platform Metadata Version"):
+        if name not in headers:
+            headers.append(name)
+            ws.update_cell(1, len(headers), name)
+            changed = True
+    return {h.strip(): i + 1 for i, h in enumerate(ws.row_values(1))}
+
+
 def get_val(row, hmap, col, default=""):
     idx = hmap.get(col, 0) - 1
     return row[idx].strip() if 0 <= idx < len(row) else default
@@ -76,60 +88,118 @@ def update_cells(ws, row_num, hmap, updates):
 
 
 def should_disclose_ai(disclosure_flag: str, topic: str, mood: str) -> bool:
-    """
-    Only enables synthetic/AI disclosure when explicitly flagged or when story/mood
-    involves AI-generated scenes/audio, avoiding unnecessary labels on authentic clips.
-    """
-    flag = (disclosure_flag or "").strip().upper()
-    if flag in {"NONE", "OFF", "NO", "FALSE", "ORGANIC"}:
+    """Respect explicit disclosure flags and common affirmative values."""
+    flag = (disclosure_flag or "").strip().upper().replace("-", "_").replace(" ", "_")
+    if flag in {"NONE", "OFF", "NO", "FALSE", "ORGANIC", "NOT_REQUIRED"}:
         return False
-    if flag in {"SYNTHETIC", "AI_GENERATED", "FORCE_AI", "TRUE"}:
+    if flag in {"YES", "ON", "TRUE", "AI", "SYNTHETIC", "AI_GENERATED", "FORCE_AI", "GENERATED"}:
         return True
     combined = f"{topic} {mood}".lower()
-    return any(term in combined for term in ("ai-generated", "synthetic", "flow", "veo", "generated scene"))
+    return any(term in combined for term in ("ai-generated", "ai generated", "synthetic", "flow", "veo", "generated scene"))
 
 
-def generate_platform_metadata(raw_title: str, script_text: str, disclose_ai: bool):
-    ai_line = "\n(Includes synthetic/AI-assisted visual or audio elements.)" if disclose_ai else ""
+METADATA_VERSION = "us_platform_v2"
+
+
+def generate_platform_metadata(raw_title: str, script_text: str, disclose_ai: bool, topic_text: str = ""):
+    """Create distinct US-English metadata for each platform, with conservative fallbacks."""
+    ai_line = "This is an AI-generated fictional animal story." if disclose_ai else ""
+    clean_title = (raw_title or "A Heartwarming Animal Moment").strip()
+    short_script = (script_text or "").strip()
     fallback = {
-        "yt_title": f"{raw_title[:85]} #Shorts",
-        "yt_desc": f"{raw_title}\n\nHeartwarming & playful animal moments from Furora Haven.{ai_line}\n\n#Shorts #FuroraHaven #Animals #CutePets",
-        "yt_tags": ["Furora Haven", "cute animals", "heartwarming animals", "pet moments", "animal shorts"],
-        "fb_caption": f"{raw_title} 🐾\n\nDaily heartwarming & playful animal moments from Furora Haven.{ai_line}\n#FuroraHaven #CuteAnimals #Heartwarming #PetLovers",
-        "ig_caption": f"{raw_title} 🐾✨{ai_line}\n\n#FuroraHaven #AnimalLovers #CutePets #Reels #Heartwarming",
+        "yt_title": clean_title[:100],
+        "yt_desc": (
+            f"{clean_title}.\\n\\n{short_script[:700]}\\n\\n"
+            "Watch more original animal stories from Furora Haven. Subscribe for heartwarming animal moments.\\n"
+            + (ai_line + "\\n" if ai_line else "")
+            + "#Shorts #FuroraHaven #AnimalStories"
+        )[:5000],
+        "yt_tags": ["Furora Haven", "animal stories", "heartwarming animal story", "cute animals", "animal friendship",
+                    "animal shorts", "adorable animals", "feel good videos"],
+        "fb_caption": (
+            f"{clean_title} 🐾\\n\\n{short_script[:420]}\\n\\n"
+            "Follow Furora Haven for more animal moments that make your day a little brighter. 💛\\n"
+            + (ai_line + "\\n" if ai_line else "")
+            + "#FuroraHaven #AnimalStories #CuteAnimals"
+        )[:2200],
+        "ig_caption": (
+            f"{clean_title} ✨🐾\\n\\n{short_script[:320]}\\n\\n"
+            "Send this to someone who loves animals. What was your favorite moment? 💛\\n"
+            + (ai_line + "\\n" if ai_line else "")
+            + "#FuroraHaven #AnimalReels #AnimalLovers #Heartwarming #CuteAnimals"
+        )[:2200],
     }
     if not GEMINI_API_KEY:
         return fallback
 
     prompt = (
-        "Generate platform-distinct, natural, non-spammy metadata for 'Furora Haven' targeting a broad US audience.\n"
-        f"Title: {raw_title}\nScript: {script_text}\n"
-        f"Synthetic/AI disclosure active: {str(disclose_ai).lower()}\n"
-        "Avoid repetitive clickbait or excessive hashtags. "
-        "Return ONLY valid JSON with keys: yt_title (<=85 chars + #Shorts), yt_desc, yt_tags (list of 8-10 strings), "
-        "fb_caption (distinct phrasing + 3-4 hashtags), ig_caption (distinct phrasing + 4-5 hashtags)."
+        "You are the senior social SEO editor for Furora Haven, a family-friendly animal-story brand.\\n"
+        "AUDIENCE: United States first. Write natural, fluent American English. Do not mention Canada, Europe, Bangladesh, "
+        "or claim the video was filmed in the US. Never stuff city/state names or unrelated trending keywords.\\n"
+        f"Story topic: {topic_text}\\nTitle: {clean_title}\\nVoiceover/story: {short_script}\\n"
+        f"AI-generated fictional content disclosure required: {str(disclose_ai).lower()}\\n\\n"
+        "Create THREE genuinely different platform-native versions. All claims must match the story; no invented rescue, "
+        "danger, real-world event, animal species, or outcome. No misleading clickbait, engagement bait, or keyword stuffing.\\n"
+        "YOUTUBE SHORTS: yt_title <= 100 characters, compelling and truthful, put the clearest searchable animal/story phrase "
+        "near the beginning; do not append #Shorts to the title. yt_desc: first 2 lines summarize the exact story and include "
+        "natural searchable phrases; then a brief Furora Haven subscribe invitation; include #Shorts and 1-2 relevant hashtags. "
+        "yt_tags: 8-12 concise relevant search phrases, mixing exact animal/action/topic, animal-story intent, and brand; "
+        "no duplicates or unrelated tags.\\n"
+        "FACEBOOK REELS: fb_caption: strong first-line hook, short conversational story context/payoff, warm natural "
+        "Furora Haven follow invitation, one genuine story-specific question; 2-4 relevant hashtags. Not a YouTube description.\\n"
+        "INSTAGRAM REELS: ig_caption: distinct concise opening hook, searchable animal/topic wording naturally in first line, "
+        "short emotional payoff, invite a genuine share or save only if natural, one story-specific question; 3-5 relevant hashtags. "
+        "Do not copy the Facebook caption.\\n"
+        "Do not use generic daily-post claims. Keep FB/IG captions readable and concise. If AI disclosure is required, "
+        "include the exact plain-language sentence 'AI-generated fictional animal story.' in all three descriptions/captions.\\n"
+        "Return ONLY valid JSON with exact keys yt_title, yt_desc, yt_tags (array), fb_caption, ig_caption."
     )
     for model in GEMINI_MODELS:
         try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
-            res = requests.post(url, json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=25)
+            res = requests.post(
+                url,
+                json={"contents": [{"parts": [{"text": prompt}]}],
+                      "generationConfig": {"responseMimeType": "application/json", "temperature": 0.65}},
+                timeout=35
+            )
             if res.status_code != 200:
                 continue
             parts = res.json().get("candidates", [{}])[0].get("content", {}).get("parts", [])
             txt = "".join(p.get("text", "") for p in parts if not p.get("thought")).replace("```json", "").replace("```", "").strip()
             data = json.loads(txt)
-            yt_desc = str(data.get("yt_desc", fallback["yt_desc"]))
-            if disclose_ai and "synthetic" not in yt_desc.lower() and "ai-assisted" not in yt_desc.lower():
-                yt_desc = f"{yt_desc}\n{ai_line.strip()}"
+            title = str(data.get("yt_title", "")).strip()
+            desc = str(data.get("yt_desc", "")).strip()
+            fb = str(data.get("fb_caption", "")).strip()
+            ig = str(data.get("ig_caption", "")).strip()
+            tags = data.get("yt_tags", [])
+            if not isinstance(tags, list):
+                tags = []
+            tags = list(dict.fromkeys(str(t).strip() for t in tags if str(t).strip()))[:12]
+            if not title or not desc or not fb or not ig or len(tags) < 5:
+                continue
+            if disclose_ai:
+                for key, value in (("yt_desc", desc), ("fb_caption", fb), ("ig_caption", ig)):
+                    if "ai-generated fictional animal story." not in value.lower():
+                        if key == "yt_desc":
+                            desc = value + "\\n\\n" + ai_line
+                        elif key == "fb_caption":
+                            fb = value + "\\n" + ai_line
+                        else:
+                            ig = value + "\\n" + ai_line
+            if "#Shorts" not in desc:
+                desc += "\\n\\n#Shorts"
             return {
-                "yt_title": str(data.get("yt_title", fallback["yt_title"]))[:95],
-                "yt_desc": yt_desc[:4500],
-                "yt_tags": [str(t).strip() for t in data.get("yt_tags", fallback["yt_tags"]) if str(t).strip()][:10],
-                "fb_caption": str(data.get("fb_caption", fallback["fb_caption"]))[:2000],
-                "ig_caption": str(data.get("ig_caption", fallback["ig_caption"]))[:2000],
+                "yt_title": title[:100],
+                "yt_desc": desc[:5000],
+                "yt_tags": tags,
+                "fb_caption": fb[:2200],
+                "ig_caption": ig[:2200],
             }
-        except Exception:
+        except Exception as exc:
+            print(f"Metadata generation failed with {model}: {type(exc).__name__}: {str(exc)[:180]}")
             continue
+    print("Using deterministic platform metadata fallback.")
     return fallback
 
 
@@ -292,7 +362,7 @@ def parse_utc(s: str):
 def main():
     ss = get_spreadsheet()
     ws = ss.worksheet(QUEUE_SHEET)
-    hmap = get_header_map(ws)
+    hmap = ensure_metadata_columns(ws)
     required = [
         "Status", "Video URL", "YouTube Status", "Facebook Status", "Instagram Status",
         "Compliance Status", "Compliance Issues"
@@ -383,7 +453,27 @@ def main():
         disclosure_flag = get_val(r, hmap, "AI Disclosure")
         release_id = get_val(r, hmap, "Release ID")
         disclose_ai = should_disclose_ai(disclosure_flag, topic_text, mood_text)
-        meta = generate_platform_metadata(raw_title, script_text, disclose_ai)
+
+        # Generate once per queue row and persist, so staggered platform runs reuse
+        # identical approved metadata instead of regenerating different copy each time.
+        cached_meta_json = get_val(r, hmap, "Platform Metadata JSON")
+        cached_meta_version = get_val(r, hmap, "Platform Metadata Version")
+        meta = None
+        if cached_meta_json and cached_meta_version == METADATA_VERSION:
+            try:
+                candidate = json.loads(cached_meta_json)
+                required_meta = {"yt_title", "yt_desc", "yt_tags", "fb_caption", "ig_caption"}
+                if required_meta.issubset(candidate) and isinstance(candidate["yt_tags"], list):
+                    meta = candidate
+            except Exception:
+                meta = None
+        if meta is None:
+            meta = generate_platform_metadata(raw_title, script_text, disclose_ai, topic_text)
+            update_cells(ws, row_num, hmap, {
+                "Platform Metadata JSON": json.dumps(meta, ensure_ascii=False, separators=(",", ":")),
+                "Platform Metadata Version": METADATA_VERSION,
+            })
+
         master_file = f"master_fh_{row_num}.mp4"
 
         try:
