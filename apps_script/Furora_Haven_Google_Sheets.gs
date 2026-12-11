@@ -868,7 +868,7 @@ function auditFuroraOriginality_(story) {
     const models = [FURORA_CONFIG.GEMINI_MODEL].concat(FURORA_CONFIG.GEMINI_FALLBACK_MODELS || []).filter(Boolean);
     let parsed = null, errors = [], successfulModel = "";
     const retryableHttp = [408, 429, 500, 502, 503, 504];
-    const retryWaitMs = [1200, 2500, 5000];
+    const retryWaitMs = [1200, 2500];
     for (let i = 0; i < models.length && !parsed; i++) {
       const modelName = models[i];
       const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(modelName) + ":generateContent?key=" + encodeURIComponent(apiKey);
