@@ -121,10 +121,9 @@ def enforce_content_safety(title: str, script: str, keywords: str) -> Tuple[str,
 def validate_story_quality(title: str, script: str, keywords: str) -> None:
     """Preflight the story brief before rendering; not a virality guarantee."""
     words = re.findall(r"\b[\w']+\b", script)
-    if len(words) > 125:
-        raise ValueError(f"Quality Gate: narration is too long ({len(words)} words); keep it concise and let character action, dialogue, and visual beats carry the story.")
-    if len(words) < 18:
-        raise ValueError(f"Quality Gate: narration is too short to establish a story ({len(words)} words); add a clear hook, development, and payoff. Final video duration is independent of narration length.")
+    # No fixed word-count target: the final runtime is carried by visual beats,
+    # character reactions, optional dialogue, and the soundtrack. Actual TTS
+    # runtime is checked later to prevent narration from exceeding 50 seconds.
     sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", script) if s.strip()]
     if not sentences:
         raise ValueError("Quality Gate: missing opening hook.")
@@ -254,7 +253,7 @@ def generate_english_voiceover(script: str, work_dir: str) -> Tuple[str, List[Di
 def _music_profile(mood: str, story_text: str = ""):
     """Choose a musical palette from mood and story keywords."""
     m = f"{mood or ''} {story_text or ''}".lower()
-    if any(k in m for k in ("fun", "entertain", "playful", "comedy", "cute")):
+    if any(k in m for k in ("fun", "entertain", "playful", "comedy", "silly", "mischief", "goofy", "laugh")):
         return {
             "bpm": 112, "scale": [0, 2, 4, 7, 9],
             "progression": [[0, 4, 7], [7, 11, 14], [9, 12, 16], [5, 9, 12]],
