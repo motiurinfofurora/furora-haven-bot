@@ -590,39 +590,94 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     const first = String(text || "").trim().split(/(?<=[.!?])\s+/)[0].toLowerCase();
     return /^(once upon a time|there was|there were|one day|in a quiet|meet\s|this is|here is|here's|introducing|welcome|let me tell you|imagine a|today we|our story begins)\b/.test(first);
   };
-  if (hasWeakOpening(script) && successfulUrl) {
+  if (hasWeakOpening(script)) {
     const repairPayload = JSON.parse(JSON.stringify(payload));
     repairPayload.contents[0].parts[0].text =
       prompt + "\n\nCRITICAL HOOK REPAIR: Your previous narration began with a weak introductory phrase. " +
       "Rewrite the COMPLETE story so its FIRST spoken sentence opens in the middle of a concrete, visible animal action. " +
       "Do not use Once upon a time, There was, One day, In a quiet, Meet, This is, Here is, Introducing, Today we, or Imagine. " +
       "The first sentence must show an animal actively doing something observable. Keep the same core premise, characters, continuity, emotional payoff, and truthful events. Return the complete valid JSON object.";
-    const repairResp = UrlFetchApp.fetch(successfulUrl, {
-      method: "post",
-      contentType: "application/json",
-      payload: JSON.stringify(repairPayload),
-      muteHttpExceptions: true
+
+    // Retry transient Gemini overloads and move across configured fallback models.
+    // Keep the hook gate fail-closed: only a valid, action-first repaired story is accepted.
+    const repairModels = [];
+    [successfulModel].concat(models).forEach(modelName => {
+      if (modelName && repairModels.indexOf(modelName) === -1) repairModels.push(modelName);
     });
-    if (repairResp.getResponseCode() === 200) {
-      const repairedInfo = parseStoryResponse_(repairResp.getContentText());
-      const repairedParsed = repairedInfo.parsed;
-      const repairedScript = String(repairedParsed.voiceover_script || repairedParsed.voiceOverScript ||
-        repairedParsed.voiceover || repairedParsed.narration || "").trim();
-      if (repairedScript && !hasWeakOpening(repairedScript)) {
-        responseInfo = repairedInfo;
-        parsed = repairedParsed;
-        script = repairedScript;
-      } else {
-        throw new Error(
-          "Story hook repair did not produce an action-first opening. Model: " + (successfulModel || "unknown") +
-          "; finishReason: " + repairedInfo.finishReason +
-          "; opening: " + repairedScript.substring(0, 180)
+    const repairErrors = [];
+    let repairAccepted = false;
+
+    for (let rm = 0; rm < repairModels.length && !repairAccepted; rm++) {
+      const repairModel = repairModels[rm];
+      const repairUrl =
+        "https://generativelanguage.googleapis.com/v1beta/models/" +
+        encodeURIComponent(repairModel) +
+        ":generateContent?key=" +
+        encodeURIComponent(apiKey);
+
+      for (let attempt = 0; attempt <= 2; attempt++) {
+        let repairResp;
+        try {
+          repairResp = UrlFetchApp.fetch(repairUrl, {
+            method: "post",
+            contentType: "application/json",
+            payload: JSON.stringify(repairPayload),
+            muteHttpExceptions: true
+          });
+        } catch (fetchError) {
+          repairErrors.push(repairModel + " fetch error: " + String(fetchError).substring(0, 250));
+          break;
+        }
+
+        const repairCode = repairResp.getResponseCode();
+        const repairBody = repairResp.getContentText();
+
+        if (repairCode === 200) {
+          try {
+            const repairedInfo = parseStoryResponse_(repairBody);
+            const repairedParsed = repairedInfo.parsed;
+            const repairedScript = String(repairedParsed.voiceover_script || repairedParsed.voiceOverScript ||
+              repairedParsed.voiceover || repairedParsed.narration || "").trim();
+
+            if (repairedScript && !hasWeakOpening(repairedScript)) {
+              responseInfo = repairedInfo;
+              parsed = repairedParsed;
+              script = repairedScript;
+              successfulModel = repairModel;
+              successfulUrl = repairUrl;
+              repairAccepted = true;
+              break;
+            }
+
+            repairErrors.push(
+              repairModel + " HTTP 200 but weak/empty repaired hook; finishReason: " +
+              repairedInfo.finishReason + "; opening: " + repairedScript.substring(0, 160)
+            );
+          } catch (parseError) {
+            repairErrors.push(repairModel + " returned invalid JSON: " + String(parseError).substring(0, 250));
+          }
+          // A malformed or weak 200 response is not accepted; try the next model.
+          break;
+        }
+
+        repairErrors.push(
+          repairModel + " HTTP " + repairCode + ": " + repairBody.substring(0, 300)
         );
+
+        if (repairCode === 429 || repairCode === 503 || repairCode >= 500) {
+          if (attempt < 2) Utilities.sleep((attempt + 1) * 2000);
+          else break;
+        } else {
+          break;
+        }
       }
-    } else {
+    }
+
+    if (!repairAccepted) {
       throw new Error(
-        "Story hook repair failed. Model: " + (successfulModel || "unknown") +
-        "; HTTP " + repairResp.getResponseCode() + ": " + repairResp.getContentText().substring(0, 350)
+        "Story hook repair failed after retry/fallback. No unverified story was queued. " +
+        "Models tried: " + repairModels.join(", ") + ". Details: " +
+        repairErrors.join(" | ").substring(0, 1800)
       );
     }
   }
