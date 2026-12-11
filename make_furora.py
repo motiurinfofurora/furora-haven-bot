@@ -253,7 +253,7 @@ def generate_english_voiceover(script: str, work_dir: str) -> Tuple[str, List[Di
 
 def _music_profile(mood: str, story_text: str = ""):
     """Choose a musical palette from mood and story keywords."""
-    m = f"{mood or \"\"} {story_text or \"\"}".lower()
+    m = f"{mood or ''} {story_text or ''}".lower()
     if any(k in m for k in ("fun", "entertain", "playful", "comedy", "cute")):
         return {
             "bpm": 112, "scale": [0, 2, 4, 7, 9],
@@ -815,7 +815,7 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
         f"[3:v]format=rgba,fade=t=in:st={outro_start:.2f}:d=0.30:alpha=1[endlogo]",
         f"[v0][endlogo]overlay=0:0:enable='between(t,{outro_start:.2f},{total_dur:.2f})'[v1]",
         "[v1]null[v_out]",  # Keep story footage clean: no burned-in subtitles or UI.
-        "[1:a]apad,atrim=duration={total_dur:.2f}[voice]",
+        f"[1:a]apad,atrim=duration={total_dur:.2f}[voice]",
         f"[4:a]volume={BGM_VOICE_VOLUME:.3f},afade=t=out:st={max(0.0,total_dur-0.8):.2f}:d=0.75[music]",
         "[5:a]volume=0.95[character]",
         "[voice][character][music]amix=inputs=3:duration=first:dropout_transition=0:weights='1.0 0.95 0.85',loudnorm=I=-14:TP=-1.5:LRA=11[a_out]"
