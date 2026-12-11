@@ -66,15 +66,27 @@ def get_header_map(ws):
 
 
 def ensure_metadata_columns(ws):
-    """Add cache columns at the end without changing or moving existing queue columns."""
-    headers = ws.row_values(1)
-    changed = False
-    for name in ("Platform Metadata JSON", "Platform Metadata Version", "Platform Metadata Source Hash"):
-        if name not in headers:
-            headers.append(name)
-            ws.update_cell(1, len(headers), name)
-            changed = True
-    return {h.strip(): i + 1 for i, h in enumerate(ws.row_values(1))}
+    """Add cache columns safely, expanding the sheet grid before writing headers."""
+    headers = [str(h).strip() for h in ws.row_values(1)]
+    required = (
+        "Platform Metadata JSON",
+        "Platform Metadata Version",
+        "Platform Metadata Source Hash",
+    )
+    missing = [name for name in required if name not in headers]
+
+    if missing:
+        # Google Sheets rejects writes beyond gridProperties.columnCount.
+        # Expand once for all missing columns, then write the new headers together.
+        ws.add_cols(len(missing))
+        start_col = len(headers) + 1
+        cells = [
+            gspread.Cell(row=1, col=start_col + offset, value=name)
+            for offset, name in enumerate(missing)
+        ]
+        ws.update_cells(cells, value_input_option="RAW")
+
+    return {str(h).strip(): i + 1 for i, h in enumerate(ws.row_values(1))}
 
 
 def get_val(row, hmap, col, default=""):
