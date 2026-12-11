@@ -334,7 +334,7 @@ function buildResearchContext_() {
 function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
   const apiKey = getFuroraProp_("GEMINI_API_KEY");
   const ctx = buildResearchContext_();
-  const recentUsed = (existingHistoryList || []).slice(-45).join(" ; ");
+  const recentUsed = (existingHistoryList || []).slice(-100).join(" ; ");
 
   const prompt =
     "You are the senior short-form animal-story creative director for Furora Haven, " +
@@ -374,6 +374,8 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     "STRICT ANTI-REPETITION / ORIGINALITY RULES:\n" +
     "The following plot is permanently BANNED: a curious animal finds or carries a small treasure/food/flower/leaf/shell and gives, shares, or places it beside a sleepy/resting animal. Banned variants include changing only the species, object, weather, or location. Also reject any premise that is essentially a previous Furora Haven story with a new animal, prop, or background.\n" +
     "Before writing, mentally compare the proposed episode against EVERY supplied recent topic/title and the archive comparison context. Deliberately change the central action mechanic, animal roles, hook, obstacle, event sequence, reveal, setting interaction, visual signature, and emotional payoff. A new title or different species is NOT enough. Avoid repeating the same story engine, animal pairing, opening action, camera-reveal trick, or ending pattern in consecutive episodes. Rotate dogs, cats, birds, rabbits, horses, farm animals, and other suitable species naturally; do not force a species just to meet a quota.\n" +
+    "TITLE VARIETY — IMPORTANT:\n" +
+    "Create a distinctive title based on the actual unusual action or reveal. Do NOT repeatedly use generic title frames such as 'The Backyard ...', 'The Little ...', 'A ... Delivery Service', 'The ... Partnership', 'The Unexpected ...', or any other repeated prefix/suffix pattern. Never use the same opening 2-3 words or title grammar as a recent episode. Avoid titles that sound like a series template. Compare title wording and title structure against the archive; if it feels like a near-match, invent a new title with a different construction. The title must be specific to this episode, not a generic label.\n" +
     "Invent a concrete, specific event rather than selecting a generic template. Possible broad story engines include: a harmless chase reversal; a visible physical puzzle; a funny misunderstanding; unexpected teamwork; discovery of a natural phenomenon; reciprocal help with a visible flashback; a harmless everyday predicament; a rhythm/mimicry game; a parent-young learning moment; adapting to changing weather or water; a clever second attempt after failure; or believable play/courtship behavior. These are inspiration categories only—do not reuse their familiar stock execution. Create a fresh combination with a distinctive action viewers can recognize in the first second.\n" +
     "Every episode must have at least FOUR clearly distinctive elements among: (1) first-frame hook mechanic, (2) central animal action, (3) animal roles/relationship, (4) obstacle or conflict, (5) reveal/twist, (6) setting interaction, (7) visual signature, (8) final emotional payoff. At least TWO of these must be genuinely new compared with the closest archive stories, and the central action/event sequence must not substantially match any previous story.\n" +
     "Do not force danger, rescue, gifts, object carrying, sleeping companions, or a human intervention. Do not use fake suspense, misleading hooks, random magical behavior, impossible animal intelligence, or anthropomorphic actions. The main action must be physically visible, species-plausible, and different from simply carrying, gifting, or placing an object.\n\n"
@@ -894,14 +896,55 @@ function furoraJaccard_(a, b) {
 }
 
 function getFuroraStoryHistoryForAudit_() {
-  const sh = getFuroraSpreadsheet_().getSheetByName(FURORA_CONFIG.STORY_HISTORY_SHEET);
-  if (!sh || sh.getLastRow() < 2) return [];
-  const values = sh.getRange(2, 1, sh.getLastRow() - 1, Math.max(17, sh.getLastColumn())).getValues();
-  return values.slice(-200).map(r => ({
-    id: String(r[0] || ""), topic: String(r[3] || ""), title: String(r[4] || ""),
-    voiceover: String(r[5] || "").slice(0, 900), scenes: String(r[6] || "").slice(0, 900),
-    dna: [r[7],r[8],r[9],r[10],r[11],r[12],r[13],r[16]].join(" | ")
-  }));
+  const ss = getFuroraSpreadsheet_();
+  const archiveById = {};
+
+  // Read the complete Story History archive, not only the latest 200 entries.
+  const history = ss.getSheetByName(FURORA_CONFIG.STORY_HISTORY_SHEET);
+  if (history && history.getLastRow() > 1) {
+    const headers = history.getRange(1, 1, 1, history.getLastColumn()).getValues()[0].map(String);
+    const hm = {};
+    headers.forEach((h, i) => { hm[String(h).trim()] = i; });
+    const values = history.getRange(2, 1, history.getLastRow() - 1, history.getLastColumn()).getValues();
+    values.forEach((r, i) => {
+      const id = String(r[hm["Story ID"]] || "HISTORY_ROW_" + (i + 2));
+      archiveById[id] = {
+        id: id,
+        topic: String(r[hm["Topic"]] || ""),
+        title: String(r[hm["Title"]] || ""),
+        voiceover: String(r[hm["Voiceover"]] || "").slice(0, 1200),
+        scenes: String(r[hm["Scene Prompts"]] || "").slice(0, 1200),
+        dna: [
+          r[hm["Animal Roles"]], r[hm["Hook Mechanic"]], r[hm["Setting"]],
+          r[hm["Conflict"]], r[hm["Reveal"]], r[hm["Payoff"]],
+          r[hm["Visual Signature"]], r[hm["Creative Style"]]
+        ].map(v => String(v || "")).join(" | ")
+      };
+    });
+  }
+
+  // Also read every Queue row. This includes legacy stories and rows that
+  // may not yet have been copied into the Story History ledger.
+  const queue = ss.getSheetByName(FURORA_CONFIG.QUEUE_SHEET);
+  if (queue && queue.getLastRow() > 1) {
+    const qm = getQueueHeaderMap_(queue);
+    const values = queue.getRange(2, 1, queue.getLastRow() - 1, queue.getLastColumn()).getValues();
+    values.forEach((r, i) => {
+      const id = String(r[(qm["Story ID"] || 1) - 1] || "QUEUE_ROW_" + (i + 2));
+      const existing = archiveById[id] || {};
+      archiveById[id] = {
+        id: id,
+        topic: existing.topic || String(r[(qm["Story Topic"] || 0) - 1] || ""),
+        title: existing.title || String(r[(qm["Shorts Title"] || 0) - 1] || ""),
+        voiceover: existing.voiceover || String(r[(qm["Voiceover Script"] || 0) - 1] || "").slice(0, 1200),
+        scenes: existing.scenes || String(r[(qm["Action & Visual Prompts"] || 0) - 1] || "").slice(0, 1200),
+        dna: existing.dna || String(r[(qm["Creative Style"] || 0) - 1] || "")
+      };
+    });
+  }
+
+  return Object.keys(archiveById).map(id => archiveById[id])
+    .filter(x => x.topic || x.title || x.voiceover || x.scenes);
 }
 
 function auditFuroraOriginality_(story) {
@@ -926,7 +969,7 @@ function auditFuroraOriginality_(story) {
       voiceover:x.story.voiceover, story_dna:x.story.dna,
       lexical_overlap_percent:Math.round(x.score*100)
     }));
-    const prompt = "You are a strict but fair story-originality auditor. Compare the candidate ONLY with the supplied closest archive entries. Do not call stories duplicates merely because they feature animals, friendship, kindness, curiosity, a forest/coast, or a happy ending. Those are broad genre elements. A high similarity score is justified only when the central premise/action mechanic and the sequence of events are substantially the same. Different species or props alone do not make a repeated premise original. Evaluate: (a) central action/premise, (b) animal roles, (c) hook mechanic, (d) obstacle/conflict, (e) reveal, (f) visual sequence, (g) payoff. Return 0-100 similarity for the SINGLE closest match. Use 0-20 for clearly different plots sharing only genre or mood; 21-35 for some structural resemblance but materially different action; 36-60 for several matching structural elements; 61-100 only for essentially the same plot with superficial substitutions. If archive entry has missing/legacy DNA, do not assume it matches. Explain which concrete event sequence matches. Return ONLY JSON: {\"similarity_percent\":0,\"closest_story\":\"title or NONE\",\"same_core_premise\":false,\"matching_dimensions\":[],\"reason\":\"brief concrete explanation\"}.\\nCANDIDATE:\\n" + JSON.stringify({topic:story.story_topic,title:story.shorts_title,voiceover:story.voiceover_script,scenes:story.action_prompts,dna:dna}) + "\\nCLOSEST ARCHIVE STORIES:\\n" + JSON.stringify(compact);
+    const prompt = "You are a strict but fair story-originality auditor. Compare the candidate ONLY with the supplied closest archive entries. Do not call stories duplicates merely because they feature animals, friendship, kindness, curiosity, a forest/coast, or a happy ending. Those are broad genre elements. A high similarity score is justified only when the central premise/action mechanic and the sequence of events are substantially the same. Different species or props alone do not make a repeated premise original. Evaluate: (a) central action/premise, (b) animal roles, (c) hook mechanic, (d) obstacle/conflict, (e) reveal, (f) visual sequence, (g) payoff, and (h) title wording/title structure. Repeated title frames such as 'The Backyard ...' or 'The Little ...' should be flagged as title-pattern repetition, but a similar title alone must not make a genuinely different plot a duplicate. Return 0-100 similarity for the SINGLE closest match. Use 0-20 for clearly different plots sharing only genre or mood; 21-35 for some structural resemblance but materially different action; 36-60 for several matching structural elements; 61-100 only for essentially the same plot with superficial substitutions. If archive entry has missing/legacy DNA, do not assume it matches. Explain which concrete event sequence matches. Return ONLY JSON: {\"similarity_percent\":0,\"closest_story\":\"title or NONE\",\"same_core_premise\":false,\"matching_dimensions\":[],\"reason\":\"brief concrete explanation\"}.\\nCANDIDATE:\\n" + JSON.stringify({topic:story.story_topic,title:story.shorts_title,voiceover:story.voiceover_script,scenes:story.action_prompts,dna:dna}) + "\\nCLOSEST ARCHIVE STORIES:\\n" + JSON.stringify(compact);
     const apiKey = getFuroraProp_("GEMINI_API_KEY");
     const models = [FURORA_CONFIG.GEMINI_MODEL].concat(FURORA_CONFIG.GEMINI_FALLBACK_MODELS || []).filter(Boolean);
     let parsed = null, errors = [], successfulModel = "";
@@ -1784,11 +1827,11 @@ function installFuroraAutomationTrigger() {
 FURORA ORIGINALITY ENGINE NOTES
 - Run setupFuroraSheet() ONCE only if the project sheets are not initialized; this version preserves existing settings and rows.
 - It creates Furora_Story_History and Furora_Originality_Check without clearing existing data.
-- Every candidate is screened against up to 200 archived stories using token Jaccard plus an independent Gemini semantic comparison.
+- Every candidate is screened against the complete Queue + Story History archive using token Jaccard plus an independent Gemini semantic comparison of the closest matches.
 - Candidates above 20% screening score are rejected and regenerated, up to 5 attempts. If the semantic audit fails, generation fails closed and no video is queued.
 - Similarity scores are heuristic AI screening, not a guarantee of absolute uniqueness or copyright clearance.
 - Run runFuroraOriginalitySelfTest() manually to test the local lexical comparison only.
-- v2 originality update: bans the repeated sleepy-companion treasure-sharing template, adds varied story engines, compares the candidate against the closest lexical archive entries, and uses a more calibrated 35% screening threshold. Scores remain heuristic, not proof of uniqueness.
+- v3 originality update: compares against all Queue and Story History rows, expands the recent avoid-list, and explicitly blocks repeated title frames/prefixes such as 'The Backyard ...'. Scores remain heuristic, not proof of absolute uniqueness.
 - Compliance preflight: deterministic text/metadata risk checks plus originality result; copyright status remains REVIEW until the operator confirms asset rights in Furora_Settings > asset_rights_confirmation by setting CONFIRMED_ORIGINAL_OR_LICENSED. This is not a platform approval or a scan of the final rendered video/audio.
 - Publishing eligibility is checked per queue row by the GitHub publisher. Historical or unrelated REVIEW rows must not block a compliant approved row. The publisher independently requires Compliance Status=PASS for the row being published.
 */
