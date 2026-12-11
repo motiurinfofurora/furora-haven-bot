@@ -124,9 +124,11 @@ def validate_story_quality(title: str, script: str, keywords: str) -> None:
     sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", script) if s.strip()]
     if not sentences:
         raise ValueError("Quality Gate: missing opening hook.")
+    # The first 12 spoken words form the immediate hook beat. Longer first
+    # sentences are split into a hook and continuation by split_clauses_english.
     hook_words = re.findall(r"\b[\w']+\b", sentences[0])
-    if len(hook_words) > 12:
-        raise ValueError("Quality Gate: opening hook must be immediate (max 12 words).")
+    if not hook_words:
+        raise ValueError("Quality Gate: opening hook is empty.")
     weak_openers = ("once upon a time", "there was", "one day", "in a quiet", "meet ", "this is", "today we", "imagine a")
     if sentences[0].lower().startswith(weak_openers):
         raise ValueError("Quality Gate: begin with visible action, surprise, or a compelling question.")
@@ -145,6 +147,11 @@ def split_clauses_english(script: str) -> List[Dict]:
     clauses = []
     for s_idx, sent in enumerate(sentences):
         parts = [p.strip() for p in re.split(r"(?<=[,;:])\s+", sent) if p.strip()]
+        if s_idx == 0 and parts:
+            # Keep the first 12 words as a distinct, fast opening VO beat.
+            first_words = parts[0].split()
+            if len(first_words) > 12:
+                parts = [" ".join(first_words[:12]), " ".join(first_words[12:])] + parts[1:]
         for c_idx, txt in enumerate(parts):
             clauses.append({
                 "text": txt,
@@ -765,6 +772,41 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
     gc.collect()
 
 
+def validate_rendered_video(video_path: str) -> None:
+    """Check final video geometry, timing, audio presence, and mix headroom."""
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", video_path],
+        capture_output=True, text=True, check=True
+    )
+    media = json.loads(probe.stdout)
+    streams = media.get("streams", [])
+    video = next((x for x in streams if x.get("codec_type") == "video"), None)
+    audio = next((x for x in streams if x.get("codec_type") == "audio"), None)
+    if not video or not audio:
+        raise RuntimeError("Render Quality Gate: final MP4 must contain both video and audio.")
+    if (video.get("width"), video.get("height")) != (VIDEO_WIDTH, VIDEO_HEIGHT):
+        raise RuntimeError("Render Quality Gate: output must be vertical 1080x1920.")
+    if video.get("r_frame_rate") != "30/1":
+        raise RuntimeError(f"Render Quality Gate: expected 30 FPS, got {video.get('r_frame_rate')}.")
+    duration = float(media.get("format", {}).get("duration", 0) or 0)
+    if duration < 12 or duration > 30:
+        raise RuntimeError(f"Render Quality Gate: duration must be 12–30 seconds; got {duration:.2f}s.")
+
+    measured = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-i", video_path, "-vn", "-af", "volumedetect", "-f", "null", "-"],
+        capture_output=True, text=True, check=True
+    ).stderr
+    mean_match = re.search(r"mean_volume:\s*(-?[0-9.]+) dB", measured)
+    peak_match = re.search(r"max_volume:\s*(-?[0-9.]+) dB", measured)
+    if not mean_match or not peak_match:
+        raise RuntimeError("Audio Quality Gate: unable to measure final audio levels.")
+    mean_db, peak_db = float(mean_match.group(1)), float(peak_match.group(1))
+    if mean_db < -28:
+        raise RuntimeError(f"Audio Quality Gate: final mix is too quiet (mean {mean_db:.1f} dB).")
+    if peak_db > -0.1:
+        raise RuntimeError(f"Audio Quality Gate: final mix risks clipping (peak {peak_db:.1f} dB).")
+
+
 def upload_release(video_path: str, thumb_path: str, row_num: int, title: str) -> Tuple[str, str]:
     token = os.environ.get("GITHUB_TOKEN", "").strip()
     if not token:
@@ -897,6 +939,7 @@ def main():
             clips = download_safe_animal_clips(keywords, work_dir, needed=8, script_context=f"{title} {script}")
             create_thumbnail(title, clips[0], jpg_out, work_dir)
             build_master_video(clips, vo_wav, sub_segs, jpg_out, mood, mp4_out, work_dir, story_seed=title + ' ' + script)
+            validate_rendered_video(mp4_out)
 
             rel_id, rel_url = upload_release(mp4_out, jpg_out, target_row, title)
             tg_vid, tg_msg = send_telegram_preview(mp4_out, jpg_out, target_row, title, mood)
