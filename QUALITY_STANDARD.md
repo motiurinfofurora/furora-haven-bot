@@ -24,3 +24,11 @@ Prioritize finished-video quality over generation volume. Automated checks canno
 - Narration duration and finished-video duration are independent: visual-only beats can complete the 34–50 second runtime.
 - Preserve existing Google Sheets contracts, Telegram approval/FORCE actions, staggered publishing, and daily limits.
 - Review every finished video before approval; passing code checks is not a platform monetization guarantee.
+
+
+## Complete audio design (automatic)
+- Every rendered Short includes an original, episode-specific instrumental bed. Normalize the music stem to a consistent background level before the final mix; it must be clearly audible under narration and become more present during visual-only beats without masking speech or animal sounds.
+- Search automatically for up to two species-relevant animal vocalizations and, when the story contains a clear matching action, one relevant Foley effect (such as a splash, soft footsteps, wing flutter, or leaves rustling). Accept only CC0 or Public Domain recordings; retain a local source/license record. If no suitable recording is available or the service is temporarily unavailable, continue safely with music rather than inserting an unrelated sound or failing the video.
+- Place natural animal sounds and action Foley sparingly at story beats. Never synthesize human words as animal speech, force a vocalization when it does not fit the scene, or repeatedly loop one sound.
+- Preserve narration clarity, original music, optional character voice acting (clearly fictional), and animal vocalizations as separate mix stems. Apply final loudness/peak normalization and retain the existing audio-stream and level quality gates.
+- Audio quality checks must confirm that the final mix is audible and does not clip. A passing technical check is not a substitute for listening to the finished video.
