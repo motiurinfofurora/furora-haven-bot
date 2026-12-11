@@ -359,6 +359,58 @@ def build_dynamic_bgm(total_dur: float, voice_dur: float, mood: str, work_dir: s
     return out_bgm
 
 
+def generate_character_dialogue(dialogue_text: str, total_dur: float, work_dir: str) -> str:
+    """Render optional timed character voice lines from the Character Dialogue sheet column.
+    Format: MM:SS|speaker|short line. This is voice acting, not lip-sync."""
+    out_wav = os.path.join(work_dir, "character_dialogue.wav")
+    entries = []
+    for raw in (dialogue_text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        parts = [p.strip() for p in line.split("|", 2)]
+        if len(parts) != 3:
+            raise ValueError("Character Dialogue format: MM:SS|speaker|short line.")
+        stamp, speaker, words = parts
+        match = re.fullmatch(r"(\d{1,2}):([0-5]\d)", stamp)
+        if not match or not speaker or not words:
+            raise ValueError(f"Invalid Character Dialogue entry: {line[:100]}")
+        start = int(match.group(1)) * 60 + int(match.group(2))
+        if start < total_dur:
+            entries.append((start, speaker.lower(), words))
+    if len(entries) > 6:
+        raise ValueError("Use no more than 6 short character dialogue lines per Short.")
+    if not entries:
+        subprocess.run(["ffmpeg", "-y", "-threads", "2", "-f", "lavfi", "-i",
+                        "anullsrc=r=44100:cl=stereo", "-t", f"{total_dur:.2f}", out_wav],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return out_wav
+    inputs, filters = [], []
+    for idx, (start, speaker, words) in enumerate(entries):
+        if any(k in speaker for k in ("cat", "kitten", "feline")):
+            voice = "en-US-AnaNeural"
+        elif any(k in speaker for k in ("dog", "puppy", "pup")):
+            voice = "en-US-GuyNeural"
+        else:
+            voice = "en-US-JennyNeural"
+        mp3 = os.path.join(work_dir, f"character_{idx}.mp3")
+        wav = os.path.join(work_dir, f"character_{idx}.wav")
+        asyncio.run(edge_tts.Communicate(text=words, voice=voice, rate="+0%", pitch="+2Hz").save(mp3))
+        subprocess.run(["ffmpeg", "-y", "-threads", "2", "-i", mp3, "-ar", "44100", "-ac", "2", wav],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if os.path.exists(mp3):
+            os.remove(mp3)
+        inputs.extend(["-i", wav])
+        delay = int(start * 1000)
+        filters.append(f"[{idx}:a]adelay={delay}|{delay},volume=0.95[d{idx}]")
+    labels = "".join(f"[d{i}]" for i in range(len(entries)))
+    filters.append(f"{labels}amix=inputs={len(entries)}:duration=longest:normalize=0,apad,atrim=duration={total_dur:.2f}[dlg]")
+    subprocess.run(["ffmpeg", "-y", "-threads", "2", *inputs, "-filter_complex", ";".join(filters),
+                    "-map", "[dlg]", "-ar", "44100", "-ac", "2", out_wav],
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return out_wav
+
+
 def load_clean_logo_image(icon_only: bool = False) -> Image.Image:
     """
     Load the complete Furora Haven logo (including its wordmark).
