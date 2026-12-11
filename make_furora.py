@@ -30,7 +30,7 @@ BGM_VOICE_VOLUME = 0.38  # audible but still below narration
 VIDEO_WIDTH = 1080
 VIDEO_HEIGHT = 1920
 FPS = 30
-MIN_SHORT_DURATION = 25.0
+MIN_SHORT_DURATION = 18.0
 MAX_SHORT_DURATION = 50.0
 OUTRO_DURATION = 1.05  # brand mark overlays the moving final shot; no extra end-card duration
 
@@ -778,9 +778,11 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
             f"Duration Quality Gate: narration alone is {voice_dur:.2f}s; keep it under 50 seconds. "
             "Use character action, short dialogue, and visual-only beats instead of lengthening narration."
         )
-    # Visual action and character moments complete the story; narration need not
-    # fill the runtime. Aim for 34–42 seconds while respecting the 50s ceiling.
-    total_dur = min(MAX_SHORT_DURATION, max(34.0, voice_dur + 8.0))
+    # Let the story determine its own pace. Narration establishes the core runtime;
+    # a brief visual-only tail gives the payoff room without padding.
+    # This naturally supports simple 20–30s stories and fuller 30–40s stories,
+    # while allowing 18–50s only when the story genuinely needs it.
+    total_dur = min(MAX_SHORT_DURATION, max(MIN_SHORT_DURATION, voice_dur + 5.0))
 
     sub_mov = build_subtitle_track(subs, voice_dur, work_dir)
     full_logo = load_clean_logo_image()
@@ -857,7 +859,7 @@ def validate_rendered_video(video_path: str) -> None:
         raise RuntimeError(f"Render Quality Gate: expected 30 FPS, got {video.get('r_frame_rate')}.")
     duration = float(media.get("format", {}).get("duration", 0) or 0)
     if duration < MIN_SHORT_DURATION or duration > MAX_SHORT_DURATION:
-        raise RuntimeError(f"Render Quality Gate: duration must be 25–50 seconds; got {duration:.2f}s.")
+        raise RuntimeError(f"Render Quality Gate: duration must be 18–50 seconds; got {duration:.2f}s.")
 
     measured = subprocess.run(
         ["ffmpeg", "-hide_banner", "-i", video_path, "-vn", "-af", "volumedetect", "-f", "null", "-"],
