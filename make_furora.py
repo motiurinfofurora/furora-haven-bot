@@ -51,7 +51,7 @@ OPENVERSE_AUDIO_API = "https://api.openverse.org/v1/audio/"
 VIDEO_WIDTH = 1080
 VIDEO_HEIGHT = 1920
 FPS = 30
-MIN_SHORT_DURATION = 18.0
+MIN_SHORT_DURATION = 25.0
 MAX_SHORT_DURATION = 50.0
 OUTRO_DURATION = 1.05  # brand mark overlays the moving final shot; no extra end-card duration
 
@@ -735,16 +735,48 @@ def extract_hook_visual_queries(script_context: str, keywords: str) -> List[str]
     return queries
 
 
+def extract_story_beat_queries(script_context: str, keywords: str) -> List[str]:
+    """Build animal-specific visual searches from the story's later sentences."""
+    sentences = [x.strip() for x in re.split(r"(?<=[.!?])\\s+", script_context or "") if x.strip()]
+    animals = extract_story_animal_keywords(script_context, keywords)
+    animal = animals[0] if animals else "cute animal"
+    patterns = [
+        (r"\\b(jump|jumping|leap|leaping|hop|hopping)\\b", "jumping"),
+        (r"\\b(run|running|dash|dashing|chase|chasing)\\b", "running"),
+        (r"\\b(splash|splashing|swim|swimming|puddle)\\b", "splashing in water"),
+        (r"\\b(carry|carrying|deliver|delivering|fetch|fetching)\\b", "carrying an object"),
+        (r"\\b(spin|spinning|twirl|twirling|dance|dancing)\\b", "spinning"),
+        (r"\\b(slide|sliding|roll|rolling)\\b", "sliding and rolling"),
+        (r"\\b(peek|peeking|hide|hiding|emerge|emerging)\\b", "peeking out"),
+        (r"\\b(nudge|nudging|paw|pawing|push|pushing|tap|tapping)\\b", "pawing and nudging"),
+        (r"\\b(catch|catching|toss|tossing)\\b", "catching an object"),
+        (r"\\b(flap|flapping|flutter|fluttering|fly|flying)\\b", "flapping wings"),
+        (r"\\b(cuddle|cuddling|snuggle|snuggling|rest|resting|sleep|sleeping)\\b", "cuddling together"),
+    ]
+    queries = []
+    for sentence in sentences[1:]:
+        lower = sentence.lower()
+        action = next((label for pattern, label in patterns if re.search(pattern, lower)), "")
+        detail = simplify_query_keyword(sentence)
+        query = f"{animal} {action or detail}".strip()
+        if query not in queries:
+            queries.append(query[:90])
+        if len(queries) >= 5:
+            break
+    return queries
+
+
 def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 12, script_context: str = "") -> List[str]:
     api_key = os.environ.get("PIXABAY_API_KEY", "").strip()
     story_kws = extract_story_animal_keywords(script_context, keywords)
     hook_kws = extract_hook_visual_queries(script_context, keywords)
+    beat_kws = extract_story_beat_queries(script_context, keywords)
     raw_kws = [simplify_query_keyword(k) for k in keywords.split(",") if k.strip()]
 
-    # Hook and story-specific searches run first. Generic animal searches are
-    # last-resort supporting footage only, never the preferred opening search.
+    # Search order follows the story: opening action, later story beats, then
+    # animal-specific support footage. Generic searches are last-resort only.
     dedup_kws = []
-    for k in hook_kws + story_kws + raw_kws + ["cute puppy", "cute kitten", "cute rabbit"]:
+    for k in hook_kws + beat_kws + story_kws + raw_kws + ["cute puppy", "cute kitten", "cute rabbit"]:
         if k and k not in dedup_kws:
             dedup_kws.append(k)
     if not dedup_kws:
@@ -760,7 +792,8 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 12, s
         f"scale={VIDEO_WIDTH}:{VIDEO_HEIGHT}:force_original_aspect_ratio=increase,crop={VIDEO_WIDTH}:{VIDEO_HEIGHT}",
     ]
 
-    clip_durations = ["2.4", "2.8", "3.0", "2.6", "3.2", "2.5"]
+    # Longer shots allow each visual beat to register before the next cut.
+    clip_durations = ["3.6", "3.9", "4.1", "3.7", "4.0", "3.8"]
 
     if api_key:
         per_kw_target = 5
@@ -1022,6 +1055,72 @@ def create_thumbnail(title: str, first_clip: str, out_jpg: str, work_dir: str):
     canvas.convert("RGB").save(out_jpg, "JPEG", quality=92)
 
 
+def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) -> str:
+    """Assemble a continuous visual timeline with restrained professional transitions."""
+    if not clips:
+        raise RuntimeError("Visual Edit Quality Gate: no source clips were supplied.")
+    transition_dur = 0.26
+    transition_types = ("fade", "smoothleft", "wipeleft", "fade")
+    durations = []
+    for clip in clips:
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", clip],
+            capture_output=True, text=True, check=True
+        )
+        duration = float(probe.stdout.strip())
+        if duration <= transition_dur + 0.25:
+            raise RuntimeError(f"Visual Edit Quality Gate: source shot is too short: {clip}")
+        durations.append(duration)
+
+    # Use every unique downloaded shot before recycling. Rotate each fallback
+    # cycle so the same shot never sits directly beside itself.
+    sequence, elapsed, cycle = [], 0.0, 0
+    while elapsed < total_dur + transition_dur:
+        order = list(range(len(clips)))
+        if cycle:
+            shift = cycle % len(order)
+            order = order[shift:] + order[:shift]
+            if len(order) > 1 and sequence and order[0] == sequence[-1]:
+                order = order[1:] + order[:1]
+        for idx in order:
+            sequence.append(idx)
+            elapsed += durations[idx] - (transition_dur if len(sequence) > 1 else 0.0)
+            if elapsed >= total_dur + transition_dur:
+                break
+        cycle += 1
+        if cycle > 8:
+            raise RuntimeError("Visual Edit Quality Gate: could not build a long enough shot sequence.")
+
+    inputs, filters = [], []
+    for i, idx in enumerate(sequence):
+        inputs.extend(["-i", clips[idx]])
+        filters.append(f"[{i}:v]settb=AVTB,setpts=PTS-STARTPTS,fps={FPS},format=yuv420p[v{i}]")
+
+    previous = "v0"
+    accumulated = durations[sequence[0]]
+    for i in range(1, len(sequence)):
+        label = f"xf{i}"
+        transition = transition_types[(i - 1) % len(transition_types)]
+        offset = max(0.0, accumulated - transition_dur)
+        filters.append(
+            f"[{previous}][v{i}]xfade=transition={transition}:duration={transition_dur:.2f}:offset={offset:.3f}[{label}]"
+        )
+        accumulated += durations[sequence[i]] - transition_dur
+        previous = label
+
+    output = os.path.join(work_dir, "stitched.mp4")
+    filters.append(f"[{previous}]trim=duration={total_dur:.2f},setpts=PTS-STARTPTS[vfinal]")
+    subprocess.run(
+        ["ffmpeg", "-y", "-threads", "2", *inputs, "-filter_complex", ";".join(filters),
+         "-map", "[vfinal]", "-an", "-c:v", "libx264", "-preset", "veryfast",
+         "-crf", "21", "-pix_fmt", "yuv420p", "-r", str(FPS),
+         "-t", f"{total_dur:.2f}", output],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    return output
+
+
 def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb_jpg: str,
                        mood: str, out_mp4: str, work_dir: str, story_seed: str = "",
                        character_dialogue: str = ""):
@@ -1036,10 +1135,8 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
             f"Duration Quality Gate: narration alone is {voice_dur:.2f}s; keep it under 50 seconds. "
             "Use character action, short dialogue, and visual-only beats instead of lengthening narration."
         )
-    # Let the story determine its own pace. Narration establishes the core runtime;
-    # a brief visual-only tail gives the payoff room without padding.
-    # This naturally supports simple 20–30s stories and fuller 30–40s stories,
-    # while allowing 18–50s only when the story genuinely needs it.
+    # The current publishing standard is 25–50 seconds. A visual-only tail
+    # gives the emotional payoff room without changing the narration or soundtrack.
     total_dur = min(MAX_SHORT_DURATION, max(MIN_SHORT_DURATION, voice_dur + 5.0))
 
     sub_mov = build_subtitle_track(subs, voice_dur, work_dir)
@@ -1053,22 +1150,8 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
     animal_sound_files = download_open_licensed_animal_sounds(story_seed, work_dir, max_sounds=3)
     animal_sound_wav = build_animal_sound_track(animal_sound_files, total_dur, work_dir)
 
-    concat_list = os.path.join(work_dir, "clips_concat.txt")
-    average_clip_duration = 2.75  # mean of the 2.4–3.2 second animal-shot presets
-    loops_needed = max(1, math.ceil(total_dur / average_clip_duration))
-    with open(concat_list, "w", encoding="utf-8") as f:
-        for i in range(loops_needed):
-            f.write(f"file '{escape_ff_path(clips[i % len(clips)])}'\n")
-
-    stitched_mp4 = os.path.join(work_dir, "stitched.mp4")
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-threads", "2", "-f", "concat", "-safe", "0", "-i", concat_list,
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
-            "-r", str(FPS), "-t", f"{total_dur:.2f}", stitched_mp4
-        ],
-        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-    )
+    # Story-first cinematic edit; soundtrack generation and mixing below are unchanged.
+    stitched_mp4 = build_cinematic_stitch(clips, total_dur, work_dir)
 
     outro_start = max(0.0, total_dur - OUTRO_DURATION)
     filters = [
@@ -1121,7 +1204,7 @@ def validate_rendered_video(video_path: str) -> None:
         raise RuntimeError(f"Render Quality Gate: expected 30 FPS, got {video.get('r_frame_rate')}.")
     duration = float(media.get("format", {}).get("duration", 0) or 0)
     if duration < MIN_SHORT_DURATION or duration > MAX_SHORT_DURATION:
-        raise RuntimeError(f"Render Quality Gate: duration must be 18–50 seconds; got {duration:.2f}s.")
+        raise RuntimeError(f"Render Quality Gate: duration must be 25–50 seconds; got {duration:.2f}s.")
 
     measured = subprocess.run(
         ["ffmpeg", "-hide_banner", "-i", video_path, "-vn", "-af", "volumedetect", "-f", "null", "-"],
