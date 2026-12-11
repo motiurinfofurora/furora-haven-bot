@@ -7,6 +7,7 @@ A forced row selection does not override this requirement.
 import os
 import re
 import json
+import hashlib
 import time
 import subprocess
 from datetime import datetime, timezone, timedelta
@@ -68,7 +69,7 @@ def ensure_metadata_columns(ws):
     """Add cache columns at the end without changing or moving existing queue columns."""
     headers = ws.row_values(1)
     changed = False
-    for name in ("Platform Metadata JSON", "Platform Metadata Version"):
+    for name in ("Platform Metadata JSON", "Platform Metadata Version", "Platform Metadata Source Hash"):
         if name not in headers:
             headers.append(name)
             ws.update_cell(1, len(headers), name)
@@ -95,10 +96,26 @@ def should_disclose_ai(disclosure_flag: str, topic: str, mood: str) -> bool:
     if flag in {"YES", "ON", "TRUE", "AI", "SYNTHETIC", "AI_GENERATED", "FORCE_AI", "GENERATED"}:
         return True
     combined = f"{topic} {mood}".lower()
-    return any(term in combined for term in ("ai-generated", "ai generated", "synthetic", "flow", "veo", "generated scene"))
+    return (
+        any(term in combined for term in ("ai-generated", "ai generated", "synthetic", "veo", "generated scene"))
+        or re.search(r"\\bgoogle\\s+flow\\b", combined) is not None
+    )
 
 
-METADATA_VERSION = "us_platform_v2"
+METADATA_VERSION = "us_platform_v3"
+
+
+def metadata_source_hash(raw_title: str, script_text: str, topic_text: str, mood_text: str, disclosure_flag: str) -> str:
+    """Invalidate cached copy whenever any source field affecting metadata changes."""
+    source = {
+        "title": (raw_title or "").strip(),
+        "script": (script_text or "").strip(),
+        "topic": (topic_text or "").strip(),
+        "mood": (mood_text or "").strip(),
+        "ai_disclosure": (disclosure_flag or "").strip(),
+    }
+    payload = json.dumps(source, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def generate_platform_metadata(raw_title: str, script_text: str, disclose_ai: bool, topic_text: str = ""):
@@ -454,29 +471,33 @@ def main():
         release_id = get_val(r, hmap, "Release ID")
         disclose_ai = should_disclose_ai(disclosure_flag, topic_text, mood_text)
 
-        # Generate once per queue row and persist, so staggered platform runs reuse
-        # identical approved metadata instead of regenerating different copy each time.
-        cached_meta_json = get_val(r, hmap, "Platform Metadata JSON")
-        cached_meta_version = get_val(r, hmap, "Platform Metadata Version")
-        meta = None
-        if cached_meta_json and cached_meta_version == METADATA_VERSION:
-            try:
-                candidate = json.loads(cached_meta_json)
-                required_meta = {"yt_title", "yt_desc", "yt_tags", "fb_caption", "ig_caption"}
-                if required_meta.issubset(candidate) and isinstance(candidate["yt_tags"], list):
-                    meta = candidate
-            except Exception:
-                meta = None
-        if meta is None:
-            meta = generate_platform_metadata(raw_title, script_text, disclose_ai, topic_text)
-            update_cells(ws, row_num, hmap, {
-                "Platform Metadata JSON": json.dumps(meta, ensure_ascii=False, separators=(",", ":")),
-                "Platform Metadata Version": METADATA_VERSION,
-            })
-
         master_file = f"master_fh_{row_num}.mp4"
 
         try:
+            # Reuse metadata only when both its schema version and source fingerprint match.
+            source_hash = metadata_source_hash(raw_title, script_text, topic_text, mood_text, disclosure_flag)
+            cached_meta_json = get_val(r, hmap, "Platform Metadata JSON")
+            cached_meta_version = get_val(r, hmap, "Platform Metadata Version")
+            cached_source_hash = get_val(r, hmap, "Platform Metadata Source Hash")
+            meta = None
+            if cached_meta_json and cached_meta_version == METADATA_VERSION and cached_source_hash == source_hash:
+                try:
+                    candidate = json.loads(cached_meta_json)
+                    required_meta = {"yt_title", "yt_desc", "yt_tags", "fb_caption", "ig_caption"}
+                    valid_text = all(isinstance(candidate.get(key), str) and candidate[key].strip()
+                                     for key in ("yt_title", "yt_desc", "fb_caption", "ig_caption"))
+                    valid_tags = isinstance(candidate.get("yt_tags"), list) and 5 <= len(candidate["yt_tags"]) <= 12
+                    if required_meta.issubset(candidate) and valid_text and valid_tags:
+                        meta = candidate
+                except (TypeError, ValueError):
+                    meta = None
+            if meta is None:
+                meta = generate_platform_metadata(raw_title, script_text, disclose_ai, topic_text)
+                update_cells(ws, row_num, hmap, {
+                    "Platform Metadata JSON": json.dumps(meta, ensure_ascii=False, separators=(",", ":")),
+                    "Platform Metadata Version": METADATA_VERSION,
+                    "Platform Metadata Source Hash": source_hash,
+                })
             with requests.get(video_url, stream=True, timeout=120) as resp:
                 resp.raise_for_status()
                 with open(master_file, "wb") as f:
