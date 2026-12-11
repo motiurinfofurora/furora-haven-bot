@@ -19,5 +19,5 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Compile publisher
-        run: python -m py_compile publish_furora.py
+      - name: Compile generator and publisher
+        run: python -m py_compile make_furora.py publish_furora.py engage_furora.py
