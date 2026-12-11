@@ -75,7 +75,8 @@ const FURORA_HEADERS = [
   "Platform Preflight",
   "Compliance Issues",
   "Last Compliance Check (UTC)",
-  "Last Platform Publish At (UTC)"
+  "Last Platform Publish At (UTC)",
+  "Character Dialogue"
 ];
 
 function setupFuroraSheet() {
@@ -351,8 +352,10 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     "Open in the middle of the most intriguing visible action. The first frame must show an animal doing something " +
     "unexpected, adorable, visually striking, or emotionally intriguing. No establishing shot, slow intro, logo, " +
     "brand name, title card, greeting, or explanatory setup. The hook must be truthful to the story payoff, not fake bait.\n\n" +
-    "STORY & RETENTION: 20-26 seconds of spoken narration, approximately 45-65 natural American-English words. " +
-    "Use a clear progression: immediate hook -> meaningful complication or goal -> escalating action -> " +
+    "STORY & RETENTION: Write narration that naturally supports a 34-50 second finished vertical video. " +
+    "Use enough concise narration for the story to be clear, but do not force a word count or add filler. " +
+    "Allow meaningful visual-only beats and pauses; the renderer checks actual voice duration and targets 34-50 seconds. " +
+    "Use a clear progression: immediate hook -> meaningful complication or goal -> escalating action -> "
     "clear satisfying payoff. Introduce a new meaningful visual beat about every 2-4 seconds. End on an image or " +
     "motion that can transition naturally back to the opening for a seamless loop. Avoid repetitive beats and filler.\n\n" +
     "MANDATORY CONCEPT DIVERSITY: Do NOT use the recurring template 'curious/inquisitive animal finds a small treasure/food/flower/leaf/shell and places or gives it to a sleepy/resting animal'. This template is BANNED, including variations with different species, objects, or locations. Do not use 'shares a treasure', 'offers a gift', 'places an object beside a sleeping friend', or equivalent plots. Also avoid simply swapping species, props, or scenery in a prior plot.\n" +
@@ -371,6 +374,11 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     "the same premise, animal role, reveal, setting, or emotional beat from the recent history. A different species, prop, " +
     "or location does NOT make a repeated plot original. If the concept resembles any recent 'animal gives an item to a sleepy companion' story, invent a completely different action-based premise instead.\n\n" +
     "STORY DNA (MANDATORY): Return a concise but specific story_dna object. Describe the unique animal roles, exact hook mechanic, setting, conflict, reveal, emotional payoff, and distinctive visual signature. These fields are required for the originality audit; do not leave them blank.\n\n" +
+    "CHARACTER DIALOGUE (OPTIONAL): Return 0-6 short, timed fictional character-voice lines only when they genuinely improve the story. " +
+    "Format each line exactly as MM:SS|speaker|short line, for example 00:08|puppy|This way! " +
+    "Use simple speaker labels such as puppy, kitten, or narrator; place lines in natural pauses and keep them brief. " +
+    "These are clearly fictional voice-acted lines, not real animal speech; do not describe lip-sync or human-like animal mouth movement. " +
+    "If dialogue adds no value, return an empty array.\n\n" +
     "PIXABAY: Supply exactly 3 short, concrete, searchable animal-footage keywords (2-3 words each). Avoid abstract " +
     "terms and empty scenery.\n\n" +
     "CHANNEL INSIGHTS: " + ctx.recentInsights + "\n" +
@@ -382,7 +390,7 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
       : "Build an original story from this requested topic/idea: " + topicOrIdea) + "\n\n" +
     "Return ONLY valid JSON with exact keys and no markdown: " +
     '{"story_topic":"...","content_mood":"heartwarming","creative_style":"Heartwarming Bond|Playful Entertainment|Curious Surprise|Emotional Connection","shorts_title":"...",' +
-    '"voiceover_script":"...","action_prompts":["scene 1","scene 2","scene 3"],"keywords":["kw1","kw2","kw3"],' +
+    '"voiceover_script":"...","action_prompts":["scene 1","scene 2","scene 3"],"keywords":["kw1","kw2","kw3"],"character_dialogue":["MM:SS|speaker|short line"],' +
     '"story_dna":{"animal_roles":"...","hook_mechanic":"...","setting":"...","conflict":"...","reveal":"...","payoff":"...","visual_signature":"..."}}';
 
   const payload = {
@@ -457,6 +465,11 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
   const keywords = Array.isArray(parsed.keywords)
     ? parsed.keywords.map(x => String(x).trim()).filter(Boolean).slice(0, 3)
     : ["golden retriever puppy", "cat gentle play", "happy pets"];
+  const characterDialogue = Array.isArray(parsed.character_dialogue)
+    ? parsed.character_dialogue.map(x => String(x).trim())
+        .filter(x => /^\d{2}:\d{2}\|[^|]{1,30}\|.{1,100}$/.test(x))
+        .slice(0, 6).join("\n")
+    : "";
 
   const allowedStyles = ["Heartwarming Bond", "Playful Entertainment", "Curious Surprise", "Emotional Connection"];
   const requestedStyle = String(parsed.creative_style || "Heartwarming Bond").trim();
@@ -469,6 +482,7 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     voiceover_script: script,
     action_prompts: prompts.length ? prompts : [script],
     keywords: keywords,
+    character_dialogue: characterDialogue,
     ai_disclosure: "AI_ASSISTED_DISCLOSE",
     story_dna: Object.assign(
       parsed.story_dna && typeof parsed.story_dna === "object" ? parsed.story_dna : {
@@ -626,6 +640,7 @@ function enqueueFuroraStoryCore_(topicOrIdea, isAutoIdea) {
       "Voiceover Script": story.voiceover_script,
       "Action & Visual Prompts": JSON.stringify(story.action_prompts),
       "Pixabay Keywords": story.keywords.join(", "),
+      "Character Dialogue": story.character_dialogue || "",
       "AI Disclosure": "AI_ASSISTED_DISCLOSE",
       "Status": "SCRIPT_READY",
       "Video Status": "PENDING",
