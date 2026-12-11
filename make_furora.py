@@ -741,8 +741,8 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 12, s
     hook_kws = extract_hook_visual_queries(script_context, keywords)
     raw_kws = [simplify_query_keyword(k) for k in keywords.split(",") if k.strip()]
 
-    # Hook searches always run first. Generic puppy/kitten/rabbit fallbacks are
-    # deliberately removed so one episode's opening is not repeatedly generic.
+    # Hook and story-specific searches run first. Generic animal searches are
+    # last-resort supporting footage only, never the preferred opening search.
     dedup_kws = []
     for k in hook_kws + story_kws + raw_kws + ["cute puppy", "cute kitten", "cute rabbit"]:
         if k and k not in dedup_kws:
