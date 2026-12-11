@@ -748,6 +748,7 @@ function enqueueFuroraStoryCore_(topicOrIdea, isAutoIdea) {
     } catch (e) {
       dispatchErr = String(e.message).substring(0, 400);
       setQueueCells_(sheet, rowNum, { "Last Error": dispatchErr });
+      sendFuroraErrorAlert_("GitHub video-generation workflow dispatch", e, "Queue row " + rowNum);
     }
 
     return {
@@ -865,21 +866,48 @@ function auditFuroraOriginality_(story) {
     const prompt = "You are a strict but fair story-originality auditor. Compare the candidate ONLY with the supplied closest archive entries. Do not call stories duplicates merely because they feature animals, friendship, kindness, curiosity, a forest/coast, or a happy ending. Those are broad genre elements. A high similarity score is justified only when the central premise/action mechanic and the sequence of events are substantially the same. Different species or props alone do not make a repeated premise original. Evaluate: (a) central action/premise, (b) animal roles, (c) hook mechanic, (d) obstacle/conflict, (e) reveal, (f) visual sequence, (g) payoff. Return 0-100 similarity for the SINGLE closest match. Use 0-20 for clearly different plots sharing only genre or mood; 21-35 for some structural resemblance but materially different action; 36-60 for several matching structural elements; 61-100 only for essentially the same plot with superficial substitutions. If archive entry has missing/legacy DNA, do not assume it matches. Explain which concrete event sequence matches. Return ONLY JSON: {\"similarity_percent\":0,\"closest_story\":\"title or NONE\",\"same_core_premise\":false,\"matching_dimensions\":[],\"reason\":\"brief concrete explanation\"}.\\nCANDIDATE:\\n" + JSON.stringify({topic:story.story_topic,title:story.shorts_title,voiceover:story.voiceover_script,scenes:story.action_prompts,dna:dna}) + "\\nCLOSEST ARCHIVE STORIES:\\n" + JSON.stringify(compact);
     const apiKey = getFuroraProp_("GEMINI_API_KEY");
     const models = [FURORA_CONFIG.GEMINI_MODEL].concat(FURORA_CONFIG.GEMINI_FALLBACK_MODELS || []).filter(Boolean);
-    let parsed = null, errors = [];
-    for (let i=0; i<models.length && !parsed; i++) {
-      const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(models[i]) + ":generateContent?key=" + encodeURIComponent(apiKey);
-      const resp = UrlFetchApp.fetch(url,{method:"post",contentType:"application/json",payload:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{responseMimeType:"application/json",temperature:0.1}}),muteHttpExceptions:true});
-      if (resp.getResponseCode() === 200) {
+    let parsed = null, errors = [], successfulModel = "";
+    const retryableHttp = [408, 429, 500, 502, 503, 504];
+    const retryWaitMs = [1200, 2500, 5000];
+    for (let i = 0; i < models.length && !parsed; i++) {
+      const modelName = models[i];
+      const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(modelName) + ":generateContent?key=" + encodeURIComponent(apiKey);
+      for (let attempt = 0; attempt < 3 && !parsed; attempt++) {
         try {
-          const d=JSON.parse(resp.getContentText());
-          const t=d.candidates[0].content.parts.map(x=>x.text||"").join("").replace(/```json/gi,"").replace(/```/g,"").trim();
-          parsed=JSON.parse(t);
-        } catch(e) { errors.push(String(e)); }
-      } else errors.push("HTTP " + resp.getResponseCode());
+          const resp = UrlFetchApp.fetch(url, {
+            method: "post", contentType: "application/json",
+            payload: JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{responseMimeType:"application/json",temperature:0.1,maxOutputTokens:2048}}),
+            muteHttpExceptions: true
+          });
+          const code = resp.getResponseCode(), body = resp.getContentText() || "";
+          if (code === 200) {
+            const d = JSON.parse(body);
+            const candidate = d.candidates && d.candidates[0] ? d.candidates[0] : {};
+            const parts = candidate.content && Array.isArray(candidate.content.parts) ? candidate.content.parts : [];
+            const t = parts.filter(x => x.text && !x.thought).map(x => x.text).join("")
+              .replace(/```json/gi, "").replace(/```/g, "").trim();
+            const candidateJson = JSON.parse(t);
+            if (!candidateJson || typeof candidateJson !== "object" ||
+                !Number.isFinite(Number(candidateJson.similarity_percent))) {
+              throw new Error("Audit JSON missing numeric similarity_percent; finishReason=" +
+                String(candidate.finishReason || "UNKNOWN") + "; preview=" + t.substring(0, 250));
+            }
+            parsed = candidateJson; successfulModel = modelName; break;
+          }
+          errors.push(modelName + " attempt " + (attempt + 1) + ": HTTP " + code + " " + body.substring(0, 220));
+          if (!retryableHttp.includes(code)) break;
+        } catch (e) {
+          errors.push(modelName + " attempt " + (attempt + 1) + ": " + String(e && e.message ? e.message : e).substring(0, 260));
+        }
+        if (attempt < 2) Utilities.sleep(retryWaitMs[attempt]);
+      }
     }
-    if (!parsed) throw new Error("Originality semantic audit unavailable; fail-closed. " + errors.join("; "));
+    if (!parsed) {
+      throw new Error("Originality semantic audit unavailable after retrying " + models.length +
+        " Gemini models; fail-closed. " + errors.join(" || ").substring(0, 1800));
+    }
     aiScore = Math.max(0,Math.min(100,Number(parsed.similarity_percent)||0));
-    aiReason = String(parsed.reason||"").slice(0,500);
+    aiReason = "[" + successfulModel + "] " + String(parsed.reason||"").slice(0,450);
     aiClosest = String(parsed.closest_story||closest).slice(0,200);
     const dimensions = Array.isArray(parsed.matching_dimensions) ? parsed.matching_dimensions : [];
     // If the model reports no shared core premise and fewer than 3 concrete dimensions, cap its score.
@@ -978,9 +1006,7 @@ function doPost(e) {
     }
   } catch (err) {
     console.error(err.stack);
-    try {
-      sendFuroraMsg_(getFuroraProp_("TELEGRAM_CHAT_ID"), "⚠️ <b>Bot Error:</b> <code>" + escHtml_(err.message) + "</code>");
-    } catch (ignored) {}
+    sendFuroraErrorAlert_("Telegram webhook handler", err);
   }
   return ContentService.createTextOutput("OK");
 }
@@ -1155,7 +1181,7 @@ function handleFuroraMessage_(message) {
         );
       }
     } catch (e) {
-      sendFuroraMsg_(chatId, "❌ Error: <code>" + escHtml_(e.message) + "</code>");
+      sendFuroraErrorAlert_("Telegram /idea story generation", e);
     }
     return;
   }
@@ -1181,7 +1207,7 @@ function handleFuroraMessage_(message) {
         );
       }
     } catch (e) {
-      sendFuroraMsg_(chatId, "❌ Error: <code>" + escHtml_(e.message) + "</code>");
+      sendFuroraErrorAlert_("Telegram /make story generation", e, "Topic: " + topic);
     }
   }
 }
@@ -1261,6 +1287,8 @@ function handleFuroraCallback_(cb) {
       editFuroraMarkup_(chatId, msg.message_id, { inline_keyboard: [] });
       sendFuroraMsg_(chatId, "❌ Row " + rowNum + " REJECTED।");
     }
+  } catch (callbackErr) {
+    sendFuroraErrorAlert_("Telegram callback " + action + " row " + rowNum, callbackErr);
   } finally {
     lock.releaseLock();
   }
@@ -1335,6 +1363,29 @@ function applyScheduleToRow_(chatId, rowNum, rawTimeStr) {
 
 function escHtml_(s) {
   return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function sendFuroraErrorAlert_(stage, err, extra) {
+  try {
+    const chatId = getFuroraProp_("TELEGRAM_CHAT_ID");
+    if (!chatId) { console.error("Telegram error alert skipped: TELEGRAM_CHAT_ID is missing. Stage=" + stage); return; }
+    const detail = String(err && err.message ? err.message : err || "Unknown error").substring(0, 1800);
+    const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(stage || "unknown") + "|" + detail);
+    const key = "fh_err_" + Utilities.base64EncodeWebSafe(digest).substring(0, 28);
+    const cache = CacheService.getScriptCache();
+    if (cache.get(key)) return;
+    cache.put(key, "1", 900);
+    const when = Utilities.formatDate(new Date(), "UTC", "yyyy-MM-dd HH:mm:ss 'UTC'");
+    const message = "🚨 <b>Furora Haven System Error</b>\n" +
+      "• <b>Stage:</b> " + escHtml_(String(stage || "Unknown").substring(0, 180)) + "\n" +
+      "• <b>Time:</b> " + when + "\n" +
+      (extra ? "• <b>Context:</b> " + escHtml_(String(extra).substring(0, 250)) + "\n" : "") +
+      "• <b>Details:</b> <code>" + escHtml_(detail).substring(0, 3200) + "</code>\n\n" +
+      "Originality/Safety যাচাই ব্যর্থ হলে গল্প Queue-তে অনুমোদন করা হবে না।";
+    sendFuroraMsg_(chatId, message);
+  } catch (notifyErr) {
+    console.error("Could not send Telegram error alert: " + String(notifyErr && notifyErr.message ? notifyErr.message : notifyErr));
+  }
 }
 
 function sendFuroraMsg_(chatId, text, replyMarkup) {
@@ -1443,6 +1494,9 @@ function scheduledFuroraTick() {
   if (!lock.tryLock(15000)) return;
   try {
     scheduledFuroraTickCore_();
+  } catch (tickErr) {
+    sendFuroraErrorAlert_("Scheduled queue/publishing tick", tickErr);
+    throw tickErr;
   } finally {
     lock.releaseLock();
   }
@@ -1476,6 +1530,7 @@ function scheduledFuroraTickCore_() {
         }
       } catch (genErr) {
         console.error("Auto-generate error: " + genErr.message);
+        sendFuroraErrorAlert_("Scheduled automatic story generation", genErr);
       }
     }
 
@@ -1558,6 +1613,7 @@ function pollTelegramUpdates_() {
     // Never log the request URL: it contains the private bot token.
     console.error("Telegram getUpdates network error; will retry on the next runner: " +
       String(fetchErr && fetchErr.message ? fetchErr.message : fetchErr));
+    sendFuroraErrorAlert_("Telegram polling network request", fetchErr);
     return;
   }
 
@@ -1566,8 +1622,9 @@ function pollTelegramUpdates_() {
   if (responseCode !== 200) {
     // Telegram commonly returns 401 for an invalid token, 409 for webhook/polling
     // conflicts, and 429 for rate limits. Do not expose the token in logs.
-    console.error("Telegram getUpdates returned HTTP " + responseCode + ": " +
-      String(responseText || "").substring(0, 500));
+    const pollErr = new Error("Telegram getUpdates HTTP " + responseCode + ": " + String(responseText || "").substring(0, 500));
+    console.error(pollErr.message);
+    sendFuroraErrorAlert_("Telegram polling API", pollErr);
     return;
   }
 
@@ -1576,6 +1633,7 @@ function pollTelegramUpdates_() {
     data = JSON.parse(responseText);
   } catch (parseErr) {
     console.error("Telegram getUpdates returned invalid JSON: " + parseErr.message);
+    sendFuroraErrorAlert_("Telegram polling JSON parse", parseErr);
     return;
   }
   if (!data || data.ok !== true || !Array.isArray(data.result) || data.result.length === 0) return;
@@ -1608,6 +1666,7 @@ function pollTelegramUpdates_() {
     } catch (err) {
       console.error("Telegram update " + updateId + " handling failed; will retry: " +
         String(err && err.message ? err.message : err));
+      sendFuroraErrorAlert_("Telegram update handler", err, "Update ID " + updateId);
       break;
     }
   }
@@ -1629,6 +1688,7 @@ function furoraOneMinuteRunner() {
       // Keep scheduled generation/publishing alive even if Telegram polling fails.
       console.error("Telegram polling failed; scheduler will continue: " +
         String(pollErr && pollErr.message ? pollErr.message : pollErr));
+      sendFuroraErrorAlert_("One-minute runner Telegram polling", pollErr);
     }
     const props = PropertiesService.getScriptProperties();
     const nowMs = Date.now();
