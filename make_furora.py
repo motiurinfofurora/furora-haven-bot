@@ -956,6 +956,11 @@ def main():
     sheet = get_google_sheet()
     headers = [str(h).strip() for h in sheet.row_values(1)]
     col = {h: i + 1 for i, h in enumerate(headers)}
+    # Add the optional dialogue field without requiring a manual sheet edit.
+    if "Character Dialogue" not in col:
+        sheet.add_cols(1)
+        col["Character Dialogue"] = len(headers) + 1
+        sheet.update_cell(1, col["Character Dialogue"], "Character Dialogue")
     rows = sheet.get_all_values()
 
     status_idx = col.get("Status")
