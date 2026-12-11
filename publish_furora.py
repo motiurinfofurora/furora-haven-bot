@@ -98,7 +98,7 @@ def should_disclose_ai(disclosure_flag: str, topic: str, mood: str) -> bool:
     combined = f"{topic} {mood}".lower()
     return (
         any(term in combined for term in ("ai-generated", "ai generated", "synthetic", "veo", "generated scene"))
-        or re.search(r"\\bgoogle\\s+flow\\b", combined) is not None
+        or re.search(r"\bgoogle\s+flow\b", combined) is not None
     )
 
 
@@ -126,23 +126,23 @@ def generate_platform_metadata(raw_title: str, script_text: str, disclose_ai: bo
     fallback = {
         "yt_title": clean_title[:100],
         "yt_desc": (
-            f"{clean_title}.\\n\\n{short_script[:700]}\\n\\n"
-            "Watch more original animal stories from Furora Haven. Subscribe for heartwarming animal moments.\\n"
-            + (ai_line + "\\n" if ai_line else "")
+            f"{clean_title}.\n\n{short_script[:700]}\n\n"
+            "Watch more original animal stories from Furora Haven. Subscribe for heartwarming animal moments.\n"
+            + (ai_line + "\n" if ai_line else "")
             + "#Shorts #FuroraHaven #AnimalStories"
         )[:5000],
         "yt_tags": ["Furora Haven", "animal stories", "heartwarming animal story", "cute animals", "animal friendship",
                     "animal shorts", "adorable animals", "feel good videos"],
         "fb_caption": (
-            f"{clean_title} 🐾\\n\\n{short_script[:420]}\\n\\n"
-            "Follow Furora Haven for more animal moments that make your day a little brighter. 💛\\n"
-            + (ai_line + "\\n" if ai_line else "")
+            f"{clean_title} 🐾\n\n{short_script[:420]}\n\n"
+            "Follow Furora Haven for more animal moments that make your day a little brighter. 💛\n"
+            + (ai_line + "\n" if ai_line else "")
             + "#FuroraHaven #AnimalStories #CuteAnimals"
         )[:2200],
         "ig_caption": (
-            f"{clean_title} ✨🐾\\n\\n{short_script[:320]}\\n\\n"
-            "Send this to someone who loves animals. What was your favorite moment? 💛\\n"
-            + (ai_line + "\\n" if ai_line else "")
+            f"{clean_title} ✨🐾\n\n{short_script[:320]}\n\n"
+            "Send this to someone who loves animals. What was your favorite moment? 💛\n"
+            + (ai_line + "\n" if ai_line else "")
             + "#FuroraHaven #AnimalReels #AnimalLovers #Heartwarming #CuteAnimals"
         )[:2200],
     }
@@ -150,25 +150,25 @@ def generate_platform_metadata(raw_title: str, script_text: str, disclose_ai: bo
         return fallback
 
     prompt = (
-        "You are the senior social SEO editor for Furora Haven, a family-friendly animal-story brand.\\n"
+        "You are the senior social SEO editor for Furora Haven, a family-friendly animal-story brand.\n"
         "AUDIENCE: United States first. Write natural, fluent American English. Do not mention Canada, Europe, Bangladesh, "
-        "or claim the video was filmed in the US. Never stuff city/state names or unrelated trending keywords.\\n"
-        f"Story topic: {topic_text}\\nTitle: {clean_title}\\nVoiceover/story: {short_script}\\n"
-        f"AI-generated fictional content disclosure required: {str(disclose_ai).lower()}\\n\\n"
+        "or claim the video was filmed in the US. Never stuff city/state names or unrelated trending keywords.\n"
+        f"Story topic: {topic_text}\nTitle: {clean_title}\nVoiceover/story: {short_script}\n"
+        f"AI-generated fictional content disclosure required: {str(disclose_ai).lower()}\n\n"
         "Create THREE genuinely different platform-native versions. All claims must match the story; no invented rescue, "
-        "danger, real-world event, animal species, or outcome. No misleading clickbait, engagement bait, or keyword stuffing.\\n"
+        "danger, real-world event, animal species, or outcome. No misleading clickbait, engagement bait, or keyword stuffing.\n"
         "YOUTUBE SHORTS: yt_title <= 100 characters, compelling and truthful, put the clearest searchable animal/story phrase "
         "near the beginning; do not append #Shorts to the title. yt_desc: first 2 lines summarize the exact story and include "
         "natural searchable phrases; then a brief Furora Haven subscribe invitation; include #Shorts and 1-2 relevant hashtags. "
         "yt_tags: 8-12 concise relevant search phrases, mixing exact animal/action/topic, animal-story intent, and brand; "
-        "no duplicates or unrelated tags.\\n"
+        "no duplicates or unrelated tags.\n"
         "FACEBOOK REELS: fb_caption: strong first-line hook, short conversational story context/payoff, warm natural "
-        "Furora Haven follow invitation, one genuine story-specific question; 2-4 relevant hashtags. Not a YouTube description.\\n"
+        "Furora Haven follow invitation, one genuine story-specific question; 2-4 relevant hashtags. Not a YouTube description.\n"
         "INSTAGRAM REELS: ig_caption: distinct concise opening hook, searchable animal/topic wording naturally in first line, "
         "short emotional payoff, invite a genuine share or save only if natural, one story-specific question; 3-5 relevant hashtags. "
-        "Do not copy the Facebook caption.\\n"
+        "Do not copy the Facebook caption.\n"
         "Do not use generic daily-post claims. Keep FB/IG captions readable and concise. If AI disclosure is required, "
-        "include the exact plain-language sentence 'AI-generated fictional animal story.' in all three descriptions/captions.\\n"
+        "include the exact plain-language sentence 'AI-generated fictional animal story.' in all three descriptions/captions.\n"
         "Return ONLY valid JSON with exact keys yt_title, yt_desc, yt_tags (array), fb_caption, ig_caption."
     )
     for model in GEMINI_MODELS:
@@ -199,13 +199,13 @@ def generate_platform_metadata(raw_title: str, script_text: str, disclose_ai: bo
                 for key, value in (("yt_desc", desc), ("fb_caption", fb), ("ig_caption", ig)):
                     if "ai-generated fictional animal story." not in value.lower():
                         if key == "yt_desc":
-                            desc = value + "\\n\\n" + ai_line
+                            desc = value + "\n\n" + ai_line
                         elif key == "fb_caption":
-                            fb = value + "\\n" + ai_line
+                            fb = value + "\n" + ai_line
                         else:
-                            ig = value + "\\n" + ai_line
+                            ig = value + "\n" + ai_line
             if "#Shorts" not in desc:
-                desc += "\\n\\n#Shorts"
+                desc += "\n\n#Shorts"
             return {
                 "yt_title": title[:100],
                 "yt_desc": desc[:5000],
@@ -451,9 +451,9 @@ def main():
             print(message)
             update_cells(ws, row_num, hmap, {"Last Error": message[:900]})
             notify_telegram(
-                f"⛔ <b>Publishing blocked by Compliance Gate (Row {row_num})</b>\\n"
-                f"Compliance Status: {compliance_status or 'MISSING'}\\n"
-                f"{compliance_issues[:650]}\\n"
+                f"⛔ <b>Publishing blocked by Compliance Gate (Row {row_num})</b>\n"
+                f"Compliance Status: {compliance_status or 'MISSING'}\n"
+                f"{compliance_issues[:650]}\n"
                 "Resolve the review items and set Compliance Status to PASS only after verification."
             )
             continue
