@@ -533,7 +533,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 12, s
     clip_durations = ["2.4", "2.8", "3.0", "2.6", "3.2", "2.5"]
 
     if api_key:
-        per_kw_target = 4
+        per_kw_target = 5
         for kw in dedup_kws:
             if len(downloaded) >= needed:
                 break
@@ -1005,7 +1005,7 @@ def main():
             jpg_out = os.path.join(work_dir, f"thumb_row_{target_row}.jpg")
 
             vo_wav, sub_segs = generate_english_voiceover(script, work_dir)
-            clips = download_safe_animal_clips(keywords, work_dir, needed=12, script_context=f"{title} {script}")
+            clips = download_safe_animal_clips(keywords, work_dir, needed=16, script_context=f"{title} {script}")
             create_thumbnail(title, clips[0], jpg_out, work_dir)
             build_master_video(
                 clips, vo_wav, sub_segs, jpg_out, mood, mp4_out, work_dir,
