@@ -30,6 +30,8 @@ BGM_VOICE_VOLUME = 0.18
 VIDEO_WIDTH = 1080
 VIDEO_HEIGHT = 1920
 FPS = 30
+MIN_SHORT_DURATION = 25.0
+MAX_SHORT_DURATION = 50.0
 OUTRO_DURATION = 1.05  # brand mark overlays the moving final shot; no extra end-card duration
 
 # Strictly dangerous / policy-violating terms that must still block execution
@@ -119,8 +121,8 @@ def enforce_content_safety(title: str, script: str, keywords: str) -> Tuple[str,
 def validate_story_quality(title: str, script: str, keywords: str) -> None:
     """Preflight the story brief before rendering; not a virality guarantee."""
     words = re.findall(r"\b[\w']+\b", script)
-    if len(words) < 35 or len(words) > 68:
-        raise ValueError(f"Quality Gate: voiceover must be 35–68 words; got {len(words)}.")
+    if len(words) < 60 or len(words) > 115:
+        raise ValueError(f"Quality Gate: voiceover must be 60–115 words for a 25–50 second Short; got {len(words)}.")
     sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", script) if s.strip()]
     if not sentences:
         raise ValueError("Quality Gate: missing opening hook.")
@@ -454,7 +456,7 @@ def extract_story_animal_keywords(script: str, title: str) -> List[str]:
     return animal_queries
 
 
-def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, script_context: str = "") -> List[str]:
+def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 12, script_context: str = "") -> List[str]:
     api_key = os.environ.get("PIXABAY_API_KEY", "").strip()
     story_kws = extract_story_animal_keywords(script_context, keywords)
     raw_kws = [simplify_query_keyword(k) for k in keywords.split(",") if k.strip()]
@@ -474,10 +476,10 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
     ]
 
     # Dynamic clip durations for better Shorts pacing & viewer retention
-    clip_durations = ["2.2", "2.8", "2.4", "3.0"]
+    clip_durations = ["2.4", "2.8", "3.0", "2.6", "3.2", "2.5"]
 
     if api_key:
-        per_kw_target = 3
+        per_kw_target = 4
         for kw in dedup_kws:
             if len(downloaded) >= needed:
                 break
@@ -717,7 +719,12 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
         capture_output=True, text=True, check=True
     )
     voice_dur = max(1.0, float(probe.stdout.strip()))
-    total_dur = voice_dur  # no separate 3-second static outro
+    if not (MIN_SHORT_DURATION <= voice_dur <= MAX_SHORT_DURATION):
+        raise RuntimeError(
+            f"Duration Quality Gate: voiceover runtime must be 25–50 seconds; got {voice_dur:.2f}s. "
+            "Adjust the script length or narration pacing before rendering."
+        )
+    total_dur = voice_dur  # branded mark overlays the moving final shot
 
     sub_mov = build_subtitle_track(subs, voice_dur, work_dir)
     full_logo = load_clean_logo_image()
@@ -728,7 +735,8 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
     )
 
     concat_list = os.path.join(work_dir, "clips_concat.txt")
-    loops_needed = max(1, math.ceil(voice_dur / 2.2))
+    average_clip_duration = sum(float(x) for x in clip_durations) / len(clip_durations)
+    loops_needed = max(1, math.ceil(voice_dur / average_clip_duration))
     with open(concat_list, "w", encoding="utf-8") as f:
         for i in range(loops_needed):
             f.write(f"file '{escape_ff_path(clips[i % len(clips)])}'\n")
@@ -789,8 +797,8 @@ def validate_rendered_video(video_path: str) -> None:
     if video.get("r_frame_rate") != "30/1":
         raise RuntimeError(f"Render Quality Gate: expected 30 FPS, got {video.get('r_frame_rate')}.")
     duration = float(media.get("format", {}).get("duration", 0) or 0)
-    if duration < 12 or duration > 30:
-        raise RuntimeError(f"Render Quality Gate: duration must be 12–30 seconds; got {duration:.2f}s.")
+    if duration < MIN_SHORT_DURATION or duration > MAX_SHORT_DURATION:
+        raise RuntimeError(f"Render Quality Gate: duration must be 25–50 seconds; got {duration:.2f}s.")
 
     measured = subprocess.run(
         ["ffmpeg", "-hide_banner", "-i", video_path, "-vn", "-af", "volumedetect", "-f", "null", "-"],
@@ -936,7 +944,7 @@ def main():
             jpg_out = os.path.join(work_dir, f"thumb_row_{target_row}.jpg")
 
             vo_wav, sub_segs = generate_english_voiceover(script, work_dir)
-            clips = download_safe_animal_clips(keywords, work_dir, needed=8, script_context=f"{title} {script}")
+            clips = download_safe_animal_clips(keywords, work_dir, needed=12, script_context=f"{title} {script}")
             create_thumbnail(title, clips[0], jpg_out, work_dir)
             build_master_video(clips, vo_wav, sub_segs, jpg_out, mood, mp4_out, work_dir, story_seed=title + ' ' + script)
             validate_rendered_video(mp4_out)
