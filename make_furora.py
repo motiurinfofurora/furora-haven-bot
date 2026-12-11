@@ -25,7 +25,21 @@ GITHUB_REPO = os.environ.get("GITHUB_REPOSITORY", "motiurinfofurora/furora-haven
 SHEET_NAME = "Furora_Queue"
 LOGO_FILE_CANDIDATES = ("logo.webp", "logo.png", "logo.jpg")
 
-BGM_VOICE_VOLUME = 0.38  # audible but still below narration
+BGM_VOICE_VOLUME = 1.0  # BGM is normalized to a clear, narration-safe bed before mixing
+
+
+ANIMAL_SOUND_SEARCH_MAP = [
+    (("golden retriever", "puppy", "dog"), "dog barking"),
+    (("kitten", "cat"), "cat meowing"),
+    (("duckling", "duck"), "duck quacking"),
+    (("owl",), "owl hooting"),
+    (("bird",), "bird chirping"),
+    (("horse",), "horse neighing"),
+    (("rabbit", "bunny"), "rabbit squeaking"),
+    (("fox",), "fox vocalization"),
+    (("deer",), "deer call"),
+]
+OPENVERSE_AUDIO_API = "https://api.openverse.org/v1/audio/"
 
 VIDEO_WIDTH = 1080
 VIDEO_HEIGHT = 1920
@@ -356,6 +370,154 @@ def build_dynamic_bgm(total_dur: float, voice_dur: float, mood: str, work_dir: s
         wf.setframerate(sample_rate)
         wf.writeframes(pcm.tobytes())
     return out_bgm
+
+
+
+
+def download_open_licensed_animal_sounds(story_text: str, work_dir: str, max_sounds: int = 2) -> List[str]:
+    """
+    Fetch a small number of real animal vocalizations from Openverse.
+    Only CC0/Public Domain recordings are accepted, so no extra API key or
+    attribution workflow is required. Search/download failures are non-fatal:
+    the original music and narration pipeline must still complete.
+    """
+    story = (story_text or "").lower()
+    queries = []
+    for tokens, query in ANIMAL_SOUND_SEARCH_MAP:
+        if any(re.search(rf"\b{re.escape(token)}s?\b", story) for token in tokens):
+            if query not in queries:
+                queries.append(query)
+
+    sound_files = []
+    source_records = []
+    headers = {
+        "User-Agent": "FuroraHavenBot/1.0 (automated short-video audio sourcing)",
+        "Accept": "application/json"
+    }
+
+    for query in queries:
+        if len(sound_files) >= max_sounds:
+            break
+        try:
+            response = requests.get(
+                OPENVERSE_AUDIO_API,
+                params={
+                    "q": query,
+                    "license": "cc0,pdm",
+                    "license_type": "commercial",
+                    "category": "sound_effect",
+                    "length": "short",
+                    "page_size": 20,
+                    "mature": "false",
+                    "filter_dead": "true"
+                },
+                headers=headers,
+                timeout=18
+            )
+            response.raise_for_status()
+            results = response.json().get("results", [])
+            for item in results:
+                if len(sound_files) >= max_sounds:
+                    break
+                if str(item.get("license", "")).lower() not in ("cc0", "pdm"):
+                    continue
+                media_url = str(item.get("url") or "").strip()
+                if not media_url.startswith("https://"):
+                    continue
+                duration_ms = int(item.get("duration") or 0)
+                if duration_ms and not 350 <= duration_ms <= 12000:
+                    continue
+
+                raw_path = os.path.join(work_dir, f"animal_source_{len(sound_files)}.bin")
+                media = requests.get(
+                    media_url,
+                    headers={"User-Agent": headers["User-Agent"]},
+                    timeout=25,
+                    stream=True
+                )
+                media.raise_for_status()
+                total_bytes = 0
+                with open(raw_path, "wb") as handle:
+                    for chunk in media.iter_content(chunk_size=65536):
+                        if not chunk:
+                            continue
+                        total_bytes += len(chunk)
+                        if total_bytes > 12 * 1024 * 1024:
+                            raise RuntimeError("Animal sound file exceeds 12 MB safety limit.")
+                        handle.write(chunk)
+                if total_bytes < 1024:
+                    raise RuntimeError("Animal sound download was empty or incomplete.")
+
+                wav_path = os.path.join(work_dir, f"animal_sound_{len(sound_files)}.wav")
+                # Keep the real recording recognizable, remove sub-bass rumble,
+                # and soften its ending so it sits naturally inside the scene.
+                subprocess.run(
+                    [
+                        "ffmpeg", "-y", "-threads", "2", "-i", raw_path,
+                        "-t", "2.4",
+                        "-af", "highpass=f=100,lowpass=f=9500,loudnorm=I=-20:TP=-3:LRA=7,afade=t=in:st=0:d=0.04,afade=t=out:st=1.75:d=0.60",
+                        "-ar", "44100", "-ac", "2", wav_path
+                    ],
+                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                )
+                os.remove(raw_path)
+                if os.path.exists(wav_path) and os.path.getsize(wav_path) > 2048:
+                    sound_files.append(wav_path)
+                    source_records.append({
+                        "title": item.get("title", ""),
+                        "creator": item.get("creator", ""),
+                        "license": item.get("license", ""),
+                        "license_url": item.get("license_url", ""),
+                        "source_url": item.get("foreign_landing_url", ""),
+                        "query": query
+                    })
+                    break
+        except Exception as exc:
+            print(f"Animal sound lookup/download skipped for '{query}': {str(exc)[:240]}")
+            continue
+
+    if source_records:
+        with open(os.path.join(work_dir, "animal_audio_sources.json"), "w", encoding="utf-8") as handle:
+            json.dump(source_records, handle, ensure_ascii=False, indent=2)
+    if not sound_files:
+        print("No verified CC0/Public Domain animal vocalization was available; continuing with the original soundtrack.")
+    return sound_files
+
+
+def build_animal_sound_track(sound_files: List[str], total_dur: float, work_dir: str) -> str:
+    """Place a few restrained animal vocalizations at story beats; never fake speech."""
+    out_wav = os.path.join(work_dir, "animal_sound_track.wav")
+    if not sound_files:
+        subprocess.run(
+            ["ffmpeg", "-y", "-threads", "2", "-f", "lavfi", "-i",
+             "anullsrc=r=44100:cl=stereo", "-t", f"{total_dur:.2f}", out_wav],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+        return out_wav
+
+    inputs = []
+    filters = []
+    labels = []
+    # A first natural reaction and, when a second distinct recording exists,
+    # one later story beat. No repeated loop and no human-style animal dialogue.
+    for idx, sound_path in enumerate(sound_files[:2]):
+        inputs.extend(["-i", sound_path])
+        start = total_dur * (0.14 if idx == 0 else 0.64)
+        delay_ms = int(max(0.8, min(start, max(0.8, total_dur - 2.5))) * 1000)
+        label = f"animal{idx}"
+        filters.append(f"[{idx}:a]adelay={delay_ms}|{delay_ms},volume=0.88[{label}]")
+        labels.append(f"[{label}]")
+
+    filters.append(
+        f"{''.join(labels)}amix=inputs={len(labels)}:duration=longest:normalize=0,"
+        f"apad,atrim=duration={total_dur:.2f}[animal]"
+    )
+    subprocess.run(
+        ["ffmpeg", "-y", "-threads", "2", *inputs, "-filter_complex", ";".join(filters),
+         "-map", "[animal]", "-ar", "44100", "-ac", "2", out_wav],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    return out_wav
 
 
 def generate_character_dialogue(dialogue_text: str, total_dur: float, work_dir: str) -> str:
@@ -792,6 +954,8 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
         total_dur, voice_dur, mood, work_dir, story_seed=story_seed
     )
     dialogue_wav = generate_character_dialogue(character_dialogue, total_dur, work_dir)
+    animal_sound_files = download_open_licensed_animal_sounds(story_seed, work_dir, max_sounds=2)
+    animal_sound_wav = build_animal_sound_track(animal_sound_files, total_dur, work_dir)
 
     concat_list = os.path.join(work_dir, "clips_concat.txt")
     average_clip_duration = 2.75  # mean of the 2.4–3.2 second animal-shot presets
@@ -817,9 +981,10 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
         f"[v0][endlogo]overlay=0:0:enable='between(t,{outro_start:.2f},{total_dur:.2f})'[v1]",
         "[v1]null[v_out]",  # Keep story footage clean: no burned-in subtitles or UI.
         f"[1:a]apad,atrim=duration={total_dur:.2f}[voice]",
-        f"[4:a]volume={BGM_VOICE_VOLUME:.3f},afade=t=out:st={max(0.0,total_dur-0.8):.2f}:d=0.75[music]",
-        "[5:a]volume=0.95[character]",
-        "[voice][character][music]amix=inputs=3:duration=first:dropout_transition=0:weights='1.0 0.95 0.85',loudnorm=I=-14:TP=-1.5:LRA=11[a_out]"
+        f"[4:a]loudnorm=I=-25:TP=-10:LRA=7,volume={BGM_VOICE_VOLUME:.3f},afade=t=out:st={max(0.0,total_dur-0.8):.2f}:d=0.75[music]",
+        "[5:a]volume=0.65[character]",
+        "[6:a]volume=0.90[animal]",
+        "[voice][character][music][animal]amix=inputs=4:duration=first:dropout_transition=0:weights='1.0 0.65 0.90 0.95',loudnorm=I=-14:TP=-1.5:LRA=11[a_out]"
     ]
 
     subprocess.run(
@@ -831,6 +996,7 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
             "-loop", "1", "-t", f"{total_dur:.2f}", "-i", outro_png,
             "-i", bgm_wav,
             "-i", dialogue_wav,
+            "-i", animal_sound_wav,
             "-filter_complex", ";".join(filters),
             "-map", "[v_out]", "-map", "[a_out]",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
