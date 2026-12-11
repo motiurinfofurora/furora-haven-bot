@@ -312,12 +312,16 @@ def main():
     today_prefix = now_utc.strftime("%Y-%m-%d")
     rows = ws.get_all_values()
 
-    # Count only episodes that have completed all three configured platforms.
-    published_today = sum(
-        1 for r in rows[1:]
-        if get_val(r, hmap, "Status") == "PUBLISHED"
-        and get_val(r, hmap, "Daily Slot Used").startswith(today_prefix)
-    )
+    # Count unique episodes that started publishing today, not just fully completed
+    # episodes. In-progress episodes may finish their remaining platforms, but a new
+    # episode cannot start once the daily episode cap has been reached.
+    started_today_rows = set()
+    for i, existing in enumerate(rows[1:], start=2):
+        stamp = get_val(existing, hmap, "Last Platform Publish At (UTC)")
+        daily_stamp = get_val(existing, hmap, "Daily Slot Used")
+        if stamp.startswith(today_prefix) or daily_stamp.startswith(today_prefix):
+            started_today_rows.add(i)
+    started_today = len(started_today_rows)
 
     # A shared queue-wide cooldown prevents multiple approved episodes from publishing
     # back-to-back. FORCE_ROW/FORCE_PUBLISH intentionally bypasses this cooldown.
@@ -335,11 +339,12 @@ def main():
         is_forced = status == "FORCE_PUBLISH" or (FORCE_ROW and str(row_num) == FORCE_ROW)
 
         if not is_forced:
-            if published_today >= daily_limit:
-                print(f"Daily publish limit ({daily_limit}) reached; waiting for next UTC day.")
-                return
             if status not in {"APPROVED", "SCHEDULED"}:
                 continue
+            row_already_started_today = row_num in started_today_rows
+            if started_today >= daily_limit and not row_already_started_today:
+                print(f"Daily episode limit ({daily_limit}) reached; no new episode will start until next UTC day.")
+                return
             due = parse_utc(get_val(r, hmap, "Target Publish Slot (UTC)"))
             if due is None or now_utc < due:
                 continue
