@@ -352,9 +352,9 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     "Open in the middle of the most intriguing visible action. The first frame must show an animal doing something " +
     "unexpected, adorable, visually striking, or emotionally intriguing. No establishing shot, slow intro, logo, " +
     "brand name, title card, greeting, or explanatory setup. The hook must be truthful to the story payoff, not fake bait.\n\n" +
-    "STORY & RETENTION: Write narration that naturally supports a 34-50 second finished vertical video. " +
-    "Use enough concise narration for the story to be clear, but do not force a word count or add filler. " +
-    "Allow meaningful visual-only beats and pauses; the renderer checks actual voice duration and targets 34-50 seconds. " +
+    "STORY & RETENTION: Let the story decide the finished runtime; do NOT force every Short to the same length. " +
+    "A simple, visually clear premise should naturally fit roughly 20-30 seconds; a story needing more development, suspense, teamwork, a reveal, a visible flashback, or a richer emotional payoff may use roughly 30-40 seconds. " +
+    "The absolute finished-video limit is 18-50 seconds. Never design below 18 seconds or above 50 seconds. Use concise narration and meaningful visual-only action; no filler, repeated shots, unnecessary dialogue, or slow pauses just to reach a duration. Never cut off the story before its payoff to make it shorter. The renderer derives runtime from actual narration plus a brief visual payoff allowance, within 18-50 seconds. " +
     "Use a clear progression: immediate hook -> meaningful complication or goal -> escalating action -> "
     "clear satisfying payoff. Introduce a new meaningful visual beat about every 2-4 seconds. End on an image or " +
     "motion that can transition naturally back to the opening for a seamless loop. Avoid repetitive beats and filler.\n\n" +
