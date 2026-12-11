@@ -744,7 +744,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 12, s
     # Hook searches always run first. Generic puppy/kitten/rabbit fallbacks are
     # deliberately removed so one episode's opening is not repeatedly generic.
     dedup_kws = []
-    for k in hook_kws + story_kws + raw_kws:
+    for k in hook_kws + story_kws + raw_kws + ["cute puppy", "cute kitten", "cute rabbit"]:
         if k and k not in dedup_kws:
             dedup_kws.append(k)
     if not dedup_kws:
