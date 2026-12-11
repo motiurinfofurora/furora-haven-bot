@@ -766,19 +766,22 @@ def create_thumbnail(title: str, first_clip: str, out_jpg: str, work_dir: str):
 
 
 def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb_jpg: str,
-                       mood: str, out_mp4: str, work_dir: str, story_seed: str = ""):
+                       mood: str, out_mp4: str, work_dir: str, story_seed: str = "",
+                       character_dialogue: str = ""):
     probe = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration",
          "-of", "default=noprint_wrappers=1:nokey=1", voice_wav],
         capture_output=True, text=True, check=True
     )
     voice_dur = max(1.0, float(probe.stdout.strip()))
-    if not (MIN_SHORT_DURATION <= voice_dur <= MAX_SHORT_DURATION):
+    if voice_dur > MAX_SHORT_DURATION:
         raise RuntimeError(
-            f"Duration Quality Gate: voiceover runtime must be 25–50 seconds; got {voice_dur:.2f}s. "
-            "Adjust the script length or narration pacing before rendering."
+            f"Duration Quality Gate: narration alone is {voice_dur:.2f}s; keep it under 50 seconds. "
+            "Use character action, short dialogue, and visual-only beats instead of lengthening narration."
         )
-    total_dur = voice_dur  # branded mark overlays the moving final shot
+    # Visual action and character moments complete the story; narration need not
+    # fill the runtime. Aim for 34–42 seconds while respecting the 50s ceiling.
+    total_dur = min(MAX_SHORT_DURATION, max(34.0, voice_dur + 8.0))
 
     sub_mov = build_subtitle_track(subs, voice_dur, work_dir)
     full_logo = load_clean_logo_image()
@@ -787,10 +790,11 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
     bgm_wav = build_dynamic_bgm(
         total_dur, voice_dur, mood, work_dir, story_seed=story_seed
     )
+    dialogue_wav = generate_character_dialogue(character_dialogue, total_dur, work_dir)
 
     concat_list = os.path.join(work_dir, "clips_concat.txt")
     average_clip_duration = 2.75  # mean of the 2.4–3.2 second animal-shot presets
-    loops_needed = max(1, math.ceil(voice_dur / average_clip_duration))
+    loops_needed = max(1, math.ceil(total_dur / average_clip_duration))
     with open(concat_list, "w", encoding="utf-8") as f:
         for i in range(loops_needed):
             f.write(f"file '{escape_ff_path(clips[i % len(clips)])}'\n")
@@ -800,7 +804,7 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
         [
             "ffmpeg", "-y", "-threads", "2", "-f", "concat", "-safe", "0", "-i", concat_list,
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
-            "-r", str(FPS), "-t", f"{voice_dur:.2f}", stitched_mp4
+            "-r", str(FPS), "-t", f"{total_dur:.2f}", stitched_mp4
         ],
         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
     )
@@ -813,7 +817,8 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
         "[v1]null[v_out]",  # Keep story footage clean: no burned-in subtitles or UI.
         "[1:a]apad=pad_dur=0.15[voice]",
         f"[4:a]volume={BGM_VOICE_VOLUME:.3f},afade=t=out:st={max(0.0,total_dur-0.8):.2f}:d=0.75[music]",
-        "[voice][music]amix=inputs=2:duration=first:dropout_transition=0:weights='1.0 0.75',loudnorm=I=-14:TP=-1.5:LRA=11[a_out]"
+        "[5:a]volume=0.95[character]",
+        "[voice][character][music]amix=inputs=3:duration=first:dropout_transition=0:weights='1.0 0.95 0.85',loudnorm=I=-14:TP=-1.5:LRA=11[a_out]"
     ]
 
     subprocess.run(
@@ -824,6 +829,7 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
             "-i", sub_mov,
             "-loop", "1", "-t", f"{total_dur:.2f}", "-i", outro_png,
             "-i", bgm_wav,
+            "-i", dialogue_wav,
             "-filter_complex", ";".join(filters),
             "-map", "[v_out]", "-map", "[a_out]",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
@@ -989,6 +995,7 @@ def main():
         raw_script = cell_val("Voiceover Script")
         raw_kw = cell_val("Pixabay Keywords", "cute puppy playing")
         mood = cell_val("Content Mood", "emotional_bond") or "emotional_bond"
+        character_dialogue = cell_val("Character Dialogue", "")
 
         title, script, keywords = enforce_content_safety(raw_title, raw_script, raw_kw)
         validate_story_quality(title, script, keywords)
@@ -1000,7 +1007,10 @@ def main():
             vo_wav, sub_segs = generate_english_voiceover(script, work_dir)
             clips = download_safe_animal_clips(keywords, work_dir, needed=12, script_context=f"{title} {script}")
             create_thumbnail(title, clips[0], jpg_out, work_dir)
-            build_master_video(clips, vo_wav, sub_segs, jpg_out, mood, mp4_out, work_dir, story_seed=title + ' ' + script)
+            build_master_video(
+                clips, vo_wav, sub_segs, jpg_out, mood, mp4_out, work_dir,
+                story_seed=title + " " + script, character_dialogue=character_dialogue
+            )
             validate_rendered_video(mp4_out)
 
             rel_id, rel_url = upload_release(mp4_out, jpg_out, target_row, title)
