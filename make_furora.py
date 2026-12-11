@@ -25,7 +25,7 @@ GITHUB_REPO = os.environ.get("GITHUB_REPOSITORY", "motiurinfofurora/furora-haven
 SHEET_NAME = "Furora_Queue"
 LOGO_FILE_CANDIDATES = ("logo.webp", "logo.png", "logo.jpg")
 
-BGM_VOICE_VOLUME = 0.18
+BGM_VOICE_VOLUME = 0.38  # audible but still below narration
 
 VIDEO_WIDTH = 1080
 VIDEO_HEIGHT = 1920
@@ -121,8 +121,10 @@ def enforce_content_safety(title: str, script: str, keywords: str) -> Tuple[str,
 def validate_story_quality(title: str, script: str, keywords: str) -> None:
     """Preflight the story brief before rendering; not a virality guarantee."""
     words = re.findall(r"\b[\w']+\b", script)
-    if len(words) < 60 or len(words) > 115:
-        raise ValueError(f"Quality Gate: voiceover must be 60–115 words for a 25–50 second Short; got {len(words)}.")
+    if len(words) > 125:
+        raise ValueError(f"Quality Gate: narration is too long ({len(words)} words); keep it concise and let character action, dialogue, and visual beats carry the story.")
+    if len(words) < 18:
+        raise ValueError(f"Quality Gate: narration is too short to establish a story ({len(words)} words); add a clear hook, development, and payoff. Final video duration is independent of narration length.")
     sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", script) if s.strip()]
     if not sentences:
         raise ValueError("Quality Gate: missing opening hook.")
