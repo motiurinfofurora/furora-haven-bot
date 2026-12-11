@@ -737,21 +737,21 @@ def extract_hook_visual_queries(script_context: str, keywords: str) -> List[str]
 
 def extract_story_beat_queries(script_context: str, keywords: str) -> List[str]:
     """Build animal-specific visual searches from the story's later sentences."""
-    sentences = [x.strip() for x in re.split(r"(?<=[.!?])\\s+", script_context or "") if x.strip()]
+    sentences = [x.strip() for x in re.split(r"(?<=[.!?])\s+", script_context or "") if x.strip()]
     animals = extract_story_animal_keywords(script_context, keywords)
     animal = animals[0] if animals else "cute animal"
     patterns = [
-        (r"\\b(jump|jumping|leap|leaping|hop|hopping)\\b", "jumping"),
-        (r"\\b(run|running|dash|dashing|chase|chasing)\\b", "running"),
-        (r"\\b(splash|splashing|swim|swimming|puddle)\\b", "splashing in water"),
-        (r"\\b(carry|carrying|deliver|delivering|fetch|fetching)\\b", "carrying an object"),
-        (r"\\b(spin|spinning|twirl|twirling|dance|dancing)\\b", "spinning"),
-        (r"\\b(slide|sliding|roll|rolling)\\b", "sliding and rolling"),
-        (r"\\b(peek|peeking|hide|hiding|emerge|emerging)\\b", "peeking out"),
-        (r"\\b(nudge|nudging|paw|pawing|push|pushing|tap|tapping)\\b", "pawing and nudging"),
-        (r"\\b(catch|catching|toss|tossing)\\b", "catching an object"),
-        (r"\\b(flap|flapping|flutter|fluttering|fly|flying)\\b", "flapping wings"),
-        (r"\\b(cuddle|cuddling|snuggle|snuggling|rest|resting|sleep|sleeping)\\b", "cuddling together"),
+        (r"\b(jump|jumping|leap|leaping|hop|hopping)\b", "jumping"),
+        (r"\b(run|running|dash|dashing|chase|chasing)\b", "running"),
+        (r"\b(splash|splashing|swim|swimming|puddle)\b", "splashing in water"),
+        (r"\b(carry|carrying|deliver|delivering|fetch|fetching)\b", "carrying an object"),
+        (r"\b(spin|spinning|twirl|twirling|dance|dancing)\b", "spinning"),
+        (r"\b(slide|sliding|roll|rolling)\b", "sliding and rolling"),
+        (r"\b(peek|peeking|hide|hiding|emerge|emerging)\b", "peeking out"),
+        (r"\b(nudge|nudging|paw|pawing|push|pushing|tap|tapping)\b", "pawing and nudging"),
+        (r"\b(catch|catching|toss|tossing)\b", "catching an object"),
+        (r"\b(flap|flapping|flutter|fluttering|fly|flying)\b", "flapping wings"),
+        (r"\b(cuddle|cuddling|snuggle|snuggling|rest|resting|sleep|sleeping)\b", "cuddling together"),
     ]
     queries = []
     for sentence in sentences[1:]:
