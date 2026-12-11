@@ -865,14 +865,24 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 12, s
                         f.write(data)
                     del data
 
+                    # A restrained, consistent finish: natural color, gentle
+                    # highlight/contrast shaping, subtle vignette and light detail
+                    # recovery. Avoid heavy saturation or artificial-looking effects.
+                    finish = "vignette=PI/5.8:eval=frame,unsharp=5:5:0.22:5:5:0.0"
                     if len(downloaded) == 0:
-                        # Keep the established cinematic look, but vary the
-                        # opening camera movement between episodes.
+                        # The hook stays immediate (no fade-in); vary only the
+                        # camera movement while keeping the grade consistent.
                         mot = random.choice(motion_presets)
-                        vf_chain = f"{mot},eq=contrast=1.10:saturation=1.16:brightness=0.02"
+                        vf_chain = (
+                            f"{mot},eq=contrast=1.08:saturation=1.10:"
+                            f"brightness=0.008:gamma=1.015,{finish}"
+                        )
                     else:
                         mot = motion_presets[1 + ((len(downloaded) - 1) % (len(motion_presets) - 1))]
-                        vf_chain = f"{mot},eq=contrast=1.06:saturation=1.10:brightness=0.015"
+                        vf_chain = (
+                            f"{mot},eq=contrast=1.05:saturation=1.07:"
+                            f"brightness=0.004:gamma=1.01,{finish}"
+                        )
 
                     seg_dur = clip_durations[len(downloaded) % len(clip_durations)]
 
@@ -1059,8 +1069,10 @@ def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) ->
     """Assemble a continuous visual timeline with restrained professional transitions."""
     if not clips:
         raise RuntimeError("Visual Edit Quality Gate: no source clips were supplied.")
-    transition_dur = 0.26
-    transition_types = ("fade", "smoothleft", "wipeleft", "fade")
+    # Keep transitions short and restrained so they support continuity
+    # instead of making the edit feel like a template slideshow.
+    transition_dur = 0.22
+    transition_types = ("fade", "smoothleft", "fade", "wipeleft")
     durations = []
     for clip in clips:
         probe = subprocess.run(
@@ -1095,7 +1107,13 @@ def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) ->
     inputs, filters = [], []
     for i, idx in enumerate(sequence):
         inputs.extend(["-i", clips[idx]])
-        filters.append(f"[{i}:v]settb=AVTB,setpts=PTS-STARTPTS,fps={FPS},format=yuv420p[v{i}]")
+        # Normalize every input before xfade. Matching dimensions, pixel
+        # aspect, frame rate and time base avoids common xfade failures.
+        filters.append(
+            f"[{i}:v]scale={VIDEO_WIDTH}:{VIDEO_HEIGHT}:force_original_aspect_ratio=increase,"
+            f"crop={VIDEO_WIDTH}:{VIDEO_HEIGHT},setsar=1,settb=AVTB,"
+            f"setpts=PTS-STARTPTS,fps={FPS},format=yuv420p[v{i}]"
+        )
 
     previous = "v0"
     accumulated = durations[sequence[0]]
