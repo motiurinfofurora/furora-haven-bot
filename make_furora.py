@@ -116,6 +116,28 @@ def enforce_content_safety(title: str, script: str, keywords: str) -> Tuple[str,
     return clean_title, clean_script, clean_keywords
 
 
+def validate_story_quality(title: str, script: str, keywords: str) -> None:
+    """Preflight the story brief before rendering; not a virality guarantee."""
+    words = re.findall(r"\b[\w']+\b", script)
+    if len(words) < 35 or len(words) > 68:
+        raise ValueError(f"Quality Gate: voiceover must be 35–68 words; got {len(words)}.")
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", script) if s.strip()]
+    if not sentences:
+        raise ValueError("Quality Gate: missing opening hook.")
+    hook_words = re.findall(r"\b[\w']+\b", sentences[0])
+    if len(hook_words) > 12:
+        raise ValueError("Quality Gate: opening hook must be immediate (max 12 words).")
+    weak_openers = ("once upon a time", "there was", "one day", "in a quiet", "meet ", "this is", "today we", "imagine a")
+    if sentences[0].lower().startswith(weak_openers):
+        raise ValueError("Quality Gate: begin with visible action, surprise, or a compelling question.")
+    if len(sentences) < 3:
+        raise ValueError("Quality Gate: story needs hook, development, and payoff.")
+    if len(title.strip()) < 8:
+        raise ValueError("Quality Gate: title is too vague.")
+    if len([k for k in keywords.split(",") if k.strip()]) < 2:
+        raise ValueError("Quality Gate: add at least two episode-specific visual keywords.")
+
+
 def split_clauses_english(script: str) -> List[Dict]:
     sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", script) if s.strip()]
     if not sentences:
@@ -470,6 +492,13 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
                         continue
                     if not any(re.search(rf"\b{re.escape(a)}\b", tags) for a in REQUIRED_ANIMAL_TAGS):
                         continue
+                    # Keep search results aligned with animals actually in this episode.
+                    expected_phrases = extract_story_animal_keywords(script_context, "")
+                    expected_tokens = {token for phrase in expected_phrases for token in phrase.lower().split()
+                                       if token not in {"cute", "friendly"}}
+                    if expected_tokens and not any(re.search(rf"\b{re.escape(token)}\b", tags)
+                                                   for token in expected_tokens):
+                        continue
 
                     vids = h.get("videos", {})
                     vinfo = vids.get("medium") or vids.get("small")
@@ -510,25 +539,12 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
             except Exception:
                 continue
 
-    while len(downloaded) < 2:
-        idx = len(downloaded)
-        card_png = os.path.join(work_dir, f"fallback_card_{idx}.png")
-        card_mp4 = os.path.join(work_dir, f"clip_{idx}.mp4")
-        img = Image.new("RGB", (VIDEO_WIDTH, VIDEO_HEIGHT), (16, 32, 56))
-        # Neutral fallback visual only: never place the brand name inside the story.
-        draw = ImageDraw.Draw(img)
-        draw.ellipse((250, 520, 830, 1100), fill=(28, 58, 88), outline=(245, 185, 55), width=8)
-        draw.ellipse((390, 660, 690, 960), fill=(244, 190, 75))
-        img.save(card_png, "PNG")
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-threads", "2", "-loop", "1", "-t", "2.6", "-i", card_png,
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-r", str(FPS), card_mp4
-            ],
-            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    # Never replace missing animal footage with generic placeholder graphics.
+    if len(downloaded) < 4:
+        raise RuntimeError(
+            f"Visual Quality Gate: only {len(downloaded)} relevant animal clips found; "
+            "need at least 4 real clips. Review Pixabay keywords/API availability and retry."
         )
-        os.remove(card_png)
-        downloaded.append(card_mp4)
 
     return downloaded
 
@@ -725,7 +741,7 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
         "[0:v]format=yuv420p[v0]",
         f"[3:v]format=rgba,fade=t=in:st={outro_start:.2f}:d=0.30:alpha=1[endlogo]",
         f"[v0][endlogo]overlay=0:0:enable='between(t,{outro_start:.2f},{total_dur:.2f})'[v1]",
-        "[v1][2:v]overlay=0:0:shortest=1[v_out]",
+        "[v1]null[v_out]",  # Keep story footage clean: no burned-in subtitles or UI.
         "[1:a]apad=pad_dur=0.15[voice]",
         f"[4:a]volume={BGM_VOICE_VOLUME:.3f},afade=t=out:st={max(0.0,total_dur-0.8):.2f}:d=0.75[music]",
         "[voice][music]amix=inputs=2:duration=first:dropout_transition=0:weights='1.0 0.75',loudnorm=I=-14:TP=-1.5:LRA=11[a_out]"
@@ -871,6 +887,7 @@ def main():
         mood = cell_val("Content Mood", "emotional_bond") or "emotional_bond"
 
         title, script, keywords = enforce_content_safety(raw_title, raw_script, raw_kw)
+        validate_story_quality(title, script, keywords)
 
         with tempfile.TemporaryDirectory() as work_dir:
             mp4_out = os.path.join(work_dir, f"furora_row_{target_row}.mp4")
