@@ -194,7 +194,7 @@ function getSettingsMap_() {
     daily_publish_limit: FURORA_CONFIG.DEFAULT_DAILY_LIMIT,
     max_daily_cap: FURORA_CONFIG.MAX_DAILY_CAP,
     auto_generate_daily: "ON",
-    auto_publish_mode: "ON",
+    auto_publish_mode: "OFF",
     stagger_minutes: FURORA_CONFIG.DEFAULT_STAGGER_MINUTES,
     preferred_mood: "heartwarming",
     brand_mood: "heartwarming",
@@ -382,12 +382,13 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     "HOOK (MANDATORY FIRST 1-2 SECONDS):\n" +
     "Open in the middle of the most intriguing visible action. The first frame must show an animal doing something " +
     "unexpected, adorable, visually striking, or emotionally intriguing. The FIRST spoken sentence must describe that visible action immediately, " +
-    "using a concrete present-tense or vivid action verb. Never begin narration with framing phrases such as Once upon a time, There was, One day, " +
-    "In a quiet, Meet, This is, Today we, or Imagine. Do not introduce the animal or setting before the action begins. " +
+    "using a concrete present-tense action verb and a subject performing a visible action. It must sound like the camera has already caught the animal in motion, not like an introduction. " +
+    "Never begin with a character introduction or phrases such as Meet [name], This is [name], Here is [name], Introducing [name], Once upon a time, There was, One day, In a quiet, Today we, Imagine, Welcome, or Let me tell you. " +
+    "Do not introduce the animal, narrator, channel, or setting before the action begins. " +
     "No establishing shot, slow intro, logo, brand name, title card, greeting, or explanatory setup. The hook must be truthful to the story payoff, not fake bait.\n\n" +
     "STORY & RETENTION: Let the story decide the finished runtime; do NOT force every Short to the same length. " +
     "A simple, visually clear premise should naturally fit roughly 20-30 seconds; a story needing more development, suspense, teamwork, a reveal, a visible flashback, or a richer emotional payoff may use roughly 30-40 seconds. " +
-    "The absolute finished-video limit is 18-50 seconds. Never design below 18 seconds or above 50 seconds. Use concise narration and meaningful visual-only action; no filler, repeated shots, unnecessary dialogue, or slow pauses just to reach a duration. Never cut off the story before its payoff to make it shorter. The renderer derives runtime from actual narration plus a brief visual payoff allowance, within 18-50 seconds. " +
+    "The absolute finished-video limit is 25-50 seconds. Never design below 25 seconds or above 50 seconds. Use concise narration and meaningful visual-only action; no filler, repeated shots, unnecessary dialogue, or slow pauses just to reach a duration. Never cut off the story before its payoff to make it shorter. The renderer derives runtime from actual narration plus a brief visual payoff allowance, within 25-50 seconds. " +
     "Use a clear progression: immediate hook -> meaningful complication or goal -> escalating action -> "
     "clear satisfying payoff. Introduce a new meaningful visual beat about every 2-4 seconds. End on an image or " +
     "motion that can transition naturally back to the opening for a seamless loop. Avoid repetitive beats and filler.\n\n" +
@@ -586,16 +587,16 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
   // A non-empty narration can still violate the action-first hook requirement.
   // Give Gemini one focused repair attempt before the story is saved to the queue.
   const hasWeakOpening = text => {
-    const first = String(text || "").trim().split(/(?<=[.!?])\\s+/)[0].toLowerCase();
-    return /^(once upon a time|there was|one day|in a quiet|meet\\s|this is|today we|imagine a)\\b/.test(first);
+    const first = String(text || "").trim().split(/(?<=[.!?])\s+/)[0].toLowerCase();
+    return /^(once upon a time|there was|there were|one day|in a quiet|meet\s|this is|here is|here's|introducing|welcome|let me tell you|imagine a|today we|our story begins)\b/.test(first);
   };
   if (hasWeakOpening(script) && successfulUrl) {
     const repairPayload = JSON.parse(JSON.stringify(payload));
     repairPayload.contents[0].parts[0].text =
-      prompt + "\\n\\nCRITICAL HOOK REPAIR: Your previous narration began with a weak introductory phrase. " +
+      prompt + "\n\nCRITICAL HOOK REPAIR: Your previous narration began with a weak introductory phrase. " +
       "Rewrite the COMPLETE story so its FIRST spoken sentence opens in the middle of a concrete, visible animal action. " +
-      "Do not use Once upon a time, There was, One day, In a quiet, Meet, This is, Today we, or Imagine. " +
-      "Keep the same core premise, characters, continuity, emotional payoff, and truthful events. Return the complete valid JSON object.";
+      "Do not use Once upon a time, There was, One day, In a quiet, Meet, This is, Here is, Introducing, Today we, or Imagine. " +
+      "The first sentence must show an animal actively doing something observable. Keep the same core premise, characters, continuity, emotional payoff, and truthful events. Return the complete valid JSON object.";
     const repairResp = UrlFetchApp.fetch(successfulUrl, {
       method: "post",
       contentType: "application/json",
@@ -624,6 +625,12 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
         "; HTTP " + repairResp.getResponseCode() + ": " + repairResp.getContentText().substring(0, 350)
       );
     }
+  }
+
+  // Fail closed: no weak or unverified narration is ever allowed into the Queue.
+  if (hasWeakOpening(script)) {
+    throw new Error("Story Hook Gate: narration still begins with an introductory/weak opening after repair. First sentence: " +
+      String(script).trim().split(/(?<=[.!?])\s+/)[0].substring(0, 180));
   }
 
   const prompts = Array.isArray(parsed.action_prompts)
