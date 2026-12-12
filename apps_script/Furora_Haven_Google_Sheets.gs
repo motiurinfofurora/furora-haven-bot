@@ -699,7 +699,7 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
   const hasValidPixabayKeywordShape_ = list =>
     Array.isArray(list) && list.length === 3 && list.every(k => {
       const value = String(k || "").trim();
-      const count = value.split(/\\s+/).filter(Boolean).length;
+      const count = value.split(/\s+/).filter(Boolean).length;
       return count >= 2 && count <= 3;
     });
 
@@ -809,7 +809,7 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
       );
     }
   }
-  const spokenWordCount = script.split(/\\s+/).filter(Boolean).length;
+  const spokenWordCount = script.split(/\s+/).filter(Boolean).length;
   if (spokenWordCount < 30 || spokenWordCount > 48) {
     throw new Error("Narration length gate: expected 30-48 words for a 20-24 second Short; received " + spokenWordCount + ". No story was queued.");
   }
