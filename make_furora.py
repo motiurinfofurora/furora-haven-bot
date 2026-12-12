@@ -137,29 +137,47 @@ def enforce_content_safety(title: str, script: str, keywords: str) -> Tuple[str,
     return clean_title, clean_script, clean_keywords
 
 
+def _story_narrative_beats(script: str) -> List[str]:
+    """Split narration into readable beats without requiring three full-stop sentences."""
+    sentence_parts = [
+        part.strip(" \\t,;:-—")
+        for part in re.split(r"(?<=[.!?])\\s+|[;:—]+|,\\s+(?=(?:then|but|while|as|until|and)\\b)", script, flags=re.IGNORECASE)
+        if part.strip(" \\t,;:-—")
+    ]
+    # Ignore fragments too short to carry a meaningful visual beat.
+    return [part for part in sentence_parts if len(re.findall(r"\\b[\\w']+\\b", part)) >= 4]
+
+
 def validate_story_quality(title: str, script: str, keywords: str) -> None:
-    """Preflight the story brief before rendering; not a virality guarantee."""
-    words = re.findall(r"\b[\w']+\b", script)
-    # No fixed word-count target: the final runtime is carried by visual beats,
-    # character reactions, optional dialogue, and the soundtrack. Actual TTS
-    # runtime is checked later to prevent narration from exceeding 50 seconds.
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", script) if s.strip()]
+    """Preflight the story brief; structural checks are not a virality guarantee."""
+    words = re.findall(r"\\b[\\w']+\\b", script)
+    if not script.strip():
+        raise ValueError("Quality Gate: missing opening hook.")
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\\s+", script) if s.strip()]
     if not sentences:
         raise ValueError("Quality Gate: missing opening hook.")
-    # The first 12 spoken words form the immediate hook beat. Longer first
-    # sentences are split into a hook and continuation by split_clauses_english.
-    hook_words = re.findall(r"\b[\w']+\b", sentences[0])
-    if not hook_words:
-        raise ValueError("Quality Gate: opening hook is empty.")
+    first_sentence = sentences[0]
+    hook_words = re.findall(r"\\b[\\w']+\\b", first_sentence)
+    if len(hook_words) < 4:
+        raise ValueError("Quality Gate: opening hook must describe a clear visible animal action.")
     weak_openers = ("once upon a time", "there was", "one day", "in a quiet", "meet ", "this is", "today we", "imagine a")
-    if sentences[0].lower().startswith(weak_openers):
+    if first_sentence.lower().startswith(weak_openers):
         raise ValueError("Quality Gate: begin with visible action, surprise, or a compelling question.")
-    if len(sentences) < 3:
-        raise ValueError("Quality Gate: story needs hook, development, and payoff.")
+    if len(words) < 30 or len(words) > 48:
+        raise ValueError(f"Quality Gate: narration must contain 30-48 words; got {len(words)}.")
+    beats = _story_narrative_beats(script)
+    if len(beats) < 3:
+        raise ValueError(
+            "Quality Gate: story needs at least 3 readable narrative beats "
+            "(hook, development, payoff); use clear sentence or clause breaks."
+        )
     if len(title.strip()) < 8:
         raise ValueError("Quality Gate: title is too vague.")
-    if len([k for k in keywords.split(",") if k.strip()]) < 2:
-        raise ValueError("Quality Gate: add at least two episode-specific visual keywords.")
+    keyword_list = [k.strip() for k in keywords.split(",") if k.strip()]
+    if len(keyword_list) != 3:
+        raise ValueError("Quality Gate: exactly three episode-specific visual keywords are required.")
+    if len(set(k.lower() for k in keyword_list)) != 3:
+        raise ValueError("Quality Gate: visual keywords must be distinct.")
 
 
 def split_clauses_english(script: str) -> List[Dict]:
