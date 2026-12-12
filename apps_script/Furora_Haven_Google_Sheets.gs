@@ -696,11 +696,118 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
   if (prompts.length !== 3) {
     throw new Error("Story structure gate: Gemini must return exactly 3 connected scene prompts; received " + prompts.length + ". No story was queued.");
   }
-  if (keywords.length !== 3 || keywords.some(k => {
-    const count = k.split(/\\s+/).filter(Boolean).length;
-    return count < 2 || count > 3;
-  })) {
-    throw new Error("Pixabay keyword gate: Gemini must return exactly 3 concrete 2-3 word keywords. No generic fallback footage will be used.");
+  const hasValidPixabayKeywordShape_ = list =>
+    Array.isArray(list) && list.length === 3 && list.every(k => {
+      const value = String(k || "").trim();
+      const count = value.split(/\\s+/).filter(Boolean).length;
+      return count >= 2 && count <= 3;
+    });
+
+  // Repair malformed Pixabay keywords before failing the story. This is deliberately
+  // limited to the keyword field: story, narration, scenes, originality and safety
+  // decisions are not rewritten or bypassed by this recovery path.
+  if (!hasValidPixabayKeywordShape_(keywords)) {
+    const keywordRepairErrors = [];
+    const repairModelOrder = [];
+    [successfulModel].concat(models).forEach(name => {
+      if (name && repairModelOrder.indexOf(name) === -1) repairModelOrder.push(name);
+    });
+    let repairedKeywords = null;
+
+    const keywordRepairSchema = {
+      type: "OBJECT",
+      properties: {
+        keywords: { type: "ARRAY", items: { type: "STRING" } }
+      },
+      required: ["keywords"]
+    };
+
+    for (let ri = 0; ri < repairModelOrder.length && !repairedKeywords; ri++) {
+      const repairModel = repairModelOrder[ri];
+      const repairUrl =
+        "https://generativelanguage.googleapis.com/v1beta/models/" +
+        encodeURIComponent(repairModel) +
+        ":generateContent?key=" +
+        encodeURIComponent(apiKey);
+
+      const repairPrompt =
+        "Repair ONLY the Pixabay search keywords for this already-approved story. " +
+        "Return JSON with exactly one key, keywords, containing exactly THREE distinct, concrete, searchable English phrases. " +
+        "Each phrase MUST contain exactly 2 or 3 words and combine the exact animal species with a visible, realistic action from the supplied story. " +
+        "Do not use generic terms, emotions, scenery, or broad phrases such as cute animals, happy moment, beautiful nature, animal friendship. " +
+        "Examples of valid format: puppy playing; kitten chasing butterfly; rabbit hopping grass. " +
+        "Do not change or critique the story. Do not add explanations or markdown.\\n\\n" +
+        "Story topic: " + String(parsed.story_topic || topicOrIdea || "") + "\\n" +
+        "Title: " + String(parsed.shorts_title || "") + "\\n" +
+        "Narration: " + script + "\\n" +
+        "Scene prompts: " + prompts.join(" | ") + "\\n" +
+        "Previous invalid keywords: " + JSON.stringify(keywords);
+
+      const repairPayload = {
+        contents: [{ parts: [{ text: repairPrompt }] }],
+        generationConfig: {
+          responseMimeType: "application/json",
+          responseSchema: keywordRepairSchema,
+          temperature: 0.2,
+          maxOutputTokens: 512
+        }
+      };
+
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const repairResp = UrlFetchApp.fetch(repairUrl, {
+            method: "post",
+            contentType: "application/json",
+            payload: JSON.stringify(repairPayload),
+            muteHttpExceptions: true
+          });
+          const repairCode = repairResp.getResponseCode();
+          const repairBody = repairResp.getContentText();
+          if (repairCode !== 200) {
+            keywordRepairErrors.push(repairModel + " HTTP " + repairCode + ": " + repairBody.substring(0, 250));
+            if (repairCode === 429 || repairCode === 503 || repairCode >= 500) {
+              if (attempt === 0) Utilities.sleep(1500);
+              else break;
+            } else {
+              break;
+            }
+            continue;
+          }
+
+          const repairData = JSON.parse(repairBody);
+          const repairText = repairData.candidates && repairData.candidates[0] &&
+            repairData.candidates[0].content && repairData.candidates[0].content.parts
+            ? repairData.candidates[0].content.parts.map(p => p.text || "").join("").replace(/\`\`\`json/gi, "").replace(/\`\`\`/g, "").trim()
+            : "";
+          const repairJson = repairText ? JSON.parse(repairText) : {};
+          const candidateKeywords = Array.isArray(repairJson.keywords)
+            ? repairJson.keywords.map(k => String(k || "").trim()).filter(Boolean)
+            : [];
+
+          if (hasValidPixabayKeywordShape_(candidateKeywords)) {
+            repairedKeywords = candidateKeywords;
+            successfulModel = repairModel;
+            break;
+          }
+          keywordRepairErrors.push(repairModel + " returned invalid keyword shape: " + JSON.stringify(candidateKeywords).substring(0, 250));
+          break;
+        } catch (repairError) {
+          keywordRepairErrors.push(repairModel + " repair error: " + String(repairError && repairError.message ? repairError.message : repairError).substring(0, 250));
+          break;
+        }
+      }
+    }
+
+    if (repairedKeywords) {
+      keywords = repairedKeywords;
+      Logger.log("Pixabay keywords automatically repaired using " + successfulModel + ".");
+    } else {
+      throw new Error(
+        "Pixabay keyword gate: automatic repair failed. Gemini must return exactly 3 concrete 2-3 word keywords. " +
+        "No generic fallback footage will be used. Repair attempts: " +
+        keywordRepairErrors.join(" | ").substring(0, 1000)
+      );
+    }
   }
   const spokenWordCount = script.split(/\\s+/).filter(Boolean).length;
   if (spokenWordCount < 30 || spokenWordCount > 48) {
