@@ -374,7 +374,7 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     "farm, woodland trail, beach, neighborhood, lake, garden, or home), but vary settings and never force stereotypes, " +
     "regional clichés, holidays, slang, or references. Aim for share-worthy feelings such as 'I didn't expect that', " +
     "'that is so sweet', joyful surprise, admiration, relief, or gentle laughter. Do not mention trends, virality, " +
-    "or popularity inside the story; do not imitate a current viral clip.\n\n"
+    "or popularity inside the story; do not imitate a current viral clip.\n\n" +
     "BRAND MOOD (NON-NEGOTIABLE):\n" +
     "The primary content_mood MUST ALWAYS be exactly heartwarming. Furora Haven is a heartwarming animal-story channel for viewers in the United States. Every story must leave a warm feeling through kindness, friendship, affection, loyalty, joy, tenderness, family bonds, or gentle relief. Never set content_mood to entertaining, emotional_bond, curious_surprise, or any other value.\n" +
     "CREATIVE STYLE (VARIETY WITHOUT CHANGING BRAND MOOD):\n" +
@@ -386,9 +386,8 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     "Never begin with a character introduction or phrases such as Meet [name], This is [name], Here is [name], Introducing [name], Once upon a time, There was, One day, In a quiet, Today we, Imagine, Welcome, or Let me tell you. " +
     "Do not introduce the animal, narrator, channel, or setting before the action begins. " +
     "No establishing shot, slow intro, logo, brand name, title card, greeting, or explanatory setup. The hook must be truthful to the story payoff, not fake bait.\n\n" +
-    "STORY & RETENTION: Let the story decide the finished runtime; do NOT force every Short to the same length. " +
-    "A simple, visually clear premise should naturally fit roughly 20-30 seconds; a story needing more development, suspense, teamwork, a reveal, a visible flashback, or a richer emotional payoff may use roughly 30-40 seconds. " +
-    "The absolute finished-video limit is 25-50 seconds. Never design below 25 seconds or above 50 seconds. Use concise narration and meaningful visual-only action; no filler, repeated shots, unnecessary dialogue, or slow pauses just to reach a duration. Never cut off the story before its payoff to make it shorter. The renderer derives runtime from actual narration plus a brief visual payoff allowance, within 25-50 seconds. " +
+    "STORY & RETENTION — FIXED SHORTS STANDARD: The finished video MUST be 20-24 seconds total. Design the complete story for this runtime, not longer. " +
+    "Write 35-48 spoken English words, paced naturally, and never exceed 21 seconds of narration. Leave a short visual-only payoff; do not add filler or repeated shots. If the premise cannot be told clearly in 20-24 seconds, simplify the premise rather than extending the video. " +
     "Use a clear progression: immediate hook -> meaningful complication or goal -> escalating action -> "
     "clear satisfying payoff. Introduce a new meaningful visual beat about every 2-4 seconds. End on an image or " +
     "motion that can transition naturally back to the opening for a seamless loop. Avoid repetitive beats and filler.\n\n" +
@@ -400,9 +399,8 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     "Invent a concrete, specific event rather than selecting a generic template. Possible broad story engines include: a harmless chase reversal; a visible physical puzzle; a funny misunderstanding; unexpected teamwork; discovery of a natural phenomenon; reciprocal help with a visible flashback; a harmless everyday predicament; a rhythm/mimicry game; a parent-young learning moment; adapting to changing weather or water; a clever second attempt after failure; or believable play/courtship behavior. These are inspiration categories only—do not reuse their familiar stock execution. Create a fresh combination with a distinctive action viewers can recognize in the first second.\n" +
     "Every episode must have at least FOUR clearly distinctive elements among: (1) first-frame hook mechanic, (2) central animal action, (3) animal roles/relationship, (4) obstacle or conflict, (5) reveal/twist, (6) setting interaction, (7) visual signature, (8) final emotional payoff. At least TWO of these must be genuinely new compared with the closest archive stories, and the central action/event sequence must not substantially match any previous story.\n" +
     "Do not force danger, rescue, gifts, object carrying, sleeping companions, or a human intervention. Do not use fake suspense, misleading hooks, random magical behavior, impossible animal intelligence, or anthropomorphic actions. The main action must be physically visible, species-plausible, and different from simply carrying, gifting, or placing an object.\n\n"
-    "VISUAL PROMPTS: Return exactly 3 connected scene prompts. Each must describe photorealistic animal action, " +
-    "camera framing/movement, lighting/time/weather where relevant, and the emotion conveyed. Maintain the same " +
-    "individual animals, species, coat colors/markings, size, accessories, location, and props across all scenes. " +
+    "VISUAL PROMPTS: Return exactly 3 connected scene prompts for a 20-24 second vertical video. Each prompt MUST show a specific visible story beat that advances the same story; do not write generic animal beauty shots or unrelated stock-footage descriptions. " +
+    "Scene 1 shows the exact hook action; Scene 2 shows the next causal action or complication; Scene 3 shows the truthful payoff. Maintain the same individual animal(s), exact species, coat colors/markings, size, accessories, location, lighting continuity, and relevant props in every scene. " +
     "Use realistic anatomy, animal behavior, physics, and natural expressions. Keep the animal(s) as the dominant subject. " +
     "No visible human faces; if a human is essential, show only hands or a partial body. No text, subtitles, logos, " +
     "watermarks, UI, or brand marks in the story footage. Furora Haven branding is added only by the video renderer " +
@@ -418,8 +416,8 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     "Use simple speaker labels such as puppy, kitten, or narrator; place lines in natural pauses and keep them brief. " +
     "These are clearly fictional voice-acted lines, not real animal speech; do not describe lip-sync or human-like animal mouth movement. " +
     "If dialogue adds no value, return an empty array.\n\n" +
-    "PIXABAY: Supply exactly 3 short, concrete, searchable animal-footage keywords (2-3 words each). Avoid abstract " +
-    "terms and empty scenery.\n\n" +
+    "PIXABAY: Supply exactly 3 searchable 2-3 word keywords combining the exact animal species with the closest real, searchable action (for example, species + playing, running, nudging, hopping). Keywords must describe footage that can plausibly exist; do not use abstract emotions or empty scenery. " +
+    "FOOTAGE TRUTH / EDITABILITY: Never design a story that depends on a rare, impossible-to-find exact action shot. Prefer simple, physically plausible actions that can be covered by real footage of the same species. If an exact action clip is unavailable, the video editor may use a genuinely relevant clip and reshape its presentation through tight cropping, reframing, clip ordering, speed adjustment within natural limits, color matching, sound design, and a clear voiceover. Editing may clarify or emphasize what the footage actually shows; it MUST NOT falsely depict a different action, species, animal identity, rescue, contact, or outcome. Never rely on unrelated species or pretend a generic clip proves a story event. If the required story beats cannot be shown honestly with available footage, fail the generation or request a newly generated scene rather than inserting unrelated clips.\n\n" +
     "CHANNEL INSIGHTS / LEARN WITHOUT COPYING: " + ctx.recentInsights + "\n" +
     "Use performance insights only to understand broad audience response (for example, clear hooks, visual progression, " +
     "emotional payoff, and shareable warmth). Never reproduce a successful episode's premise, scene sequence, title wording, " +
@@ -555,7 +553,7 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     const retryPayload = JSON.parse(JSON.stringify(payload));
     retryPayload.contents[0].parts[0].text =
       prompt + "\n\nCRITICAL OUTPUT REPAIR: Your previous response omitted voiceover_script. " +
-      "Generate the COMPLETE story again. voiceover_script is REQUIRED and MUST be a non-empty natural American-English narration of about 45-95 words. " +
+      "Generate the COMPLETE story again. voiceover_script is REQUIRED and MUST be a non-empty natural American-English narration of about 35-48 words for a 20-24 second Short. " +
       "Do not return an empty string, null, or omit this key. Return the complete JSON object matching the response schema.";
     const retryResp = UrlFetchApp.fetch(successfulUrl, {
       method: "post",
@@ -689,11 +687,25 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
   }
 
   const prompts = Array.isArray(parsed.action_prompts)
-    ? parsed.action_prompts.map(x => String(x).trim()).filter(Boolean).slice(0, 3)
+    ? parsed.action_prompts.map(x => String(x).trim()).filter(Boolean)
     : [];
   const keywords = Array.isArray(parsed.keywords)
-    ? parsed.keywords.map(x => String(x).trim()).filter(Boolean).slice(0, 3)
-    : ["golden retriever puppy", "cat gentle play", "happy pets"];
+    ? parsed.keywords.map(x => String(x).trim()).filter(Boolean)
+    : [];
+
+  if (prompts.length !== 3) {
+    throw new Error("Story structure gate: Gemini must return exactly 3 connected scene prompts; received " + prompts.length + ". No story was queued.");
+  }
+  if (keywords.length !== 3 || keywords.some(k => {
+    const count = k.split(/\\s+/).filter(Boolean).length;
+    return count < 2 || count > 3;
+  })) {
+    throw new Error("Pixabay keyword gate: Gemini must return exactly 3 concrete 2-3 word keywords. No generic fallback footage will be used.");
+  }
+  const spokenWordCount = script.split(/\\s+/).filter(Boolean).length;
+  if (spokenWordCount < 30 || spokenWordCount > 48) {
+    throw new Error("Narration length gate: expected 30-48 words for a 20-24 second Short; received " + spokenWordCount + ". No story was queued.");
+  }
   const characterDialogue = Array.isArray(parsed.character_dialogue)
     ? parsed.character_dialogue.map(x => String(x).trim())
         .filter(x => /^\d{2}:\d{2}\|[^|]{1,30}\|.{1,100}$/.test(x))
@@ -709,7 +721,7 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     creative_style: creativeStyle,
     shorts_title: String(parsed.shorts_title || topicOrIdea || "Sweet Animal Moment").trim(),
     voiceover_script: script,
-    action_prompts: prompts.length ? prompts : [script],
+    action_prompts: prompts,
     keywords: keywords,
     character_dialogue: characterDialogue,
     ai_disclosure: "AI_ASSISTED_DISCLOSE",
