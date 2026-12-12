@@ -689,7 +689,7 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
   const prompts = Array.isArray(parsed.action_prompts)
     ? parsed.action_prompts.map(x => String(x).trim()).filter(Boolean)
     : [];
-  const keywords = Array.isArray(parsed.keywords)
+  let keywords = Array.isArray(parsed.keywords)
     ? parsed.keywords.map(x => String(x).trim()).filter(Boolean)
     : [];
 
