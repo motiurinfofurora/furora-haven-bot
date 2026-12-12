@@ -687,11 +687,25 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
   }
 
   const prompts = Array.isArray(parsed.action_prompts)
-    ? parsed.action_prompts.map(x => String(x).trim()).filter(Boolean).slice(0, 3)
+    ? parsed.action_prompts.map(x => String(x).trim()).filter(Boolean)
     : [];
   const keywords = Array.isArray(parsed.keywords)
-    ? parsed.keywords.map(x => String(x).trim()).filter(Boolean).slice(0, 3)
-    : ["golden retriever puppy", "cat gentle play", "happy pets"];
+    ? parsed.keywords.map(x => String(x).trim()).filter(Boolean)
+    : [];
+
+  if (prompts.length !== 3) {
+    throw new Error("Story structure gate: Gemini must return exactly 3 connected scene prompts; received " + prompts.length + ". No story was queued.");
+  }
+  if (keywords.length !== 3 || keywords.some(k => {
+    const count = k.split(/\\s+/).filter(Boolean).length;
+    return count < 2 || count > 3;
+  })) {
+    throw new Error("Pixabay keyword gate: Gemini must return exactly 3 concrete 2-3 word keywords. No generic fallback footage will be used.");
+  }
+  const spokenWordCount = script.split(/\\s+/).filter(Boolean).length;
+  if (spokenWordCount < 30 || spokenWordCount > 48) {
+    throw new Error("Narration length gate: expected 30-48 words for a 20-24 second Short; received " + spokenWordCount + ". No story was queued.");
+  }
   const characterDialogue = Array.isArray(parsed.character_dialogue)
     ? parsed.character_dialogue.map(x => String(x).trim())
         .filter(x => /^\d{2}:\d{2}\|[^|]{1,30}\|.{1,100}$/.test(x))
@@ -707,7 +721,7 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     creative_style: creativeStyle,
     shorts_title: String(parsed.shorts_title || topicOrIdea || "Sweet Animal Moment").trim(),
     voiceover_script: script,
-    action_prompts: prompts.length ? prompts : [script],
+    action_prompts: prompts,
     keywords: keywords,
     character_dialogue: characterDialogue,
     ai_disclosure: "AI_ASSISTED_DISCLOSE",
