@@ -366,14 +366,14 @@ def publish_instagram(public_video_url: str, meta: dict) -> str:
 
 
 
-def buffer_graphql(query: str, operation: str) -> dict:
+def buffer_graphql(query: str, operation: str, variables: dict = None) -> dict:
     """Call Buffer GraphQL and fail closed on HTTP, GraphQL, or typed mutation errors."""
     if not BUFFER_API_KEY:
         raise RuntimeError("BUFFER_API_KEY is missing; TikTok publishing is safely paused.")
     response = requests.post(
         BUFFER_API_URL,
         headers={"Authorization": f"Bearer {BUFFER_API_KEY}", "Content-Type": "application/json"},
-        json={"query": query},
+        json={"query": query, **({"variables": variables} if variables else {})},
         timeout=60,
     )
     response.raise_for_status()
@@ -417,7 +417,7 @@ def buffer_create_tiktok_post(video_url: str, caption: str, disclose_ai: bool) -
       }
     }
     """
-    result = buffer_graphql(query.replace("$input", json.dumps(variables["input"])), "createPost")
+    result = buffer_graphql(query, "createPost", variables)
     post = result.get("post") or {}
     if not post.get("id"):
         raise RuntimeError("Buffer accepted the request but did not return a TikTok Post ID.")
