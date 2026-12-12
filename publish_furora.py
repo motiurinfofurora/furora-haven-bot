@@ -80,6 +80,9 @@ def ensure_metadata_columns(ws):
         "TikTok Status",
         "TikTok Post ID",
         "TikTok URL",
+        "YouTube Submitted At (Asia/Dhaka)",
+        "Facebook Submitted At (Asia/Dhaka)",
+        "Instagram Submitted At (Asia/Dhaka)",
         "TikTok Submitted At (Asia/Dhaka)",
     )
     missing = [name for name in required if name not in headers]
@@ -96,6 +99,11 @@ def ensure_metadata_columns(ws):
         ws.update_cells(cells, value_input_option="RAW")
 
     return {str(h).strip(): i + 1 for i, h in enumerate(ws.row_values(1))}
+
+
+def dhaka_timestamp() -> str:
+    """Return the local operational timestamp; audience scheduling remains UTC."""
+    return datetime.now(ZoneInfo("Asia/Dhaka")).strftime("%Y-%m-%d %H:%M:%S %z")
 
 
 def get_val(row, hmap, col, default=""):
@@ -644,6 +652,7 @@ def main():
                         os.remove(variant)
                 update_cells(ws, row_num, hmap, {
                     "YouTube Status": "PUBLISHED", "YouTube URL": platform_url,
+                    "YouTube Submitted At (Asia/Dhaka)": dhaka_timestamp(),
                     "Status": "FORCE_PUBLISH" if is_forced else "SCHEDULED",
                     "Target Publish Slot (UTC)": now_utc.strftime("%Y-%m-%d %H:%M UTC") if is_forced else next_slot,
                     "Last Platform Publish At (UTC)": now_utc.strftime("%Y-%m-%d %H:%M UTC"),
@@ -664,6 +673,7 @@ def main():
                         os.remove(variant)
                 update_cells(ws, row_num, hmap, {
                     "Facebook Status": "PUBLISHED", "Facebook URL": platform_url,
+                    "Facebook Submitted At (Asia/Dhaka)": dhaka_timestamp(),
                     "Status": "FORCE_PUBLISH" if is_forced else "SCHEDULED",
                     "Target Publish Slot (UTC)": now_utc.strftime("%Y-%m-%d %H:%M UTC") if is_forced else next_slot,
                     "Last Platform Publish At (UTC)": now_utc.strftime("%Y-%m-%d %H:%M UTC"),
@@ -678,6 +688,7 @@ def main():
                 platform_url = publish_instagram(video_url, meta)
                 update_cells(ws, row_num, hmap, {
                     "Instagram Status": "PUBLISHED", "Instagram URL": platform_url,
+                    "Instagram Submitted At (Asia/Dhaka)": dhaka_timestamp(),
                     "Status": "FORCE_PUBLISH" if is_forced else "SCHEDULED",
                     "Target Publish Slot (UTC)": now_utc.strftime("%Y-%m-%d %H:%M UTC") if is_forced else next_slot,
                     "Last Platform Publish At (UTC)": now_utc.strftime("%Y-%m-%d %H:%M UTC"),
