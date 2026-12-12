@@ -33,3 +33,9 @@ Prioritize finished-video quality over generation volume. Automated checks canno
 - Preserve Google Sheets queue contracts, Telegram approval/FORCE actions, cooldowns, and daily limits.
 - Generated files must pass technical and visual relevance gates before release upload and Telegram approval.
 - Do not auto-publish merely because rendering succeeded. Passing code checks is not a guarantee of views or monetization.
+
+## Optional AI visual inspection
+- When the GitHub Actions secret `GEMINI_API_KEY` is configured, sample two frames from each candidate clip and ask Gemini Vision to score visible species/action/story relevance.
+- Rank stronger visual matches first and reject clips scored below the configured relevance threshold. The model must judge visible evidence only; it must not claim an unseen rescue, contact, or action.
+- If the secret is not configured, the existing strict Pixabay species/tag gate continues unchanged. If the Vision API is temporarily unavailable for a candidate, log the failure and retain the existing species/tag-checked clip so an optional service outage does not break the established workflow.
+- AI scores are an assistive filter, not proof of exact character identity or continuous action. Manually inspect the final edit before approval.
