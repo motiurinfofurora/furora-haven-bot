@@ -10,6 +10,7 @@ import tempfile
 import subprocess
 import wave
 import hashlib
+import base64
 import random
 from array import array
 from typing import List, Dict, Tuple
@@ -763,6 +764,101 @@ def extract_story_beat_queries(script_context: str, keywords: str) -> List[str]:
     return queries
 
 
+
+def _extract_clip_frame_data(clip_path: str, timestamp: float, work_dir: str, label: str) -> Dict:
+    """Extract a small JPEG frame for Gemini Vision without changing the source clip."""
+    frame_path = os.path.join(work_dir, "vision_" + label + ".jpg")
+    subprocess.run(
+        ["ffmpeg", "-y", "-threads", "1", "-ss", format(timestamp, ".2f"), "-i", clip_path,
+         "-frames:v", "1", "-vf", "scale=640:-2", "-q:v", "5", frame_path],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    with open(frame_path, "rb") as handle:
+        encoded = base64.b64encode(handle.read()).decode("ascii")
+    os.remove(frame_path)
+    return {"mime_type": "image/jpeg", "data": encoded}
+
+
+def _gemini_visual_score_clip(clip_path: str, story_context: str, work_dir: str, clip_index: int) -> Dict:
+    """Score sampled frames against the story; search tags are not visual proof."""
+    api_key = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_AI_API_KEY") or "").strip()
+    if not api_key:
+        raise RuntimeError("Gemini Vision API key is not configured.")
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "default=noprint_wrappers=1:nokey=1", clip_path],
+        capture_output=True, text=True, check=True
+    )
+    duration = max(0.5, float(probe.stdout.strip()))
+    frames = [
+        _extract_clip_frame_data(clip_path, min(duration * 0.25, duration - 0.1), work_dir, str(clip_index) + "_a"),
+        _extract_clip_frame_data(clip_path, min(duration * 0.70, duration - 0.1), work_dir, str(clip_index) + "_b")
+    ]
+    prompt = (
+        "Strictly inspect two sampled frames from one candidate animal video. Compare only visible "
+        "evidence with the story brief: correct species, visible action, relevance, photorealistic "
+        "live-action appearance, and same-subject/setting consistency. Never infer an unseen action. "
+        "Score 90-100 direct match, 70-89 useful supporting footage, 55-69 weak/ambiguous, below 55 reject. "
+        "Reject wrong species, unrelated scenery, cartoon, CGI, toy, illustration, or misleading action. "
+        "Return ONLY JSON: score integer 0-100, species string, visible_action string, reason string.\n"
+        "STORY BRIEF:\n" + story_context[:1800]
+    )
+    parts = [{"text": prompt}]
+    for frame in frames:
+        parts.append({"inline_data": frame})
+    response = requests.post(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        params={"key": api_key},
+        json={"contents": [{"parts": parts}],
+              "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"}},
+        timeout=45
+    )
+    response.raise_for_status()
+    payload = response.json()
+    result = json.loads(payload["candidates"][0]["content"]["parts"][0]["text"])
+    score = int(result.get("score", 0))
+    if not 0 <= score <= 100:
+        raise ValueError("Gemini Vision returned an invalid visual score.")
+    return {
+        "score": score,
+        "species": str(result.get("species", ""))[:80],
+        "visible_action": str(result.get("visible_action", ""))[:120],
+        "reason": str(result.get("reason", ""))[:180]
+    }
+
+
+def rank_story_clips_by_visual_match(clips: List[str], story_context: str, work_dir: str,
+                                     minimum_score: int = 55) -> List[str]:
+    """Optionally rank/reject clips with Gemini Vision; preserve legacy fallback."""
+    api_key = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_AI_API_KEY") or "").strip()
+    if not api_key:
+        print("Visual AI review skipped: add GEMINI_API_KEY; strict Pixabay species/tag checks remain active.")
+        return clips
+    scored = []
+    for index, clip in enumerate(clips):
+        try:
+            verdict = _gemini_visual_score_clip(clip, story_context, work_dir, index)
+            print("Visual AI review: " + os.path.basename(clip) + " score=" + str(verdict["score"]) +
+                  " species=" + verdict["species"] + " action=" + verdict["visible_action"] +
+                  " reason=" + verdict["reason"])
+            if verdict["score"] >= minimum_score:
+                scored.append((verdict["score"], clip))
+            else:
+                print("Visual AI rejected low-relevance clip: " + os.path.basename(clip))
+                try:
+                    os.remove(clip)
+                except OSError:
+                    pass
+        except Exception as exc:
+            print("Visual AI review unavailable for " + os.path.basename(clip) + ": " + str(exc)[:220])
+            scored.append((55, clip))
+    scored.sort(key=lambda item: item[0], reverse=True)
+    ranked = [clip for _, clip in scored]
+    if len(ranked) < 7:
+        raise RuntimeError("Visual AI Quality Gate: fewer than 7 unique relevant clips survived review.")
+    return ranked
+
+
 def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, script_context: str = "") -> List[str]:
     """Only download real footage of species explicitly named in this episode."""
     api_key = os.environ.get("PIXABAY_API_KEY", "").strip()
@@ -789,9 +885,10 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
     queries = list(dict.fromkeys([q for q in hook_kws + beat_kws + story_kws + raw_kws if q]))
     excluded = ("cartoon", "animation", "animated", "illustration", "3d", "cgi", "render", "toy", "plush", "stuffed animal", "drawing", "vector", "clipart", "game", "mascot")
     downloaded, seen = [], set()
+    candidate_limit = max(needed, 16)
     durations = ["3.4", "3.6", "3.5", "3.7", "3.4", "3.6", "3.5", "3.7"]
     for query in queries:
-        if len(downloaded) >= needed:
+        if len(downloaded) >= candidate_limit:
             break
         try:
             url = "https://pixabay.com/api/videos/?key=" + api_key + "&q=" + requests.utils.quote(query) + "&category=animals&order=popular&per_page=40&safesearch=true"
@@ -801,7 +898,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
             random.shuffle(hits)
             query_species = {sp for sp, words in aliases.items() if any(re.search(r"\b" + re.escape(w) + r"s?\b", query.lower()) for w in words)}
             for hit in hits:
-                if len(downloaded) >= needed:
+                if len(downloaded) >= candidate_limit:
                     break
                 vid = hit.get("id")
                 if vid is None or vid in seen:
@@ -834,7 +931,10 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
             print("Pixabay query skipped: " + query + " | " + str(exc)[:160])
     if len(downloaded) < 7:
         raise RuntimeError("Visual Quality Gate: found only " + str(len(downloaded)) + " unique story-matched clips; need 7. No generic, unrelated, cartoon, or repeated footage will be used.")
-    return downloaded
+    reviewed = rank_story_clips_by_visual_match(
+        downloaded, script_context + "\\nPixabay keywords: " + keywords, work_dir
+    )
+    return reviewed[:needed]
 
 def create_subtitle_png(text: str, is_hook: bool, out_png: str):
     w, h = 980, 240
