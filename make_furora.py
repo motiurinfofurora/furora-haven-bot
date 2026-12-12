@@ -782,7 +782,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
     expected = set()
     for phrase in story_kws:
         for species, words in aliases.items():
-            if any(re.search(r"\\b" + re.escape(word) + r"s?\\b", phrase.lower()) for word in words):
+            if any(re.search(r"\b" + re.escape(word) + r"s?\b", phrase.lower()) for word in words):
                 expected.add(species)
     if not expected:
         raise RuntimeError("Visual Quality Gate: no identifiable story animal; generic fallback is forbidden.")
@@ -799,7 +799,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
             response.raise_for_status()
             hits = response.json().get("hits", [])
             random.shuffle(hits)
-            query_species = {sp for sp, words in aliases.items() if any(re.search(r"\\b" + re.escape(w) + r"s?\\b", query.lower()) for w in words)}
+            query_species = {sp for sp, words in aliases.items() if any(re.search(r"\b" + re.escape(w) + r"s?\b", query.lower()) for w in words)}
             for hit in hits:
                 if len(downloaded) >= needed:
                     break
@@ -807,9 +807,9 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
                 if vid is None or vid in seen:
                     continue
                 tags = str(hit.get("tags", "")).lower()
-                if any(re.search(r"\\b" + re.escape(x) + r"\\b", tags) for x in tuple(STRICT_BANNED_WORDS) + VISUAL_EXCLUDE_TERMS):
+                if any(re.search(r"\b" + re.escape(x) + r"\b", tags) for x in tuple(STRICT_BANNED_WORDS) + VISUAL_EXCLUDE_TERMS):
                     continue
-                matched = {sp for sp in expected if any(re.search(r"\\b" + re.escape(w) + r"s?\\b", tags) for w in aliases[sp])}
+                matched = {sp for sp in expected if any(re.search(r"\b" + re.escape(w) + r"s?\b", tags) for w in aliases[sp])}
                 if not matched or (query_species and not (matched & query_species)):
                     continue
                 info = hit.get("videos", {}).get("medium") or hit.get("videos", {}).get("small")
