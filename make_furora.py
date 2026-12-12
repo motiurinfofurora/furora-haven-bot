@@ -932,7 +932,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
     if len(downloaded) < 7:
         raise RuntimeError("Visual Quality Gate: found only " + str(len(downloaded)) + " unique story-matched clips; need 7. No generic, unrelated, cartoon, or repeated footage will be used.")
     reviewed = rank_story_clips_by_visual_match(
-        downloaded, script_context + "\\nPixabay keywords: " + keywords, work_dir
+        downloaded, script_context + "\nPixabay keywords: " + keywords, work_dir
     )
     return reviewed[:needed]
 
