@@ -442,7 +442,7 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
       creative_style: { type: "STRING" },
       shorts_title: { type: "STRING" },
       voiceover_script: { type: "STRING" },
-      action_prompts: { type: "ARRAY", items: { type: "STRING" } },
+      action_prompts: { type: "ARRAY", minItems: 3, maxItems: 3, items: { type: "STRING", description: "One of exactly three chronological, connected visual story beats: hook, progression, payoff." } },
       keywords: { type: "ARRAY", items: { type: "STRING" } },
       character_dialogue: { type: "ARRAY", items: { type: "STRING" } },
       story_dna: {
@@ -693,8 +693,71 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     ? parsed.keywords.map(x => String(x).trim()).filter(Boolean)
     : [];
 
+  // Repair only scene prompts; never rewrite story, narration, originality or safety decisions.
   if (prompts.length !== 3) {
-    throw new Error("Story structure gate: Gemini must return exactly 3 connected scene prompts; received " + prompts.length + ". No story was queued.");
+    const initialCount = prompts.length;
+    const sceneRepairPrompt =
+      "Repair ONLY the visual scene prompt array for this existing story. Return JSON with exactly one key action_prompts containing EXACTLY 3 non-empty strings. " +
+      "Scene 1 is the visible hook, Scene 2 the next causal action/complication, Scene 3 the truthful payoff. " +
+      "If there are more than 3 prompts, combine overlapping beats without losing essential events. If fewer, divide existing events into three stages without inventing events. " +
+      "Do not change story, narration, animal species/identity/roles, markings, location, props, outcome, safety or originality. Do not add characters, danger, rescue, contact, actions or twists. " +
+      "Preserve continuity and realistic animal behavior. Return only JSON.\\n" +
+      "Story topic: " + String(parsed.story_topic || topicOrIdea || "") + "\\nTitle: " + String(parsed.shorts_title || "") +
+      "\\nNarration: " + script + "\\nCurrent prompts (" + initialCount + "): " + JSON.stringify(prompts);
+    const sceneRepairSchema = {
+      type: "OBJECT",
+      properties: { action_prompts: { type: "ARRAY", minItems: 3, maxItems: 3, items: { type: "STRING" } } },
+      required: ["action_prompts"]
+    };
+    const repairModels = [];
+    [successfulModel].concat(models).forEach(name => { if (name && repairModels.indexOf(name) < 0) repairModels.push(name); });
+    const repairErrors = [];
+    let repaired = null;
+    for (let m = 0; m < repairModels.length && !repaired; m++) {
+      const model = repairModels[m];
+      const repairUrl = "https://generativelanguage.googleapis.com/v1beta/models/" +
+        encodeURIComponent(model) + ":generateContent?key=" + encodeURIComponent(apiKey);
+      for (let attempt = 0; attempt < 2 && !repaired; attempt++) {
+        try {
+          const rr = UrlFetchApp.fetch(repairUrl, {
+            method: "post", contentType: "application/json", muteHttpExceptions: true,
+            payload: JSON.stringify({
+              contents: [{ parts: [{ text: sceneRepairPrompt }] }],
+              generationConfig: { responseMimeType: "application/json", responseSchema: sceneRepairSchema, temperature: 0.15, maxOutputTokens: 3072 }
+            })
+          });
+          const code = rr.getResponseCode();
+          if (code !== 200) {
+            repairErrors.push(model + " HTTP " + code + ": " + rr.getContentText().substring(0, 220));
+            if ((code === 408 || code === 429 || code >= 500) && attempt === 0) { Utilities.sleep(1500); continue; }
+            break;
+          }
+          const info = parseStoryResponse_(rr.getContentText());
+          const candidate = Array.isArray(info.parsed.action_prompts)
+            ? info.parsed.action_prompts.map(x => String(x || "").trim()).filter(Boolean) : [];
+          if (candidate.length === 3 && candidate.every(x => x.length >= 25)) {
+            repaired = candidate;
+            successfulModel = model;
+            break;
+          }
+          repairErrors.push(model + " returned " + candidate.length + " usable scenes.");
+          break;
+        } catch (e) {
+          repairErrors.push(model + " repair error: " + String(e.message || e).substring(0, 250));
+          break;
+        }
+      }
+    }
+    if (!repaired) {
+      throw new Error("Story structure auto-repair failed. Gemini initially returned " + initialCount +
+        " scenes; exactly 3 could not be safely reconstructed. No story was queued. Repair attempts: " +
+        repairErrors.join(" | ").substring(0, 1000));
+    }
+    prompts.splice(0, prompts.length, ...repaired);
+    parsed.action_prompts = repaired;
+  }
+  if (prompts.length !== 3 || prompts.some(x => !x || x.length < 25)) {
+    throw new Error("Story structure gate: exactly 3 meaningful connected scene prompts are required. No story was queued.");
   }
   const hasValidPixabayKeywordShape_ = list =>
     Array.isArray(list) && list.length === 3 && list.every(k => {
@@ -1672,6 +1735,43 @@ function escHtml_(s) {
   return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+function getFuroraErrorGuidance_(stage, detail) {
+  const s = String(stage || "").toLowerCase();
+  const d = String(detail || "").toLowerCase();
+  if (/story structure auto-repair|story structure gate/.test(d)) return {
+    system: "৩টি Scene-এ স্বয়ংক্রিয়ভাবে ঠিক করার চেষ্টা হয়েছে; নিরাপদে ঠিক করা যায়নি বলে Queue-তে পাঠানো বন্ধ রাখা হয়েছে।",
+    user: "Telegram-এ /idea একবার পাঠান। একই Error আবার এলে Apps Script-এ সর্বশেষ main কোড Sync হয়েছে কি না নিশ্চিত করুন এবং সম্পূর্ণ Error Details পাঠান।"
+  };
+  if (/originality gate/.test(d)) return {
+    system: "৫টি নতুন চেষ্টা করেও যথেষ্ট আলাদা গল্প পাওয়া যায়নি; Queue-তে কিছু যোগ করা হয়নি।",
+    user: "একবার /idea পাঠান। আবার হলে /make দিয়ে সম্পূর্ণ ভিন্ন গল্পের বিষয় দিন। Originality Gate Skip করবেন না।"
+  };
+  if (/safety|compliance|policy/.test(d)) return {
+    system: "Safety/Compliance যাচাই ব্যর্থ; গল্প বা ভিডিও অনুমোদন করা হয়নি।",
+    user: "গল্পটি Approve করবেন না। ঝুঁকিপূর্ণ ঘটনা বাদ দিয়ে নতুন নিরাপদ ধারণার জন্য /idea পাঠান।"
+  };
+  if (/http 408|http 429|http 500|http 502|http 503|http 504|timed out|timeout|service unavailable|temporarily unavailable/.test(d)) return {
+    system: "সাময়িক API/সার্ভার সমস্যায় সীমিত Retry করা হয়েছে; ব্যর্থতা থাকায় কাজ থেমেছে।",
+    user: "২–৫ মিনিট অপেক্ষা করে /idea একবার পাঠান। একই Error হলে Gemini API quota/status পরীক্ষা করে এই Details পাঠান।"
+  };
+  if (/api key|unauthorized|http 401|http 403|permission denied/.test(d)) return {
+    system: "Authentication/Permission সমস্যা; কোনো যাচাই পাশ করিয়ে দেওয়া হয়নি।",
+    user: "Apps Script → Project Settings → Script Properties-এ প্রয়োজনীয় key/token ও Permission পরীক্ষা করুন। কোনো Secret Telegram বা Chat-এ পাঠাবেন না।"
+  };
+  if (/pixabay keyword|keyword gate/.test(d)) return {
+    system: "Keyword repair ব্যর্থ; অপ্রাসঙ্গিক footage ব্যবহার করা হয়নি।",
+    user: "একবার /idea পাঠান। আবার হলে Apps Script-এর সর্বশেষ main কোড Sync হয়েছে কি না পরীক্ষা করে Error Details পাঠান।"
+  };
+  if (/github.*dispatch|workflow dispatch/.test(s + " " + d)) return {
+    system: "গল্প Queue-তে থাকতে পারে, কিন্তু GitHub video workflow শুরু হয়নি।",
+    user: "GitHub token, repository Actions permission ও workflow filename পরীক্ষা করুন। Queue row-এর Status দেখুন; duplicate /idea পাঠাবেন না।"
+  };
+  return {
+    system: "কাজটি নিরাপদভাবে সম্পন্ন হয়নি; ব্যর্থ কোনো যাচাই Skip করা হয়নি।",
+    user: "প্রথমে Error Details অনুযায়ী সংশ্লিষ্ট API/Permission/Configuration পরীক্ষা করুন। তারপর একবার /idea বা /make চালান। একই Error হলে সম্পূর্ণ Telegram Error message পাঠান।"
+  };
+}
+
 function sendFuroraErrorAlert_(stage, err, extra) {
   try {
     const chatId = getFuroraProp_("TELEGRAM_CHAT_ID");
@@ -1683,11 +1783,14 @@ function sendFuroraErrorAlert_(stage, err, extra) {
     if (cache.get(key)) return;
     cache.put(key, "1", 900);
     const when = Utilities.formatDate(new Date(), "UTC", "yyyy-MM-dd HH:mm:ss 'UTC'");
-    const message = "🚨 <b>Furora Haven System Error</b>\n" +
-      "• <b>Stage:</b> " + escHtml_(String(stage || "Unknown").substring(0, 180)) + "\n" +
-      "• <b>Time:</b> " + when + "\n" +
-      (extra ? "• <b>Context:</b> " + escHtml_(String(extra).substring(0, 250)) + "\n" : "") +
-      "• <b>Details:</b> <code>" + escHtml_(detail).substring(0, 3200) + "</code>\n\n" +
+    const guidance = getFuroraErrorGuidance_(stage, detail);
+    const message = "🚨 <b>Furora Haven System Error</b>\\n" +
+      "• <b>Stage:</b> " + escHtml_(String(stage || "Unknown").substring(0, 180)) + "\\n" +
+      "• <b>Time:</b> " + when + "\\n" +
+      (extra ? "• <b>Context:</b> " + escHtml_(String(extra).substring(0, 250)) + "\\n" : "") +
+      "• <b>Details:</b> <code>" + escHtml_(detail).substring(0, 2600) + "</code>\\n\\n" +
+      "🛠 <b>System action:</b> " + escHtml_(guidance.system) + "\\n" +
+      "➡️ <b>আপনার করণীয়:</b> " + escHtml_(guidance.user) + "\\n\\n" +
       "Originality/Safety যাচাই ব্যর্থ হলে গল্প Queue-তে অনুমোদন করা হবে না।";
     sendFuroraMsg_(chatId, message);
   } catch (notifyErr) {
