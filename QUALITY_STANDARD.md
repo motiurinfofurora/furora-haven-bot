@@ -1,41 +1,35 @@
 # Furora Haven Premium Shorts Quality Standard
 
-Prioritize finished-video quality over generation volume. Automated checks cannot guarantee views or monetization eligibility; they prevent known low-quality outputs from being treated as publish-ready.
+Prioritize finished-video quality over generation volume. Automated checks cannot guarantee views or monetization eligibility.
 
-## Story preflight
-- Narration is not forced to fill the runtime: keep it concise (no fixed word-count target), then let visible character action, reactions, pauses, and optional timed dialogue carry the story. Final MP4 is 25–50 seconds.
-- First sentence is a direct action, surprise, or compelling question, with no slow introduction.
-- At least three story beats: hook, development, and satisfying payoff.
-- Episode title and visual keywords must be specific.
+## Runtime and story
+- Target final runtime: 20–24 seconds, vertical 9:16.
+- Narration should be concise and normally no longer than 21 seconds, leaving a short visual payoff.
+- First frame must show the main story animal already performing a clear action; no logo intro or slow landscape opening.
+- Story must have a visible hook, development, and payoff. Title, script, and visual keywords must describe the same episode.
+- Never pad runtime with generic footage, unrelated scenery, or repeated clips.
 
-## Visual quality
-- Use real animal footage relevant to animals named in the episode.
-- Never substitute generic placeholder graphics for missing footage.
-- If fewer than four relevant clips are found, fail the row for review.
-- Aim for up to 16 relevant animal clips to reduce visual repetition across the longer runtime.
-- Keep the first shot action-forward with no opening fade; vary its gentle camera movement between episodes.
-- Apply a restrained, consistent cinematic finish: natural contrast/saturation, subtle vignette and light detail recovery. Avoid aggressive sharpening, oversaturation, artificial filters or effects that damage animal fur/eyes.
-- Normalize every shot to the same 1080x1920 frame, square pixels, 30 FPS and compatible pixel format before transitions.
-- Use short, restrained transitions (mostly cuts/fades with occasional directional movement); do not apply a flashy transition to every shot.
-- Preserve story order and avoid adjacent repeated shots. Use the available unique footage before recycling any clips.
-- Hold the final emotional beat naturally where the source footage allows; place the Furora Haven brand mark only in the short outro overlay.
-- A cinematic treatment does not make unrelated footage story-relevant. Review footage/story matching manually before approval.
-- The generator automatically adds an optional Google Sheet column named `Character Dialogue` if missing. Add one short timed line per row using `MM:SS|speaker|dialogue` (example: `00:08|puppy|Wait for me!`). Maximum 6 lines; leave blank if not needed. This adds character voice acting, not lip-synced animal speech.
-- Preserve vertical 9:16 output and keep story footage free of burned-in captions/UI overlays.
-- Final rendered runtime must be 25–50 seconds; reject outputs outside this range.
+## Visual relevance and continuity
+- Use real footage of animal species explicitly named in the current episode.
+- Each accepted clip must identify a story species in its stock-video tags; species-specific searches must match that species.
+- Reject cartoon, animation, illustration, 3D/CGI, toy, plush, game, mascot, and other synthetic-looking footage.
+- Never rewrite one animal species into another. Never use generic fallbacks such as cute puppy, cute kitten, cute rabbit, or cute animal.
+- Require at least 7 unique relevant clips. If unavailable, fail the row for review; do not substitute or recycle footage.
+- Use each unique shot once and in story/search order. Never loop clips to fill runtime.
+- Use restrained short dissolves; avoid repetitive wipes and artificial zooms.
+- Normalize shots to 1080x1920, square pixels, 30 FPS, and compatible pixel format. Preserve natural fur, eyes, and colors.
+- Thumbnail must use a frame from the first relevant shot. Avoid misleading claims or clutter.
+- Logo may appear only briefly over the final moving story shot; it must not cover the animal or replace the payoff.
+- Manually review every rendered video. Stock tags cannot prove that action and character relationships match the story.
 
-## Audio and publishing
-- Keep narration intelligible and music underneath the voice.
-- Use original episode-specific instrumental music, selected from both the Content Mood value and story keywords, with a more audible mix and a payoff lift.
-- Mix optional timed character dialogue separately from narration; character lines are synthetic voice acting and must not be presented as real animal speech.
-- Narration duration and finished-video duration are independent: visual-only beats can complete the 34–50 second runtime.
-- Preserve existing Google Sheets contracts, Telegram approval/FORCE actions, staggered publishing, and daily limits.
-- Review every finished video before approval; passing code checks is not a platform monetization guarantee.
+## Audio
+- Use clear natural American English narration above the music.
+- Use original episode-specific instrumental music, mixed below narration and gently lifted during visual-only payoff.
+- Use animal vocalizations and Foley only when supported by the actual species/action. Accept CC0 or Public Domain recordings and retain source/license records.
+- Never insert unrelated animal sounds or fake animal dialogue. Optional character voice acting must be clearly fictional.
+- Check for clipping, distortion, missing audio, and speech/music balance. A technical loudness pass is not a substitute for listening.
 
-
-## Complete audio design (automatic)
-- Every rendered Short includes an original, episode-specific instrumental bed. Normalize the music stem to a consistent background level before the final mix; it must be clearly audible under narration and become more present during visual-only beats without masking speech or animal sounds.
-- Search automatically for up to two species-relevant animal vocalizations and, when the story contains a clear matching action, one relevant Foley effect (such as a splash, soft footsteps, wing flutter, or leaves rustling). Accept only CC0 or Public Domain recordings; retain a local source/license record. If no suitable recording is available or the service is temporarily unavailable, continue safely with music rather than inserting an unrelated sound or failing the video.
-- Place natural animal sounds and action Foley sparingly at story beats. Never synthesize human words as animal speech, force a vocalization when it does not fit the scene, or repeatedly loop one sound.
-- Preserve narration clarity, original music, optional character voice acting (clearly fictional), and animal vocalizations as separate mix stems. Apply final loudness/peak normalization and retain the existing audio-stream and level quality gates.
-- Audio quality checks must confirm that the final mix is audible and does not clip. A passing technical check is not a substitute for listening to the finished video.
+## Publishing and approval
+- Preserve Google Sheets queue contracts, Telegram approval/FORCE actions, cooldowns, and daily limits.
+- Generated files must pass technical and visual relevance gates before release upload and Telegram approval.
+- Do not auto-publish merely because rendering succeeded. Passing code checks is not a guarantee of views or monetization.

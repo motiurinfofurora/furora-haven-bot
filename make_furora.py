@@ -51,8 +51,8 @@ OPENVERSE_AUDIO_API = "https://api.openverse.org/v1/audio/"
 VIDEO_WIDTH = 1080
 VIDEO_HEIGHT = 1920
 FPS = 30
-MIN_SHORT_DURATION = 25.0
-MAX_SHORT_DURATION = 50.0
+MIN_SHORT_DURATION = 20.0
+MAX_SHORT_DURATION = 24.0
 OUTRO_DURATION = 1.05  # brand mark overlays the moving final shot; no extra end-card duration
 
 # Strictly dangerous / policy-violating terms that must still block execution
@@ -64,6 +64,8 @@ STRICT_BANNED_WORDS = {
 }
 
 # Benign environmental or stylistic words: sanitized/replaced in scripts & keywords instead of crashing
+VISUAL_EXCLUDE_TERMS = ("cartoon", "animation", "animated", "illustration", "3d", "cgi", "render", "toy", "plush", "stuffed animal", "drawing", "vector", "clipart", "game", "mascot")
+
 SOFT_SANITIZE_MAP = {
     "ocean": "coast",
     "landscape": "garden",
@@ -73,12 +75,7 @@ SOFT_SANITIZE_MAP = {
     "branches": "garden path",
     "empty": "quiet",
     "bench": "grass",
-    "cartoon": "cute",
-    "3d": "playful",
-    "animation": "moment",
-    "astronaut": "explorer",
-    "frog": "puppy",
-    "chameleon": "kitten"
+    "astronaut": "explorer"
 }
 
 REQUIRED_ANIMAL_TAGS = {
@@ -766,150 +763,77 @@ def extract_story_beat_queries(script_context: str, keywords: str) -> List[str]:
     return queries
 
 
-def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 12, script_context: str = "") -> List[str]:
+def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, script_context: str = "") -> List[str]:
+    """Only download real footage of species explicitly named in this episode."""
     api_key = os.environ.get("PIXABAY_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("PIXABAY_API_KEY missing; refusing generic footage.")
     story_kws = extract_story_animal_keywords(script_context, keywords)
     hook_kws = extract_hook_visual_queries(script_context, keywords)
     beat_kws = extract_story_beat_queries(script_context, keywords)
     raw_kws = [simplify_query_keyword(k) for k in keywords.split(",") if k.strip()]
-
-    # Search order follows the story: opening action, later story beats, then
-    # animal-specific support footage. Generic searches are last-resort only.
-    dedup_kws = []
-    for k in hook_kws + beat_kws + story_kws + raw_kws + ["cute puppy", "cute kitten", "cute rabbit"]:
-        if k and k not in dedup_kws:
-            dedup_kws.append(k)
-    if not dedup_kws:
-        dedup_kws = ["cute animal"]
-
-    downloaded = []
-    seen_ids = set()
-
-    motion_presets = [
-        f"scale='iw*(1.05+0.08*min(t/2.5,1))':'ih*(1.05+0.08*min(t/2.5,1))':eval=frame,scale={VIDEO_WIDTH}:{VIDEO_HEIGHT}:force_original_aspect_ratio=increase,crop={VIDEO_WIDTH}:{VIDEO_HEIGHT}",
-        f"scale={int(VIDEO_WIDTH*1.12)}:{int(VIDEO_HEIGHT*1.12)}:force_original_aspect_ratio=increase,crop={VIDEO_WIDTH}:{VIDEO_HEIGHT}:'(iw-ow)*(0.5+0.28*sin(t*0.9))':'(ih-oh)*(0.5+0.22*cos(t*0.8))'",
-        f"scale={int(VIDEO_WIDTH*1.12)}:{int(VIDEO_HEIGHT*1.12)}:force_original_aspect_ratio=increase,crop={VIDEO_WIDTH}:{VIDEO_HEIGHT}:'(iw-ow)*(0.5-0.28*cos(t*0.95))':'(ih-oh)*(0.5+0.22*sin(t*0.75))'",
-        f"scale={VIDEO_WIDTH}:{VIDEO_HEIGHT}:force_original_aspect_ratio=increase,crop={VIDEO_WIDTH}:{VIDEO_HEIGHT}",
-    ]
-
-    # Longer shots allow each visual beat to register before the next cut.
-    clip_durations = ["3.6", "3.9", "4.1", "3.7", "4.0", "3.8"]
-
-    if api_key:
-        per_kw_target = 5
-        for kw in dedup_kws:
-            if len(downloaded) >= needed:
-                break
-            got_for_kw = 0
-            try:
-                url = (
-                    f"https://pixabay.com/api/videos/?key={api_key}"
-                    f"&q={requests.utils.quote(kw)}&category=animals&order=popular&per_page=30&safesearch=true"
-                )
-                hits = requests.get(url, timeout=20).json().get("hits", [])
-                # Shuffle equal-quality candidates so the same popular Pixabay
-                # result is not automatically selected as every episode's first shot.
-                random.shuffle(hits)
-
-                query_tokens = {
-                    t for t in re.findall(r"[a-z]+", kw.lower())
-                    if t not in {"cute", "friendly", "animal", "animals", "puppy", "kitten", "rabbit", "bunny", "dog", "cat"}
-                }
-                hook_search = kw in hook_kws and len(downloaded) == 0
-
-                def hook_relevance(hit):
-                    tags_text = str(hit.get("tags", "")).lower()
-                    return sum(
-                        1 for token in query_tokens
-                        if re.search(rf"\b{re.escape(token)}s?\b", tags_text)
-                    )
-
-                if hook_search and query_tokens:
-                    hits.sort(key=hook_relevance, reverse=True)
-
-                for h in hits:
-                    if len(downloaded) >= needed or got_for_kw >= per_kw_target:
-                        break
-                    vid_id = h.get("id")
-                    if vid_id is None or vid_id in seen_ids:
-                        continue
-                    tags = str(h.get("tags", "")).lower()
-                    if any(re.search(rf"\b{re.escape(b)}\b", tags) for b in STRICT_BANNED_WORDS):
-                        continue
-                    if not any(re.search(rf"\b{re.escape(a)}\b", tags) for a in REQUIRED_ANIMAL_TAGS):
-                        continue
-
-                    # Enforce the episode's actual animal, but don't require every
-                    # word in a multi-word breed name to appear in Pixabay tags.
-                    expected_phrases = extract_story_animal_keywords(script_context, "")
-                    expected_tokens = {
-                        token for phrase in expected_phrases for token in phrase.lower().split()
-                        if token not in {"cute", "friendly"}
-                    }
-                    if expected_tokens and not any(
-                        re.search(rf"\b{re.escape(token)}s?\b", tags) for token in expected_tokens
-                    ):
-                        continue
-
-                    vids = h.get("videos", {})
-                    vinfo = vids.get("medium") or vids.get("small")
-                    if not vinfo or not vinfo.get("url"):
-                        continue
-
-                    raw_p = os.path.join(work_dir, f"raw_clip_{len(downloaded)}.mp4")
-                    norm_p = os.path.join(work_dir, f"clip_{len(downloaded)}.mp4")
-                    data = requests.get(vinfo["url"], timeout=45).content
-                    if not data:
-                        continue
-                    with open(raw_p, "wb") as f:
-                        f.write(data)
-                    del data
-
-                    # A restrained, consistent finish: natural color, gentle
-                    # highlight/contrast shaping, subtle vignette and light detail
-                    # recovery. Avoid heavy saturation or artificial-looking effects.
-                    finish = "vignette=PI/5.8:eval=frame,unsharp=5:5:0.22:5:5:0.0"
-                    if len(downloaded) == 0:
-                        # The hook stays immediate (no fade-in); vary only the
-                        # camera movement while keeping the grade consistent.
-                        mot = random.choice(motion_presets)
-                        vf_chain = (
-                            f"{mot},eq=contrast=1.08:saturation=1.10:"
-                            f"brightness=0.008:gamma=1.015,{finish}"
-                        )
-                    else:
-                        mot = motion_presets[1 + ((len(downloaded) - 1) % (len(motion_presets) - 1))]
-                        vf_chain = (
-                            f"{mot},eq=contrast=1.05:saturation=1.07:"
-                            f"brightness=0.004:gamma=1.01,{finish}"
-                        )
-
-                    seg_dur = clip_durations[len(downloaded) % len(clip_durations)]
-
-                    subprocess.run(
-                        [
-                            "ffmpeg", "-y", "-threads", "2", "-i", raw_p,
-                            "-vf", vf_chain,
-                            "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-r", str(FPS),
-                            "-t", seg_dur, norm_p
-                        ],
-                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-                    )
-                    if os.path.exists(raw_p):
-                        os.remove(raw_p)
-                    downloaded.append(norm_p)
-                    seen_ids.add(vid_id)
-                    got_for_kw += 1
-                    gc.collect()
-            except Exception:
-                continue
-
-    if len(downloaded) < 4:
-        raise RuntimeError(
-            f"Visual Quality Gate: only {len(downloaded)} relevant animal clips found; "
-            "need at least 4 real clips. Review Pixabay keywords/API availability and retry."
-        )
-
+    aliases = {
+        "dog": ("dog", "puppy", "golden retriever"), "cat": ("cat", "kitten"),
+        "rabbit": ("rabbit", "bunny"), "owl": ("owl",), "bird": ("bird",),
+        "fox": ("fox",), "duck": ("duck", "duckling"), "horse": ("horse",),
+        "deer": ("deer",), "squirrel": ("squirrel",), "otter": ("otter",),
+        "hedgehog": ("hedgehog",), "hamster": ("hamster",), "panda": ("panda", "red panda")
+    }
+    expected = set()
+    for phrase in story_kws:
+        for species, words in aliases.items():
+            if any(re.search(r"\b" + re.escape(word) + r"s?\b", phrase.lower()) for word in words):
+                expected.add(species)
+    if not expected:
+        raise RuntimeError("Visual Quality Gate: no identifiable story animal; generic fallback is forbidden.")
+    queries = list(dict.fromkeys([q for q in hook_kws + beat_kws + story_kws + raw_kws if q]))
+    excluded = ("cartoon", "animation", "animated", "illustration", "3d", "cgi", "render", "toy", "plush", "stuffed animal", "drawing", "vector", "clipart", "game", "mascot")
+    downloaded, seen = [], set()
+    durations = ["3.4", "3.6", "3.5", "3.7", "3.4", "3.6", "3.5", "3.7"]
+    for query in queries:
+        if len(downloaded) >= needed:
+            break
+        try:
+            url = "https://pixabay.com/api/videos/?key=" + api_key + "&q=" + requests.utils.quote(query) + "&category=animals&order=popular&per_page=40&safesearch=true"
+            response = requests.get(url, timeout=20)
+            response.raise_for_status()
+            hits = response.json().get("hits", [])
+            random.shuffle(hits)
+            query_species = {sp for sp, words in aliases.items() if any(re.search(r"\b" + re.escape(w) + r"s?\b", query.lower()) for w in words)}
+            for hit in hits:
+                if len(downloaded) >= needed:
+                    break
+                vid = hit.get("id")
+                if vid is None or vid in seen:
+                    continue
+                tags = str(hit.get("tags", "")).lower()
+                if any(re.search(r"\b" + re.escape(x) + r"\b", tags) for x in tuple(STRICT_BANNED_WORDS) + VISUAL_EXCLUDE_TERMS):
+                    continue
+                matched = {sp for sp in expected if any(re.search(r"\b" + re.escape(w) + r"s?\b", tags) for w in aliases[sp])}
+                if not matched or (query_species and not (matched & query_species)):
+                    continue
+                info = hit.get("videos", {}).get("medium") or hit.get("videos", {}).get("small")
+                if not info or not info.get("url"):
+                    continue
+                raw = os.path.join(work_dir, "raw_clip_" + str(len(downloaded)) + ".mp4")
+                out = os.path.join(work_dir, "clip_" + str(len(downloaded)) + ".mp4")
+                media = requests.get(info["url"], timeout=45)
+                media.raise_for_status()
+                if not media.content:
+                    continue
+                with open(raw, "wb") as handle:
+                    handle.write(media.content)
+                vf = "scale=1188:2112:force_original_aspect_ratio=increase,crop=1080:1920,eq=contrast=1.04:saturation=1.05:brightness=0.003,vignette=PI/6.5:eval=frame"
+                subprocess.run(["ffmpeg", "-y", "-threads", "2", "-i", raw, "-vf", vf, "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-r", str(FPS), "-t", durations[len(downloaded) % len(durations)], out], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if os.path.exists(raw):
+                    os.remove(raw)
+                downloaded.append(out)
+                seen.add(vid)
+                gc.collect()
+        except Exception as exc:
+            print("Pixabay query skipped: " + query + " | " + str(exc)[:160])
+    if len(downloaded) < 7:
+        raise RuntimeError("Visual Quality Gate: found only " + str(len(downloaded)) + " unique story-matched clips; need 7. No generic, unrelated, cartoon, or repeated footage will be used.")
     return downloaded
 
 def create_subtitle_png(text: str, is_hook: bool, out_png: str):
@@ -1066,13 +990,10 @@ def create_thumbnail(title: str, first_clip: str, out_jpg: str, work_dir: str):
 
 
 def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) -> str:
-    """Assemble a continuous visual timeline with restrained professional transitions."""
-    if not clips:
-        raise RuntimeError("Visual Edit Quality Gate: no source clips were supplied.")
-    # Keep transitions short and restrained so they support continuity
-    # instead of making the edit feel like a template slideshow.
-    transition_dur = 0.22
-    transition_types = ("fade", "smoothleft", "fade", "wipeleft")
+    """Build a unique-shot timeline; never loop clips to pad runtime."""
+    if len(clips) < 7:
+        raise RuntimeError("Visual Edit Quality Gate: at least 7 unique relevant clips are required.")
+    transition = 0.12
     durations = []
     for clip in clips:
         probe = subprocess.run(
@@ -1081,63 +1002,42 @@ def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) ->
             capture_output=True, text=True, check=True
         )
         duration = float(probe.stdout.strip())
-        if duration <= transition_dur + 0.25:
-            raise RuntimeError(f"Visual Edit Quality Gate: source shot is too short: {clip}")
+        if duration <= transition + 0.25:
+            raise RuntimeError("Visual Edit Quality Gate: source shot is too short: " + clip)
         durations.append(duration)
-
-    # Use every unique downloaded shot before recycling. Rotate each fallback
-    # cycle so the same shot never sits directly beside itself.
-    sequence, elapsed, cycle = [], 0.0, 0
-    while elapsed < total_dur + transition_dur:
-        order = list(range(len(clips)))
-        if cycle:
-            shift = cycle % len(order)
-            order = order[shift:] + order[:shift]
-            if len(order) > 1 and sequence and order[0] == sequence[-1]:
-                order = order[1:] + order[:1]
-        for idx in order:
-            sequence.append(idx)
-            elapsed += durations[idx] - (transition_dur if len(sequence) > 1 else 0.0)
-            if elapsed >= total_dur + transition_dur:
-                break
-        cycle += 1
-        if cycle > 8:
-            raise RuntimeError("Visual Edit Quality Gate: could not build a long enough shot sequence.")
-
+    available = sum(durations) - transition * (len(clips) - 1)
+    if available < total_dur - 0.05:
+        raise RuntimeError(
+            "Visual Edit Quality Gate: unique clips cover only " + format(available, ".1f") +
+            "s; need " + format(total_dur, ".1f") + "s. Refusing to repeat footage."
+        )
     inputs, filters = [], []
-    for i, idx in enumerate(sequence):
-        inputs.extend(["-i", clips[idx]])
-        # Normalize every input before xfade. Matching dimensions, pixel
-        # aspect, frame rate and time base avoids common xfade failures.
+    for i, clip in enumerate(clips):
+        inputs.extend(["-i", clip])
         filters.append(
-            f"[{i}:v]scale={VIDEO_WIDTH}:{VIDEO_HEIGHT}:force_original_aspect_ratio=increase,"
-            f"crop={VIDEO_WIDTH}:{VIDEO_HEIGHT},setsar=1,settb=AVTB,"
-            f"setpts=PTS-STARTPTS,fps={FPS},format=yuv420p[v{i}]"
+            "[" + str(i) + ":v]scale=1080:1920:force_original_aspect_ratio=increase,"
+            "crop=1080:1920,setsar=1,settb=AVTB,setpts=PTS-STARTPTS,fps=30,format=yuv420p[v" + str(i) + "]"
         )
-
-    previous = "v0"
-    accumulated = durations[sequence[0]]
-    for i in range(1, len(sequence)):
-        label = f"xf{i}"
-        transition = transition_types[(i - 1) % len(transition_types)]
-        offset = max(0.0, accumulated - transition_dur)
+    previous, elapsed = "v0", durations[0]
+    for i in range(1, len(clips)):
+        label = "xf" + str(i)
+        offset = max(0.0, elapsed - transition)
         filters.append(
-            f"[{previous}][v{i}]xfade=transition={transition}:duration={transition_dur:.2f}:offset={offset:.3f}[{label}]"
+            "[" + previous + "][v" + str(i) + "]xfade=transition=fade:duration=0.12:offset=" +
+            format(offset, ".3f") + "[" + label + "]"
         )
-        accumulated += durations[sequence[i]] - transition_dur
+        elapsed += durations[i] - transition
         previous = label
-
     output = os.path.join(work_dir, "stitched.mp4")
-    filters.append(f"[{previous}]trim=duration={total_dur:.2f},setpts=PTS-STARTPTS[vfinal]")
+    filters.append("[" + previous + "]trim=duration=" + format(total_dur, ".2f") + ",setpts=PTS-STARTPTS[vfinal]")
     subprocess.run(
         ["ffmpeg", "-y", "-threads", "2", *inputs, "-filter_complex", ";".join(filters),
          "-map", "[vfinal]", "-an", "-c:v", "libx264", "-preset", "veryfast",
          "-crf", "21", "-pix_fmt", "yuv420p", "-r", str(FPS),
-         "-t", f"{total_dur:.2f}", output],
+         "-t", format(total_dur, ".2f"), output],
         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
     )
     return output
-
 
 def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb_jpg: str,
                        mood: str, out_mp4: str, work_dir: str, story_seed: str = "",
@@ -1148,14 +1048,13 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
         capture_output=True, text=True, check=True
     )
     voice_dur = max(1.0, float(probe.stdout.strip()))
-    if voice_dur > MAX_SHORT_DURATION:
+    if voice_dur > 21.0:
         raise RuntimeError(
-            f"Duration Quality Gate: narration alone is {voice_dur:.2f}s; keep it under 50 seconds. "
+            f"Duration Quality Gate: narration alone is {voice_dur:.2f}s; keep narration at or below 21 seconds for a 20–24 second Short. "
             "Use character action, short dialogue, and visual-only beats instead of lengthening narration."
         )
-    # The current publishing standard is 25–50 seconds. A visual-only tail
-    # gives the emotional payoff room without changing the narration or soundtrack.
-    total_dur = min(MAX_SHORT_DURATION, max(MIN_SHORT_DURATION, voice_dur + 5.0))
+    # Target a tight Short with a short visual payoff.
+    total_dur = min(MAX_SHORT_DURATION, max(MIN_SHORT_DURATION, voice_dur + 3.0))
 
     sub_mov = build_subtitle_track(subs, voice_dur, work_dir)
     full_logo = load_clean_logo_image()
@@ -1374,7 +1273,7 @@ def main():
             jpg_out = os.path.join(work_dir, f"thumb_row_{target_row}.jpg")
 
             vo_wav, sub_segs = generate_english_voiceover(script, work_dir)
-            clips = download_safe_animal_clips(keywords, work_dir, needed=16, script_context=f"{title} {script}")
+            clips = download_safe_animal_clips(keywords, work_dir, needed=8, script_context=f"{title} {script}")
             create_thumbnail(title, clips[0], jpg_out, work_dir)
             build_master_video(
                 clips, vo_wav, sub_segs, jpg_out, mood, mp4_out, work_dir,
