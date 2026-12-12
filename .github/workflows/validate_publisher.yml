@@ -1,0 +1,24 @@
+name: Validate Furora Publisher
+
+on:
+  pull_request:
+    paths:
+      - "publish_furora.py"
+      - ".github/workflows/publish_furora.yml"
+      - ".github/workflows/validate_publisher.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile publisher
+        run: python -m py_compile publish_furora.py
