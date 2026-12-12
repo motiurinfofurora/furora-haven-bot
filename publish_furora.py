@@ -11,6 +11,7 @@ import hashlib
 import time
 import subprocess
 from datetime import datetime, timezone, timedelta
+from zoneinfo import ZoneInfo
 import requests
 import gspread
 from google.oauth2.service_account import Credentials as ServiceCredentials
@@ -34,6 +35,10 @@ TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN")
 GITHUB_REPO = os.environ.get("GITHUB_REPOSITORY", "motiurinfofurora/furora-haven-bot")
+BUFFER_API_KEY = os.environ.get("BUFFER_API_KEY")
+BUFFER_TIKTOK_CHANNEL_ID = os.environ.get("BUFFER_TIKTOK_CHANNEL_ID", "6b1d74555ead0a865dab79e9")
+BUFFER_API_URL = "https://api.buffer.com"
+BUFFER_TIKTOK_DAILY_LIMIT = 3
 FORCE_ROW = os.environ.get("FORCE_ROW", "").strip()
 
 GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.1-flash-lite"]
@@ -72,6 +77,10 @@ def ensure_metadata_columns(ws):
         "Platform Metadata JSON",
         "Platform Metadata Version",
         "Platform Metadata Source Hash",
+        "TikTok Status",
+        "TikTok Post ID",
+        "TikTok URL",
+        "TikTok Submitted At (Asia/Dhaka)",
     )
     missing = [name for name in required if name not in headers]
 
@@ -114,7 +123,7 @@ def should_disclose_ai(disclosure_flag: str, topic: str, mood: str) -> bool:
     )
 
 
-METADATA_VERSION = "us_platform_v3"
+METADATA_VERSION = "us_platform_v4_tiktok"
 
 
 def metadata_source_hash(raw_title: str, script_text: str, topic_text: str, mood_text: str, disclosure_flag: str) -> str:
@@ -157,6 +166,7 @@ def generate_platform_metadata(raw_title: str, script_text: str, disclose_ai: bo
             + (ai_line + "\n" if ai_line else "")
             + "#FuroraHaven #AnimalReels #AnimalLovers #Heartwarming #CuteAnimals"
         )[:2200],
+        "tt_caption": (clean_title[:72].rstrip() + " 🐾 #FuroraHaven #AnimalStories #CuteAnimals #AnimalTok #Heartwarming")[:150],
     }
     if not GEMINI_API_KEY:
         return fallback
@@ -224,6 +234,7 @@ def generate_platform_metadata(raw_title: str, script_text: str, disclose_ai: bo
                 "yt_tags": tags,
                 "fb_caption": fb[:2200],
                 "ig_caption": ig[:2200],
+                "tt_caption": fallback["tt_caption"],
             }
         except Exception as exc:
             print(f"Metadata generation failed with {model}: {type(exc).__name__}: {str(exc)[:180]}")
@@ -354,6 +365,103 @@ def publish_instagram(public_video_url: str, meta: dict) -> str:
     return f"https://www.instagram.com/reel/{media_id}/"
 
 
+
+def buffer_graphql(query: str, operation: str) -> dict:
+    """Call Buffer GraphQL and fail closed on HTTP, GraphQL, or typed mutation errors."""
+    if not BUFFER_API_KEY:
+        raise RuntimeError("BUFFER_API_KEY is missing; TikTok publishing is safely paused.")
+    response = requests.post(
+        BUFFER_API_URL,
+        headers={"Authorization": f"Bearer {BUFFER_API_KEY}", "Content-Type": "application/json"},
+        json={"query": query},
+        timeout=60,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    if payload.get("errors"):
+        messages = "; ".join(str(e.get("message", "GraphQL error")) for e in payload["errors"])
+        raise RuntimeError(f"Buffer {operation} GraphQL error: {messages[:700]}")
+    data = payload.get("data") or {}
+    result = data.get(operation)
+    if not isinstance(result, dict):
+        raise RuntimeError(f"Buffer {operation} returned an unexpected response.")
+    if result.get("__typename") != "PostActionSuccess" and operation == "createPost":
+        raise RuntimeError(f"Buffer rejected TikTok post: {str(result.get('message', result))[:700]}")
+    return result
+
+
+def buffer_create_tiktok_post(video_url: str, caption: str, disclose_ai: bool) -> dict:
+    """Import the public release video into Buffer and queue it for automatic TikTok publishing."""
+    variables = {
+        "input": {
+            "channelId": BUFFER_TIKTOK_CHANNEL_ID,
+            "text": caption[:150],
+            "assets": [{"video": {"url": video_url}}],
+            "mode": "addToQueue",
+            "schedulingType": "automatic",
+            "metadata": {"tiktok": {
+                "isAiGenerated": bool(disclose_ai),
+                "isBrandOrganic": False,
+                "isBrandedContent": False,
+            }},
+        }
+    }
+    query = """
+    mutation CreateFuroraTikTokPost($input: CreatePostInput!) {
+      createPost(input: $input) {
+        __typename
+        ... on PostActionSuccess {
+          post { id status dueAt }
+        }
+        ... on MutationError { message }
+      }
+    }
+    """
+    result = buffer_graphql(query.replace("$input", json.dumps(variables["input"])), "createPost")
+    post = result.get("post") or {}
+    if not post.get("id"):
+        raise RuntimeError("Buffer accepted the request but did not return a TikTok Post ID.")
+    return post
+
+
+def buffer_get_tiktok_post(post_id: str) -> dict:
+    """Read the authoritative Buffer publishing status for a previously queued post."""
+    safe_id = json.dumps(post_id)
+    query = f"""
+    query FuroraTikTokPostStatus {{
+      post(input: {{ id: {safe_id} }}) {{
+        id status externalLink error {{ message }}
+      }}
+    }}
+    """
+    response = requests.post(
+        BUFFER_API_URL,
+        headers={"Authorization": f"Bearer {BUFFER_API_KEY}", "Content-Type": "application/json"},
+        json={"query": query},
+        timeout=45,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    if payload.get("errors"):
+        messages = "; ".join(str(e.get("message", "GraphQL error")) for e in payload["errors"])
+        raise RuntimeError(f"Buffer TikTok status query failed: {messages[:700]}")
+    post = (payload.get("data") or {}).get("post")
+    if not isinstance(post, dict) or not post.get("id"):
+        raise RuntimeError("Buffer did not return the saved TikTok post; keeping the Release and Post ID.")
+    return post
+
+
+def tiktok_submissions_today(rows: list, hmap: dict, now_local: datetime) -> int:
+    """Count TikTok submissions created on the current Asia/Dhaka calendar day."""
+    day = now_local.strftime("%Y-%m-%d")
+    count = 0
+    for existing in rows[1:]:
+        stamp = get_val(existing, hmap, "TikTok Submitted At (Asia/Dhaka)")
+        if stamp.startswith(day) and get_val(existing, hmap, "TikTok Post ID"):
+            count += 1
+    return count
+
+
 def notify_telegram(msg: str):
     if TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID:
         try:
@@ -367,7 +475,7 @@ def notify_telegram(msg: str):
 
 
 def delete_release(release_id: str) -> bool:
-    """Delete the source release only after all three configured platforms publish."""
+    """Delete the source release only after YouTube, Facebook, Instagram, and TikTok are confirmed published."""
     if not GITHUB_TOKEN or not release_id:
         return False
     response = requests.delete(
@@ -495,7 +603,7 @@ def main():
             if cached_meta_json and cached_meta_version == METADATA_VERSION and cached_source_hash == source_hash:
                 try:
                     candidate = json.loads(cached_meta_json)
-                    required_meta = {"yt_title", "yt_desc", "yt_tags", "fb_caption", "ig_caption"}
+                    required_meta = {"yt_title", "yt_desc", "yt_tags", "fb_caption", "ig_caption", "tt_caption"}
                     valid_text = all(isinstance(candidate.get(key), str) and candidate[key].strip()
                                      for key in ("yt_title", "yt_desc", "fb_caption", "ig_caption"))
                     valid_tags = isinstance(candidate.get("yt_tags"), list) and 5 <= len(candidate["yt_tags"]) <= 12
@@ -580,10 +688,90 @@ def main():
                 if not is_forced:
                     return
 
-            # All three configured platforms are published; TikTok is intentionally absent.
+            # TikTok is strictly last: the three direct publishers must be PUBLISHED first.
             fresh_rows = ws.get_all_values()
             fresh_row = fresh_rows[row_num - 1] if row_num - 1 < len(fresh_rows) else r
-            all_done = all(get_val(fresh_row, hmap, col) == "PUBLISHED" for col in ("YouTube Status", "Facebook Status", "Instagram Status"))
+            prior_three_done = all(
+                get_val(fresh_row, hmap, col) == "PUBLISHED"
+                for col in ("YouTube Status", "Facebook Status", "Instagram Status")
+            )
+            if not prior_three_done:
+                return
+
+            tt_status = get_val(fresh_row, hmap, "TikTok Status").upper()
+            tt_post_id = get_val(fresh_row, hmap, "TikTok Post ID")
+            tt_url = get_val(fresh_row, hmap, "TikTok URL")
+
+            # If a Buffer post already exists, poll it. Never create a second post
+            # merely because a status lookup failed or Buffer is still processing.
+            if tt_post_id:
+                tt_post = buffer_get_tiktok_post(tt_post_id)
+                buffer_status = str(tt_post.get("status", "")).lower()
+                if buffer_status == "sent":
+                    tt_url = tt_post.get("externalLink") or tt_url
+                    update_cells(ws, row_num, hmap, {
+                        "TikTok Status": "PUBLISHED",
+                        "TikTok URL": tt_url,
+                        "Last Error": "",
+                    })
+                    notify_telegram(
+                        f"🎵 <b>TikTok published via Buffer (Row {row_num})</b>\n"
+                        + (tt_url or "Buffer confirmed status: sent")
+                    )
+                elif buffer_status == "error":
+                    err_obj = tt_post.get("error") or {}
+                    detail = str(err_obj.get("message") or "Buffer reports TikTok publishing error.")
+                    update_cells(ws, row_num, hmap, {
+                        "TikTok Status": "ERROR",
+                        "Last Error": ("TikTok Buffer error: " + detail)[:900],
+                    })
+                    notify_telegram(
+                        f"⚠️ <b>TikTok needs manual review (Row {row_num})</b>\n"
+                        f"{detail[:600]}\nRelease and Buffer Post ID were retained; no duplicate retry was created."
+                    )
+                    return
+                else:
+                    update_cells(ws, row_num, hmap, {"TikTok Status": "QUEUED"})
+                    print(f"TikTok Buffer post {tt_post_id} is still {buffer_status or 'pending'}; waiting for sent.")
+                    return
+            else:
+                if tt_status == "ERROR":
+                    print("TikTok is in ERROR state; manual review is required before any retry.")
+                    return
+                now_dhaka = datetime.now(ZoneInfo("Asia/Dhaka"))
+                submitted_today = tiktok_submissions_today(rows, hmap, now_dhaka)
+                if submitted_today >= BUFFER_TIKTOK_DAILY_LIMIT:
+                    message = f"TikTok daily submission cap ({BUFFER_TIKTOK_DAILY_LIMIT}) reached for {now_dhaka:%Y-%m-%d} Asia/Dhaka."
+                    update_cells(ws, row_num, hmap, {"Last Error": message})
+                    notify_telegram(f"⏸️ <b>{message}</b>\nRow {row_num} remains queued; no TikTok post was created.")
+                    return
+                if not BUFFER_API_KEY:
+                    raise RuntimeError("BUFFER_API_KEY is missing; TikTok publishing is safely paused.")
+                tt_post = buffer_create_tiktok_post(video_url, meta["tt_caption"], disclose_ai)
+                tt_post_id = tt_post["id"]
+                submitted_at = datetime.now(ZoneInfo("Asia/Dhaka")).strftime("%Y-%m-%d %H:%M:%S %z")
+                update_cells(ws, row_num, hmap, {
+                    "TikTok Status": "QUEUED",
+                    "TikTok Post ID": tt_post_id,
+                    "TikTok Submitted At (Asia/Dhaka)": submitted_at,
+                    "Last Error": "",
+                    "Status": "FORCE_PUBLISH" if is_forced else "SCHEDULED",
+                    "Target Publish Slot (UTC)": (now_utc + timedelta(minutes=stagger_mins)).strftime("%Y-%m-%d %H:%M UTC"),
+                })
+                notify_telegram(
+                    f"📥 <b>TikTok added to Buffer queue (Row {row_num})</b>\n"
+                    f"Post ID: <code>{tt_post_id}</code>\n"
+                    "এটি এখনো TikTok-এ প্রকাশিত হয়েছে বলে গণ্য নয়; Buffer-এর sent status যাচাই চলবে।"
+                )
+                return
+
+            # Only four confirmed PUBLISHED statuses permit source Release deletion.
+            fresh_rows = ws.get_all_values()
+            fresh_row = fresh_rows[row_num - 1] if row_num - 1 < len(fresh_rows) else fresh_row
+            all_done = all(
+                get_val(fresh_row, hmap, col) == "PUBLISHED"
+                for col in ("YouTube Status", "Facebook Status", "Instagram Status", "TikTok Status")
+            )
             if all_done:
                 update_cells(ws, row_num, hmap, {
                     "Status": "PUBLISHED",
@@ -596,7 +784,7 @@ def main():
                 })
                 notify_telegram(
                     f"✅ <b>Furora Haven publishing complete (Row {row_num})</b>\n"
-                    "YouTube, Facebook and Instagram are published. TikTok is not part of this workflow."
+                    "YouTube, Facebook, Instagram and TikTok are confirmed published. Source Release cleanup attempted."
                 )
             return
 
