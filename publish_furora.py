@@ -735,8 +735,8 @@ def main():
                     print(f"TikTok Buffer post {tt_post_id} is still {buffer_status or 'pending'}; waiting for sent.")
                     return
             else:
-                if tt_status == "ERROR":
-                    print("TikTok is in ERROR state; manual review is required before any retry.")
+                if tt_status in {"ERROR", "SUBMITTING"}:
+                    print(f"TikTok is in {tt_status} state; manual review is required before any retry.")
                     return
                 now_dhaka = datetime.now(ZoneInfo("Asia/Dhaka"))
                 submitted_today = tiktok_submissions_today(rows, hmap, now_dhaka)
@@ -747,6 +747,9 @@ def main():
                     return
                 if not BUFFER_API_KEY:
                     raise RuntimeError("BUFFER_API_KEY is missing; TikTok publishing is safely paused.")
+                # Persist intent before the remote mutation. If the request times out
+                # after Buffer accepts it, a later run must not create a duplicate.
+                update_cells(ws, row_num, hmap, {"TikTok Status": "SUBMITTING"})
                 tt_post = buffer_create_tiktok_post(video_url, meta["tt_caption"], disclose_ai)
                 tt_post_id = tt_post["id"]
                 submitted_at = datetime.now(ZoneInfo("Asia/Dhaka")).strftime("%Y-%m-%d %H:%M:%S %z")
