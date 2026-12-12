@@ -736,7 +736,7 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
         "Each phrase MUST contain exactly 2 or 3 words and combine the exact animal species with a visible, realistic action from the supplied story. " +
         "Do not use generic terms, emotions, scenery, or broad phrases such as cute animals, happy moment, beautiful nature, animal friendship. " +
         "Examples of valid format: puppy playing; kitten chasing butterfly; rabbit hopping grass. " +
-        "Do not change or critique the story. Do not add explanations or markdown.\\n\\n" +
+        "Do not change or critique the story. Do not add explanations or markdown.\n\n" +
         "Story topic: " + String(parsed.story_topic || topicOrIdea || "") + "\\n" +
         "Title: " + String(parsed.shorts_title || "") + "\\n" +
         "Narration: " + script + "\\n" +
