@@ -701,9 +701,9 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
       "Scene 1 is the visible hook, Scene 2 the next causal action/complication, Scene 3 the truthful payoff. " +
       "If there are more than 3 prompts, combine overlapping beats without losing essential events. If fewer, divide existing events into three stages without inventing events. " +
       "Do not change story, narration, animal species/identity/roles, markings, location, props, outcome, safety or originality. Do not add characters, danger, rescue, contact, actions or twists. " +
-      "Preserve continuity and realistic animal behavior. Return only JSON.\\n" +
-      "Story topic: " + String(parsed.story_topic || topicOrIdea || "") + "\\nTitle: " + String(parsed.shorts_title || "") +
-      "\\nNarration: " + script + "\\nCurrent prompts (" + initialCount + "): " + JSON.stringify(prompts);
+      "Preserve continuity and realistic animal behavior. Return only JSON.\n" +
+      "Story topic: " + String(parsed.story_topic || topicOrIdea || "") + "\nTitle: " + String(parsed.shorts_title || "") +
+      "\nNarration: " + script + "\nCurrent prompts (" + initialCount + "): " + JSON.stringify(prompts);
     const sceneRepairSchema = {
       type: "OBJECT",
       properties: { action_prompts: { type: "ARRAY", minItems: 3, maxItems: 3, items: { type: "STRING" } } },
@@ -800,10 +800,10 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
         "Do not use generic terms, emotions, scenery, or broad phrases such as cute animals, happy moment, beautiful nature, animal friendship. " +
         "Examples of valid format: puppy playing; kitten chasing butterfly; rabbit hopping grass. " +
         "Do not change or critique the story. Do not add explanations or markdown.\n\n" +
-        "Story topic: " + String(parsed.story_topic || topicOrIdea || "") + "\\n" +
-        "Title: " + String(parsed.shorts_title || "") + "\\n" +
-        "Narration: " + script + "\\n" +
-        "Scene prompts: " + prompts.join(" | ") + "\\n" +
+        "Story topic: " + String(parsed.story_topic || topicOrIdea || "") + "\n" +
+        "Title: " + String(parsed.shorts_title || "") + "\n" +
+        "Narration: " + script + "\n" +
+        "Scene prompts: " + prompts.join(" | ") + "\n" +
         "Previous invalid keywords: " + JSON.stringify(keywords);
 
       const repairPayload = {
@@ -1233,7 +1233,7 @@ function auditFuroraOriginality_(story) {
       voiceover:x.story.voiceover, story_dna:x.story.dna,
       lexical_overlap_percent:Math.round(x.score*100)
     }));
-    const prompt = "You are a strict but fair story-originality auditor. Compare the candidate ONLY with the supplied closest archive entries. Do not call stories duplicates merely because they feature animals, friendship, kindness, curiosity, a forest/coast, or a happy ending. Those are broad genre elements. A high similarity score is justified only when the central premise/action mechanic and the sequence of events are substantially the same. Different species or props alone do not make a repeated premise original. Evaluate: (a) central action/premise, (b) animal roles, (c) hook mechanic, (d) obstacle/conflict, (e) reveal, (f) visual sequence, (g) payoff, and (h) title wording/title structure. Repeated title frames such as 'The Backyard ...' or 'The Little ...' should be flagged as title-pattern repetition, but a similar title alone must not make a genuinely different plot a duplicate. Return 0-100 similarity for the SINGLE closest match. Use 0-20 for clearly different plots sharing only genre or mood; 21-35 for some structural resemblance but materially different action; 36-60 for several matching structural elements; 61-100 only for essentially the same plot with superficial substitutions. If archive entry has missing/legacy DNA, do not assume it matches. Explain which concrete event sequence matches. Return ONLY JSON: {\"similarity_percent\":0,\"closest_story\":\"title or NONE\",\"same_core_premise\":false,\"matching_dimensions\":[],\"reason\":\"brief concrete explanation\"}.\\nCANDIDATE:\\n" + JSON.stringify({topic:story.story_topic,title:story.shorts_title,voiceover:story.voiceover_script,scenes:story.action_prompts,dna:dna}) + "\\nCLOSEST ARCHIVE STORIES:\\n" + JSON.stringify(compact);
+    const prompt = "You are a strict but fair story-originality auditor. Compare the candidate ONLY with the supplied closest archive entries. Do not call stories duplicates merely because they feature animals, friendship, kindness, curiosity, a forest/coast, or a happy ending. Those are broad genre elements. A high similarity score is justified only when the central premise/action mechanic and the sequence of events are substantially the same. Different species or props alone do not make a repeated premise original. Evaluate: (a) central action/premise, (b) animal roles, (c) hook mechanic, (d) obstacle/conflict, (e) reveal, (f) visual sequence, (g) payoff, and (h) title wording/title structure. Repeated title frames such as 'The Backyard ...' or 'The Little ...' should be flagged as title-pattern repetition, but a similar title alone must not make a genuinely different plot a duplicate. Return 0-100 similarity for the SINGLE closest match. Use 0-20 for clearly different plots sharing only genre or mood; 21-35 for some structural resemblance but materially different action; 36-60 for several matching structural elements; 61-100 only for essentially the same plot with superficial substitutions. If archive entry has missing/legacy DNA, do not assume it matches. Explain which concrete event sequence matches. Return ONLY JSON: {\"similarity_percent\":0,\"closest_story\":\"title or NONE\",\"same_core_premise\":false,\"matching_dimensions\":[],\"reason\":\"brief concrete explanation\"}.\nCANDIDATE:\n" + JSON.stringify({topic:story.story_topic,title:story.shorts_title,voiceover:story.voiceover_script,scenes:story.action_prompts,dna:dna}) + "\nCLOSEST ARCHIVE STORIES:\n" + JSON.stringify(compact);
     const apiKey = getFuroraProp_("GEMINI_API_KEY");
     const models = [FURORA_CONFIG.GEMINI_MODEL].concat(FURORA_CONFIG.GEMINI_FALLBACK_MODELS || []).filter(Boolean);
     let parsed = null, errors = [], successfulModel = "";
@@ -1784,13 +1784,13 @@ function sendFuroraErrorAlert_(stage, err, extra) {
     cache.put(key, "1", 900);
     const when = Utilities.formatDate(new Date(), "UTC", "yyyy-MM-dd HH:mm:ss 'UTC'");
     const guidance = getFuroraErrorGuidance_(stage, detail);
-    const message = "🚨 <b>Furora Haven System Error</b>\\n" +
-      "• <b>Stage:</b> " + escHtml_(String(stage || "Unknown").substring(0, 180)) + "\\n" +
-      "• <b>Time:</b> " + when + "\\n" +
-      (extra ? "• <b>Context:</b> " + escHtml_(String(extra).substring(0, 250)) + "\\n" : "") +
-      "• <b>Details:</b> <code>" + escHtml_(detail).substring(0, 2600) + "</code>\\n\\n" +
-      "🛠 <b>System action:</b> " + escHtml_(guidance.system) + "\\n" +
-      "➡️ <b>আপনার করণীয়:</b> " + escHtml_(guidance.user) + "\\n\\n" +
+    const message = "🚨 <b>Furora Haven System Error</b>\n" +
+      "• <b>Stage:</b> " + escHtml_(String(stage || "Unknown").substring(0, 180)) + "\n" +
+      "• <b>Time:</b> " + when + "\n" +
+      (extra ? "• <b>Context:</b> " + escHtml_(String(extra).substring(0, 250)) + "\n" : "") +
+      "• <b>Details:</b> <code>" + escHtml_(detail).substring(0, 2600) + "</code>\n\n" +
+      "🛠 <b>System action:</b> " + escHtml_(guidance.system) + "\n" +
+      "➡️ <b>আপনার করণীয়:</b> " + escHtml_(guidance.user) + "\n\n" +
       "Originality/Safety যাচাই ব্যর্থ হলে গল্প Queue-তে অনুমোদন করা হবে না।";
     sendFuroraMsg_(chatId, message);
   } catch (notifyErr) {
