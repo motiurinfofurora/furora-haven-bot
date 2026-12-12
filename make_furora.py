@@ -64,6 +64,8 @@ STRICT_BANNED_WORDS = {
 }
 
 # Benign environmental or stylistic words: sanitized/replaced in scripts & keywords instead of crashing
+VISUAL_EXCLUDE_TERMS = ("cartoon", "animation", "animated", "illustration", "3d", "cgi", "render", "toy", "plush", "stuffed animal", "drawing", "vector", "clipart", "game", "mascot")
+
 SOFT_SANITIZE_MAP = {
     "ocean": "coast",
     "landscape": "garden",
@@ -805,7 +807,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
                 if vid is None or vid in seen:
                     continue
                 tags = str(hit.get("tags", "")).lower()
-                if any(re.search(r"\\b" + re.escape(x) + r"\\b", tags) for x in STRICT_BANNED_WORDS + VISUAL_EXCLUDE_TERMS):
+                if any(re.search(r"\\b" + re.escape(x) + r"\\b", tags) for x in tuple(STRICT_BANNED_WORDS) + VISUAL_EXCLUDE_TERMS):
                     continue
                 matched = {sp for sp in expected if any(re.search(r"\\b" + re.escape(w) + r"s?\\b", tags) for w in aliases[sp])}
                 if not matched or (query_species and not (matched & query_species)):
@@ -988,13 +990,10 @@ def create_thumbnail(title: str, first_clip: str, out_jpg: str, work_dir: str):
 
 
 def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) -> str:
-    """Assemble a continuous visual timeline with restrained professional transitions."""
-    if not clips:
-        raise RuntimeError("Visual Edit Quality Gate: no source clips were supplied.")
-    # Keep transitions short and restrained so they support continuity
-    # instead of making the edit feel like a template slideshow.
-    transition_dur = 0.22
-    transition_types = ("fade", "smoothleft", "fade", "wipeleft")
+    """Build a unique-shot timeline; never loop clips to pad runtime."""
+    if len(clips) < 7:
+        raise RuntimeError("Visual Edit Quality Gate: at least 7 unique relevant clips are required.")
+    transition = 0.12
     durations = []
     for clip in clips:
         probe = subprocess.run(
@@ -1003,63 +1002,42 @@ def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) ->
             capture_output=True, text=True, check=True
         )
         duration = float(probe.stdout.strip())
-        if duration <= transition_dur + 0.25:
-            raise RuntimeError(f"Visual Edit Quality Gate: source shot is too short: {clip}")
+        if duration <= transition + 0.25:
+            raise RuntimeError("Visual Edit Quality Gate: source shot is too short: " + clip)
         durations.append(duration)
-
-    # Use every unique downloaded shot before recycling. Rotate each fallback
-    # cycle so the same shot never sits directly beside itself.
-    sequence, elapsed, cycle = [], 0.0, 0
-    while elapsed < total_dur + transition_dur:
-        order = list(range(len(clips)))
-        if cycle:
-            shift = cycle % len(order)
-            order = order[shift:] + order[:shift]
-            if len(order) > 1 and sequence and order[0] == sequence[-1]:
-                order = order[1:] + order[:1]
-        for idx in order:
-            sequence.append(idx)
-            elapsed += durations[idx] - (transition_dur if len(sequence) > 1 else 0.0)
-            if elapsed >= total_dur + transition_dur:
-                break
-        cycle += 1
-        if cycle > 8:
-            raise RuntimeError("Visual Edit Quality Gate: could not build a long enough shot sequence.")
-
+    available = sum(durations) - transition * (len(clips) - 1)
+    if available < total_dur - 0.05:
+        raise RuntimeError(
+            "Visual Edit Quality Gate: unique clips cover only " + format(available, ".1f") +
+            "s; need " + format(total_dur, ".1f") + "s. Refusing to repeat footage."
+        )
     inputs, filters = [], []
-    for i, idx in enumerate(sequence):
-        inputs.extend(["-i", clips[idx]])
-        # Normalize every input before xfade. Matching dimensions, pixel
-        # aspect, frame rate and time base avoids common xfade failures.
+    for i, clip in enumerate(clips):
+        inputs.extend(["-i", clip])
         filters.append(
-            f"[{i}:v]scale={VIDEO_WIDTH}:{VIDEO_HEIGHT}:force_original_aspect_ratio=increase,"
-            f"crop={VIDEO_WIDTH}:{VIDEO_HEIGHT},setsar=1,settb=AVTB,"
-            f"setpts=PTS-STARTPTS,fps={FPS},format=yuv420p[v{i}]"
+            "[" + str(i) + ":v]scale=1080:1920:force_original_aspect_ratio=increase,"
+            "crop=1080:1920,setsar=1,settb=AVTB,setpts=PTS-STARTPTS,fps=30,format=yuv420p[v" + str(i) + "]"
         )
-
-    previous = "v0"
-    accumulated = durations[sequence[0]]
-    for i in range(1, len(sequence)):
-        label = f"xf{i}"
-        transition = transition_types[(i - 1) % len(transition_types)]
-        offset = max(0.0, accumulated - transition_dur)
+    previous, elapsed = "v0", durations[0]
+    for i in range(1, len(clips)):
+        label = "xf" + str(i)
+        offset = max(0.0, elapsed - transition)
         filters.append(
-            f"[{previous}][v{i}]xfade=transition={transition}:duration={transition_dur:.2f}:offset={offset:.3f}[{label}]"
+            "[" + previous + "][v" + str(i) + "]xfade=transition=fade:duration=0.12:offset=" +
+            format(offset, ".3f") + "[" + label + "]"
         )
-        accumulated += durations[sequence[i]] - transition_dur
+        elapsed += durations[i] - transition
         previous = label
-
     output = os.path.join(work_dir, "stitched.mp4")
-    filters.append(f"[{previous}]trim=duration={total_dur:.2f},setpts=PTS-STARTPTS[vfinal]")
+    filters.append("[" + previous + "]trim=duration=" + format(total_dur, ".2f") + ",setpts=PTS-STARTPTS[vfinal]")
     subprocess.run(
         ["ffmpeg", "-y", "-threads", "2", *inputs, "-filter_complex", ";".join(filters),
          "-map", "[vfinal]", "-an", "-c:v", "libx264", "-preset", "veryfast",
          "-crf", "21", "-pix_fmt", "yuv420p", "-r", str(FPS),
-         "-t", f"{total_dur:.2f}", output],
+         "-t", format(total_dur, ".2f"), output],
         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
     )
     return output
-
 
 def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb_jpg: str,
                        mood: str, out_mp4: str, work_dir: str, story_seed: str = "",
