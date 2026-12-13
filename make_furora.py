@@ -986,12 +986,20 @@ def _frame_dhash(video_path: str, second: float) -> str:
     return format(bits, "016x")
 
 
-def fingerprint_video_clip(path: str) -> Dict[str, str]:
+def fingerprint_video_clip(path: str) -> Dict[str, object]:
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
-    return {"sha256": digest.hexdigest(), "dhash": _frame_dhash(path, 1.0), "sample_time": "1.0"}
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "default=noprint_wrappers=1:nokey=1", path],
+        capture_output=True, text=True, check=True
+    )
+    duration = max(0.2, float(probe.stdout.strip()))
+    sample_times = sorted(set(round(min(duration - 0.1, max(0.0, duration * p)), 2) for p in (0.2, 0.5, 0.8)))
+    frames = [{"dhash": _frame_dhash(path, t), "sample_time": str(t)} for t in sample_times]
+    return {"sha256": digest.hexdigest(), "frames": frames}
 
 
 def _hash_distance(left: str, right: str) -> int:
@@ -1001,12 +1009,13 @@ def _hash_distance(left: str, right: str) -> int:
         return 64
 
 
-def is_duplicate_fingerprint(candidate: Dict[str, str], existing: List[Dict[str, str]]) -> bool:
-    for item in existing:
-        if candidate.get("sha256") and candidate["sha256"] == item.get("sha256"):
-            return True
-        if candidate.get("dhash") and item.get("dhash") and _hash_distance(candidate["dhash"], item["dhash"]) <= 5:
-            return True
+def is_duplicate_fingerprint(candidate: Dict[str, object], existing: List[Dict[str, str]]) -> bool:
+    if any(candidate.get("sha256") and candidate["sha256"] == item.get("sha256") for item in existing):
+        return True
+    for frame in candidate.get("frames", []):
+        for item in existing:
+            if item.get("dhash") and _hash_distance(str(frame.get("dhash", "")), item["dhash"]) <= 5:
+                return True
     return False
 
 
@@ -1015,9 +1024,11 @@ def save_video_fingerprints(ws, story_id: str, clips: List[str], rendered_video:
     records = []
     for clip in clips:
         fp = fingerprint_video_clip(clip)
-        records.append([story_id, "SOURCE_CLIP", fp["sha256"], fp["dhash"], fp["sample_time"], stamp, os.path.basename(clip)])
+        for frame in fp["frames"]:
+            records.append([story_id, "SOURCE_CLIP", fp["sha256"], frame["dhash"], frame["sample_time"], stamp, os.path.basename(clip)])
     final_fp = fingerprint_video_clip(rendered_video)
-    records.append([story_id, "RENDERED_VIDEO", final_fp["sha256"], final_fp["dhash"], final_fp["sample_time"], stamp, "final-short.mp4"])
+    for frame in final_fp["frames"]:
+        records.append([story_id, "RENDERED_VIDEO", final_fp["sha256"], frame["dhash"], frame["sample_time"], stamp, "final-short.mp4"])
     if records:
         ws.append_rows(records, value_input_option="RAW")
 
@@ -1179,205 +1190,6 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 7, sc
         raise RuntimeError("Visual Quality Gate: each locked-story species needs at least two verified clips and four total.")
     return accepted[:14]
 
-
-def generate_story_from_verified_footage(clips: List[str], initial_topic: str,
-                                         history_text: str) -> Dict:
-    """Create the final episode only from Vision-verified visible footage."""
-    api_key = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_AI_API_KEY") or "").strip()
-    if not api_key:
-        raise RuntimeError("Final Story Gate: Gemini API key missing.")
-    evidence = []
-    for index, clip in enumerate(clips, start=1):
-        meta = VERIFIED_CLIP_METADATA.get(os.path.abspath(clip))
-        if not meta:
-            raise RuntimeError("Final Story Gate: a selected clip has no Vision evidence.")
-        evidence.append({
-            "clip": index, "species": meta["species"], "visible_action": meta["visible_action"],
-            "setting": meta.get("setting", ""), "visual_quality": meta.get("visual_quality", ""),
-            "score": meta["score"]
-        })
-    if len(evidence) < 5:
-        raise RuntimeError("Final Story Gate: at least 5 coherent Vision-verified clips are required.")
-
-    prompt = (
-        "You are Furora Haven's senior short-form animal storyteller. Create an original, "
-        "heartwarming 18-50 second US-audience micro-story using ONLY the visible evidence below. "
-        "The footage has already been selected and verified. This is not permission to invent events.\\n\\n"
-        "NON-NEGOTIABLE FOOTAGE TRUTH: Every narrated action must be directly supported by one or more "
-        "listed visible_action descriptions. Do not invent contact, rescue, friendship, cause/effect, "
-        "identity continuity, object interaction, facial emotion, dialogue, or an outcome that is not "
-        "shown. Use only these target species: " + ", ".join(TARGET_STORY_SPECIES) + ". "
-        "Never add unrelated animals or create a random montage. For two-species stories, give each animal "
-        "a clear role supported by the footage. Claim rescue, friendship, contact, or cause-and-effect only "
-        "when the listed visual evidence explicitly proves it; otherwise tell a truthful parallel-moment story "
-        "without suggesting they met. Do not invent identity continuity across different animals or locations. "
-        "No anthropomorphic or impossible behavior.\\n\\n"
-        "ANIMAL-TO-ANIMAL KINDNESS: When the verified footage genuinely shows one animal helping, guiding, "
-        "protecting, or cooperating with another, give that relationship a clear and emotionally satisfying role. "
-        "A reciprocal-help reveal or flashback is welcome ONLY when the footage visibly supports both directions "
-        "of help and the same individuals can be reliably identified; otherwise do not imply a prior rescue, "
-        "meeting, friendship, or cause-and-effect. Never force a rescue plot when the evidence shows play, "
-        "curiosity, family behavior, or another stronger natural story.\\n\\n"
-        "CREATIVE QUALITY: Write a complete miniature story, not a list of animal facts or a generic montage. "
-        "The first 1-2 seconds must begin in the middle of the strongest verified animal action; the first spoken "
-        "sentence must name the animal and describe that visible action immediately. No greeting, introduction, "
-        "background setup, rhetorical filler, or slow establishing beat. Build a simple causal progression: "
-        "instant hook, clear goal/interaction, one meaningful escalation or reveal, and a warm, satisfying payoff. "
-        "Introduce a fresh visual or emotional beat every 2-4 seconds without repeating the same shot or idea. "
-        "Use vivid concrete verbs and natural conversational American English; avoid cliches, filler, repetitive "
-        "adjectives, and generic lines such as 'animals are amazing'. Keep the story instantly understandable "
-        "with sound off. Narration must contain 30-48 spoken words and fit the 20-24 second target, while the "
-        "rendered video remains within the existing hard 18-50 second technical limit. Leave a brief visual-only "
-        "payoff when the verified footage allows it. Family-friendly; no danger, distress, or imitation-risk behavior. "
-        "Exactly 3 chronological scene prompts: hook, progression/reveal, and payoff. Each prompt must identify "
-        "the same verified animal(s), visible action, and relevant continuity details; do not invent markings, "
-        "props, camera-visible events, or identity continuity absent from evidence. Return exactly 3 distinct "
-        "searchable keywords, each 2-3 words, for the actual species/actions. "
-        "Make title specific and non-generic. content_mood must be heartwarming. "
-        "creative_style must be one of Heartwarming Bond, Playful Entertainment, Curious Surprise, "
-        "Emotional Connection. Character dialogue must be an empty array.\\n\\n"
-        "ORIGINALITY: Avoid repeating the following recent story topics/titles/scripts. Change the "
-        "central action, hook, animal role, setting interaction, and payoff; changing only species or "
-        "title is not enough.\\n" + history_text[:9000] +
-        "\\n\\nINITIAL CREATIVE INTENT (inspiration only; discard any event not supported by footage): " +
-        str(initial_topic or "")[:500] +
-        "\\n\\nVISION-VERIFIED FOOTAGE EVIDENCE (JSON):\\n" + json.dumps(evidence, ensure_ascii=False) +
-        "\\n\\nReturn ONLY valid JSON with keys: story_topic, content_mood, creative_style, shorts_title, " +
-        "voiceover_script, action_prompts (3 strings), keywords (3 strings), character_dialogue (empty array), " +
-        "story_dna (object with animal_roles, hook_mechanic, setting, conflict, reveal, payoff, visual_signature)."
-    );
-    schema = {
-        "type": "OBJECT",
-        "properties": {
-            "story_topic": {"type": "STRING"},
-            "content_mood": {"type": "STRING"},
-            "creative_style": {"type": "STRING"},
-            "shorts_title": {"type": "STRING"},
-            "voiceover_script": {"type": "STRING"},
-            "action_prompts": {"type": "ARRAY", "minItems": 3, "maxItems": 3, "items": {"type": "STRING"}},
-            "keywords": {"type": "ARRAY", "minItems": 3, "maxItems": 3, "items": {"type": "STRING"}},
-            "character_dialogue": {"type": "ARRAY", "items": {"type": "STRING"}},
-            "story_dna": {
-                "type": "OBJECT",
-                "properties": {
-                    "animal_roles": {"type": "STRING"},
-                    "hook_mechanic": {"type": "STRING"},
-                    "setting": {"type": "STRING"},
-                    "conflict": {"type": "STRING"},
-                    "reveal": {"type": "STRING"},
-                    "payoff": {"type": "STRING"},
-                    "visual_signature": {"type": "STRING"}
-                },
-                "required": ["animal_roles", "hook_mechanic", "setting", "conflict", "reveal", "payoff", "visual_signature"]
-            }
-        },
-        "required": ["story_topic", "content_mood", "creative_style", "shorts_title",
-                     "voiceover_script", "action_prompts", "keywords", "story_dna"]
-    }
-    models = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.1-flash-lite"]
-    errors = []
-    # Keep the strict quality/evidence gates, but repair rejected drafts instead of
-    # abandoning the whole video-generation run after one weak opening hook.
-    repair_feedback = ""
-    for model in models:
-        for draft_attempt in range(1, 4):
-            request_prompt = prompt
-            if repair_feedback:
-                request_prompt += (
-                    "\\n\\nMANDATORY REVISION AFTER QUALITY REVIEW: The previous draft was rejected: "
-                    + repair_feedback[:700]
-                    + ". Rewrite the complete story, not just the first words. The FIRST sentence must "
-                    "start with a concrete, filmable animal action already visible in the evidence "
-                    "(for example: 'The puppy skids through the puddle...' only if that exact action is "
-                    "verified). Do not start with background, a name introduction, a general statement, "
-                    "or a rhetorical setup. Make the hook specific, immediate, and truthful. Keep all "
-                    "other footage, word-count, originality, and safety requirements."
-                )
-            story = None
-            # Retry temporary Gemini service/rate-limit/network failures with backoff.
-            for api_attempt in range(1, 4):
-                try:
-                    response = requests.post(
-                        "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent",
-                        params={"key": api_key},
-                        json={"contents": [{"parts": [{"text": request_prompt}]}],
-                              "generationConfig": {"responseMimeType": "application/json",
-                                                   "responseSchema": schema, "temperature": 0.45,
-                                                   "maxOutputTokens": 4096}},
-                        timeout=(15, 75)
-                    )
-                    if response.status_code in (408, 429, 500, 502, 503, 504):
-                        raise requests.exceptions.HTTPError(
-                            "Temporary Gemini HTTP " + str(response.status_code),
-                            response=response
-                        )
-                    response.raise_for_status()
-                    body = response.json()
-                    candidates = body.get("candidates") or []
-                    if not candidates:
-                        raise ValueError("Gemini returned no candidates.")
-                    parts = candidates[0].get("content", {}).get("parts", [])
-                    raw = next((p.get("text", "") for p in parts if p.get("text")), "")
-                    if not raw:
-                        raise ValueError("Gemini returned an empty story response.")
-                    story = json.loads(raw)
-                    break
-                except (requests.exceptions.Timeout, requests.exceptions.ConnectionError,
-                        requests.exceptions.ChunkedEncodingError,
-                        requests.exceptions.HTTPError) as exc:
-                    status = getattr(getattr(exc, "response", None), "status_code", None)
-                    errors.append(model + " API attempt " + str(api_attempt) + ": " + str(exc)[:180])
-                    if status in (400, 401, 403, 404):
-                        break
-                    if api_attempt < 3:
-                        time.sleep(min(12, 2 ** api_attempt) + random.uniform(0, 0.8))
-                except Exception as exc:
-                    errors.append(model + " response attempt " + str(api_attempt) + ": " + str(exc)[:180])
-                    break
-            if story is None:
-                # A transient outage on one model must not prevent trying the next model.
-                repair_feedback = ""
-                continue
-
-            try:
-                title = str(story.get("shorts_title", "")).strip()
-                script = str(story.get("voiceover_script", "")).strip()
-                kws = story.get("keywords", [])
-                prompts = story.get("action_prompts", [])
-                if not isinstance(kws, list) or len(kws) != 3 or not isinstance(prompts, list) or len(prompts) != 3:
-                    raise ValueError("Story must contain exactly 3 scene prompts and 3 keywords.")
-                if any(len(str(k).split()) not in (2, 3) for k in kws):
-                    raise ValueError("Each footage keyword must contain 2-3 words.")
-                validate_story_quality(title, script, ", ".join(map(str, kws)))
-                # Fail closed if the generated story references an animal/action absent from the evidence.
-                evidence_text = " ".join(
-                    str(x.get(k, "")) for x in evidence for k in ("species", "visible_action", "setting")
-                ).lower()
-                story_text = (title + " " + script + " " + " ".join(prompts)).lower()
-                animal_terms = [x["species"].lower() for x in evidence if x["species"]]
-                if not animal_terms or not any(term in story_text for term in animal_terms):
-                    raise ValueError("Story does not explicitly match the Vision-verified animal species.")
-                action_tokens = set(re.findall(r"[a-z]{4,}", evidence_text))
-                story_tokens = set(re.findall(r"[a-z]{4,}", story_text))
-                overlap = len(action_tokens & story_tokens)
-                if overlap < 2:
-                    raise ValueError("Story lacks sufficient wording overlap with visible footage evidence.")
-                story["content_mood"] = "heartwarming"
-                story["character_dialogue"] = []
-                story["keywords"] = [str(k).strip() for k in kws]
-                story["action_prompts"] = [str(p).strip() for p in prompts]
-                story["story_dna"] = story.get("story_dna") or {}
-                return story
-            except Exception as exc:
-                repair_feedback = str(exc)
-                errors.append(model + " draft " + str(draft_attempt) + ": " + repair_feedback[:240])
-                # Next attempt receives precise feedback and must repair the rejected story.
-                continue
-    raise RuntimeError(
-        "Footage-first story generation exhausted all safe Gemini retries; "
-        "no video was rendered from an unverified/low-quality story. Details: "
-        + " | ".join(errors)[-1200:]
-    )
 
 def create_subtitle_png(text: str, is_hook: bool, out_png: str):
     w, h = 980, 240
