@@ -386,8 +386,8 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     "Never begin with a character introduction or phrases such as Meet [name], This is [name], Here is [name], Introducing [name], Once upon a time, There was, One day, In a quiet, Today we, Imagine, Welcome, or Let me tell you. " +
     "Do not introduce the animal, narrator, channel, or setting before the action begins. " +
     "No establishing shot, slow intro, logo, brand name, title card, greeting, or explanatory setup. The hook must be truthful to the story payoff, not fake bait.\n\n" +
-    "STORY & RETENTION — FIXED SHORTS STANDARD: The finished video MUST be 25-50 seconds total. Design a complete story that fits this runtime naturally; do not pad a short idea. " +
-    "Write 45-75 spoken English words in natural American English, paced clearly, with narration ending before the final visual payoff. Leave a short visual-only payoff; do not add filler or repeated shots. If the premise cannot be told clearly in this runtime, simplify or clarify the story rather than adding empty scenes. " +
+    "STORY & RETENTION — FIXED SHORTS STANDARD: The finished video MUST be 20-24 seconds total, matching the video renderer. Design the complete story for this runtime; do not pad it with filler. " +
+    "Write 30-48 spoken English words in natural American English, paced clearly, and keep narration at or below 21 seconds. Leave a short visual-only payoff; do not add repeated shots. If the premise cannot be told clearly in 20-24 seconds, simplify it rather than extending the video. " +
     "Use a clear progression: immediate hook -> meaningful complication or goal -> escalating action -> "
     "clear satisfying payoff. Introduce a new meaningful visual beat about every 2-4 seconds. End on an image or " +
     "motion that can transition naturally back to the opening for a seamless loop. Avoid repetitive beats and filler.\n\n" +
@@ -399,7 +399,7 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     "Invent a concrete, specific event rather than selecting a generic template. Possible broad story engines include: a harmless chase reversal; a visible physical puzzle; a funny misunderstanding; unexpected teamwork; discovery of a natural phenomenon; reciprocal help with a visible flashback; a harmless everyday predicament; a rhythm/mimicry game; a parent-young learning moment; adapting to changing weather or water; a clever second attempt after failure; or believable play/courtship behavior. These are inspiration categories only—do not reuse their familiar stock execution. Create a fresh combination with a distinctive action viewers can recognize in the first second.\n" +
     "Every episode must have at least FOUR clearly distinctive elements among: (1) first-frame hook mechanic, (2) central animal action, (3) animal roles/relationship, (4) obstacle or conflict, (5) reveal/twist, (6) setting interaction, (7) visual signature, (8) final emotional payoff. At least TWO of these must be genuinely new compared with the closest archive stories, and the central action/event sequence must not substantially match any previous story.\n" +
     "Do not force danger, rescue, gifts, object carrying, sleeping companions, or a human intervention. Do not use fake suspense, misleading hooks, random magical behavior, impossible animal intelligence, or anthropomorphic actions. The main action must be physically visible, species-plausible, and different from simply carrying, gifting, or placing an object.\n\n"
-    "VISUAL PROMPTS: Return exactly 3 connected scene prompts for a 25-50 second vertical video. Each prompt MUST show a specific visible story beat that advances the same story; do not write generic animal beauty shots or unrelated stock-footage descriptions. " +
+    "VISUAL PROMPTS: Return exactly 3 connected scene prompts for a 20-24 second vertical video. Each prompt MUST show a specific visible story beat that advances the same story; do not write generic animal beauty shots or unrelated stock-footage descriptions. " +
     "Scene 1 shows the exact hook action; Scene 2 shows the next causal action or complication; Scene 3 shows the truthful payoff. Maintain the same individual animal(s), exact species, coat colors/markings, size, accessories, location, lighting continuity, and relevant props in every scene. " +
     "Use realistic anatomy, animal behavior, physics, and natural expressions. Keep the animal(s) as the dominant subject. " +
     "No visible human faces; if a human is essential, show only hands or a partial body. No text, subtitles, logos, " +
@@ -492,7 +492,7 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     responseParts.forEach(part => {
       if (part.text && !part.thought) responseText += part.text;
     });
-    responseText = responseText.replace(/\`\`\`json/gi, "").replace(/\`\`\`/g, "").trim();
+    responseText = responseText.replace(/\x60\x60\x60json/gi, "").replace(/\x60\x60\x60/g, "").trim();
     if (!responseText) {
       throw new Error("Gemini returned no usable JSON text; finishReason=" + (candidate.finishReason || "NO_TEXT"));
     }
@@ -575,7 +575,7 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     const retryPayload = JSON.parse(JSON.stringify(payload));
     retryPayload.contents[0].parts[0].text =
       prompt + "\n\nCRITICAL OUTPUT REPAIR: Your previous response omitted voiceover_script. " +
-      "Generate the COMPLETE story again. voiceover_script is REQUIRED and MUST be a non-empty natural American-English narration of about 45-75 words for a 25-50 second Short. " +
+      "Generate the COMPLETE story again. voiceover_script is REQUIRED and MUST be a non-empty natural American-English narration of about 30-48 words for a 20-24 second Short, with narration at or below 21 seconds. " +
       "Do not return an empty string, null, or omit this key. Return the complete JSON object matching the response schema.";
     const retryResp = UrlFetchApp.fetch(successfulUrl, {
       method: "post",
@@ -895,8 +895,8 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     }
   }
   const spokenWordCount = script.split(/\s+/).filter(Boolean).length;
-  if (spokenWordCount < 45 || spokenWordCount > 75) {
-    throw new Error("Narration length gate: expected 45-75 words for a 25-50 second Short; received " + spokenWordCount + ". No story was queued.");
+  if (spokenWordCount < 30 || spokenWordCount > 48) {
+    throw new Error("Narration length gate: expected 30-48 words for a 20-24 second Short; received " + spokenWordCount + ". No story was queued.");
   }
   const characterDialogue = Array.isArray(parsed.character_dialogue)
     ? parsed.character_dialogue.map(x => String(x).trim())
