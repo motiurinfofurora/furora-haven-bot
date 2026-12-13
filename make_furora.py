@@ -1447,30 +1447,64 @@ def order_clips_for_retention(clips: List[str]) -> List[str]:
     return chosen
 
 def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) -> str:
-    """Use a fast action-first opening, then measured story and payoff shots."""
+    """Build an action-first edit while adapting every shot to its real source duration."""
     if len(clips) < 5:
         raise RuntimeError("Visual Edit Quality Gate: at least 5 unique relevant clips are required.")
+
     transition = 0.08
-    shot_durations = [1.60, 2.00]
-    remaining = len(clips) - 2
-    available = total_dur + transition * (len(clips) - 1) - sum(shot_durations)
-    if remaining < 1 or available <= 0:
-        raise RuntimeError("Retention Edit Quality Gate: insufficient timeline for selected clips.")
-    base = available / remaining
-    shot_durations.extend([base] * remaining)
-    if len(shot_durations) >= 3:
-        shot_durations[-1] += 0.15
-        shot_durations[-2] -= 0.15
-    inputs, filters = [], []
-    for i, (clip, shot_duration) in enumerate(zip(clips, shot_durations)):
+    source_limits = []
+    for clip in clips:
         probe = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries", "format=duration",
              "-of", "default=noprint_wrappers=1:nokey=1", clip],
             capture_output=True, text=True, check=True
         )
-        duration = float(probe.stdout.strip())
-        if duration < shot_duration + 0.05:
-            raise RuntimeError("Visual Edit Quality Gate: source shot is too short for its retention timeline: " + clip)
+        try:
+            source_duration = float(probe.stdout.strip())
+        except (TypeError, ValueError):
+            raise RuntimeError("Visual Edit Quality Gate: could not read source duration: " + clip)
+        usable_duration = source_duration - 0.05
+        if usable_duration < 0.80:
+            raise RuntimeError(
+                "Visual Edit Quality Gate: verified source clip is shorter than 0.85 seconds; "
+                "fetch another usable shot instead of stretching it: " + clip
+            )
+        source_limits.append(usable_duration)
+
+    # Xfade overlaps adjacent shots, so source shots must add up to the target
+    # duration plus the overlap time. Allocate evenly, then redistribute time
+    # from short sources to longer ones instead of failing on a fixed timeline.
+    target_shot_total = total_dur + transition * (len(clips) - 1)
+    capacity_total = sum(source_limits)
+    if capacity_total + 0.001 < target_shot_total:
+        raise RuntimeError(
+            "Visual Edit Quality Gate: verified footage is too short for the requested "
+            f"{total_dur:.2f}s edit (usable source capacity {capacity_total - transition * (len(clips) - 1):.2f}s). "
+            "Fetch more verified footage; do not loop or stretch unrelated shots."
+        )
+
+    shot_durations = [0.0] * len(clips)
+    active = set(range(len(clips)))
+    remaining = target_shot_total
+    while active and remaining > 0.001:
+        share = remaining / len(active)
+        saturated = [i for i in active if source_limits[i] - shot_durations[i] <= share]
+        if not saturated:
+            for i in active:
+                shot_durations[i] += share
+            remaining = 0.0
+            break
+        for i in saturated:
+            addition = max(0.0, source_limits[i] - shot_durations[i])
+            shot_durations[i] += addition
+            remaining -= addition
+            active.remove(i)
+
+    if remaining > 0.01 or any(d < 0.80 for d in shot_durations):
+        raise RuntimeError("Visual Edit Quality Gate: could not allocate a safe timeline across verified source clips.")
+
+    inputs, filters = [], []
+    for i, (clip, shot_duration) in enumerate(zip(clips, shot_durations)):
         inputs.extend(["-i", clip])
         filters.append(
             "[" + str(i) + ":v]trim=duration=" + format(shot_duration, ".3f") +
@@ -1497,6 +1531,7 @@ def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) ->
          "-t", format(total_dur, ".2f"), output],
         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
     )
+    print("Adaptive shot timeline: " + " | ".join(format(d, ".2f") + "s" for d in shot_durations))
     return output
 
 def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb_jpg: str,
