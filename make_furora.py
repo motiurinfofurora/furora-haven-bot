@@ -1022,7 +1022,8 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
                     # species to a hard-coded list (fish, insects, reptiles, all birds, etc.).
                     query_terms = [t for t in re.findall(r"[a-z]{3,}", query.lower())
                                    if t not in {"close", "outdoors", "animal", "wildlife", "playing", "running",
-                                                "flying", "swimming", "jumping", "walking", "nature"}]
+                                                "flying", "swimming", "jumping", "walking", "nature",
+                                                "cute", "wild", "farm", "behavior", "animals"}]
                     if query_terms and not any(re.search(r"\b" + re.escape(t) + r"s?\b", tags) for t in query_terms):
                         continue
                     variants = hit.get("videos", {})
