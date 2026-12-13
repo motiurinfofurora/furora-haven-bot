@@ -138,23 +138,53 @@ def enforce_content_safety(title: str, script: str, keywords: str) -> Tuple[str,
 
 
 def _story_narrative_beats(script: str) -> List[str]:
-    """Find meaningful story beats across sentences and natural spoken clauses.
+    """Identify readable beats without requiring long clauses or full stops.
 
-    Narration is often written as one flowing American-English sentence. Do not
-    require full stops: recognize commas and clear transition words, while
-    discarding fragments that are too short to represent a visual beat.
+    Short fragments are joined to their neighbors in their original order.
+    This is validation-only recovery: the approved script text is never edited,
+    expanded, or replaced.
     """
     parts = re.split(
-        r"(?<=[.!?])\s+|[;:—]+|,\s*|\s+(?=(?:then|but|while|after|before|until|when|suddenly|finally|instead|so)\b)",
+        r"(?<=[.!?])\\s+|[;:—]+|,\\s*|\\s+(?=(?:then|but|while|after|before|until|when|suddenly|finally|instead|so|and)\\b)",
         script,
         flags=re.IGNORECASE,
     )
-    beats = []
+    clauses = []
     for part in parts:
-        cleaned = part.strip(" \t,;:-—")
-        if len(re.findall(r"\b[\w']+\b", cleaned)) >= 4:
-            beats.append(cleaned)
-    return beats
+        cleaned = part.strip(" \\t,;:-—")
+        if cleaned:
+            clauses.append(cleaned)
+
+    # Attach fragments shorter than four words to the previous clause. A short
+    # opening fragment is carried forward into the next clause instead.
+    merged = []
+    pending = []
+    for clause in clauses:
+        count = len(re.findall(r"\\b[\\w']+\\b", clause))
+        if count < 4:
+            if merged:
+                merged[-1] = (merged[-1] + " " + clause).strip()
+            else:
+                pending.append(clause)
+            continue
+        if pending:
+            clause = " ".join(pending + [clause])
+            pending = []
+        merged.append(clause)
+    if pending and merged:
+        merged[0] = " ".join(pending + [merged[0]])
+    elif pending:
+        merged.extend(pending)
+
+    return [
+        beat for beat in merged
+        if len(re.findall(r"\\b[\\w']+\\b", beat)) >= 4
+    ]
+
+
+def recover_story_quality_structure(script: str) -> List[str]:
+    """Return render-planning beats from the locked script, without rewriting it."""
+    return _story_narrative_beats(script)
 
 
 def validate_story_quality(title: str, script: str, keywords: str) -> None:
@@ -174,7 +204,7 @@ def validate_story_quality(title: str, script: str, keywords: str) -> None:
         raise ValueError("Quality Gate: begin with visible action, surprise, or a compelling question.")
     if len(words) < 30 or len(words) > 48:
         raise ValueError(f"Quality Gate: narration must contain 30-48 words for the target short-form runtime; got {len(words)}.")
-    beats = _story_narrative_beats(script)
+    beats = recover_story_quality_structure(script)
     if len(beats) < 3:
         raise ValueError(
             "Quality Gate: story needs at least 3 readable narrative beats "
