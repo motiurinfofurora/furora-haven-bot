@@ -1122,22 +1122,33 @@ def generate_story_from_verified_footage(clips: List[str], initial_topic: str,
         "voiceover_script, action_prompts (3 strings), keywords (3 strings), character_dialogue (empty array), " +
         "story_dna (object with animal_roles, hook_mechanic, setting, conflict, reveal, payoff, visual_signature)."
     );
-    const schema = {
-        type: "OBJECT",
-        properties: {
-            story_topic: {type:"STRING"}, content_mood:{type:"STRING"}, creative_style:{type:"STRING"},
-            shorts_title:{type:"STRING"}, voiceover_script:{type:"STRING"},
-            action_prompts:{type:"ARRAY",minItems:3,maxItems:3,items:{type:"STRING"}},
-            keywords:{type:"ARRAY",minItems:3,maxItems:3,items:{type:"STRING"}},
-            character_dialogue:{type:"ARRAY",items:{type:"STRING"}},
-            story_dna:{type:"OBJECT",properties:{
-                animal_roles:{type:"STRING"},hook_mechanic:{type:"STRING"},setting:{type:"STRING"},
-                conflict:{type:"STRING"},reveal:{type:"STRING"},payoff:{type:"STRING"},
-                visual_signature:{type:"STRING"}
-            },required:["animal_roles","hook_mechanic","setting","conflict","reveal","payoff","visual_signature"]}
+    schema = {
+        "type": "OBJECT",
+        "properties": {
+            "story_topic": {"type": "STRING"},
+            "content_mood": {"type": "STRING"},
+            "creative_style": {"type": "STRING"},
+            "shorts_title": {"type": "STRING"},
+            "voiceover_script": {"type": "STRING"},
+            "action_prompts": {"type": "ARRAY", "minItems": 3, "maxItems": 3, "items": {"type": "STRING"}},
+            "keywords": {"type": "ARRAY", "minItems": 3, "maxItems": 3, "items": {"type": "STRING"}},
+            "character_dialogue": {"type": "ARRAY", "items": {"type": "STRING"}},
+            "story_dna": {
+                "type": "OBJECT",
+                "properties": {
+                    "animal_roles": {"type": "STRING"},
+                    "hook_mechanic": {"type": "STRING"},
+                    "setting": {"type": "STRING"},
+                    "conflict": {"type": "STRING"},
+                    "reveal": {"type": "STRING"},
+                    "payoff": {"type": "STRING"},
+                    "visual_signature": {"type": "STRING"}
+                },
+                "required": ["animal_roles", "hook_mechanic", "setting", "conflict", "reveal", "payoff", "visual_signature"]
+            }
         },
-        required:["story_topic","content_mood","creative_style","shorts_title","voiceover_script",
-                  "action_prompts","keywords","story_dna"]
+        "required": ["story_topic", "content_mood", "creative_style", "shorts_title",
+                     "voiceover_script", "action_prompts", "keywords", "story_dna"]
     }
     models = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.1-flash-lite"]
     errors = []
