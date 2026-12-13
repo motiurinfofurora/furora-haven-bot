@@ -832,15 +832,41 @@ def _gemini_visual_score_clip(clip_path: str, story_context: str, work_dir: str,
     parts = [{"text": prompt}]
     for frame in frames:
         parts.append({"inline_data": frame})
-    response = requests.post(
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
-        params={"key": api_key},
-        json={"contents": [{"parts": parts}],
-              "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"}},
-        timeout=45
+    # Low-resource, sequential model fallback: one request at a time, no parallel fan-out.
+    # Keep this order aligned with FURORA_CONFIG in the Apps Script.
+    visual_models = (
+        "gemini-3.5-flash-lite",  # primary
+        "gemini-3.8-flash",       # fallback 1
+        "gemini-3.1-flash-lite",  # fallback 2
     )
-    response.raise_for_status()
-    payload = response.json()
+    model_errors = []
+    payload = None
+    for model_name in visual_models:
+        try:
+            response = requests.post(
+                "https://generativelanguage.googleapis.com/v1beta/models/" +
+                model_name + ":generateContent",
+                params={"key": api_key},
+                json={"contents": [{"parts": parts}],
+                      "generationConfig": {"responseMimeType": "application/json"}},
+                timeout=35
+            )
+            response.raise_for_status()
+            payload = response.json()
+            break
+        except (requests.Timeout, requests.ConnectionError) as exc:
+            model_errors.append(model_name + ": " + str(exc)[:160])
+        except requests.HTTPError as exc:
+            status = exc.response.status_code if exc.response is not None else 0
+            model_errors.append(model_name + " HTTP " + str(status) + ": " + str(exc)[:160])
+            # Try the next configured model for unavailable, quota, or transient server errors.
+            if status not in (400, 401, 403, 404, 408, 429, 500, 502, 503, 504):
+                raise
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            model_errors.append(model_name + " invalid response: " + str(exc)[:160])
+    if payload is None:
+        raise RuntimeError("All configured Gemini Vision models failed sequentially: " +
+                           " | ".join(model_errors)[:900])
     result = json.loads(payload["candidates"][0]["content"]["parts"][0]["text"])
     score = int(result.get("score", 0))
     if not 0 <= score <= 100:
