@@ -931,7 +931,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
     expected = set()
     for phrase in story_kws:
         for species, words in aliases.items():
-            if any(re.search(r"\\b" + re.escape(word) + r"s?\\b", phrase.lower()) for word in words):
+            if any(re.search(r"\b" + re.escape(word) + r"s?\b", phrase.lower()) for word in words):
                 expected.add(species)
     if not expected:
         raise RuntimeError("Visual Quality Gate: no identifiable story animal; generic fallback is forbidden.")
@@ -994,7 +994,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
                 )
                 query_species = {
                     sp for sp, words in aliases.items()
-                    if any(re.search(r"\\b" + re.escape(w) + r"s?\\b", query.lower()) for w in words)
+                    if any(re.search(r"\b" + re.escape(w) + r"s?\b", query.lower()) for w in words)
                 }
                 for hit in hits:
                     if len(downloaded) >= candidate_limit:
@@ -1003,11 +1003,11 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
                     if vid is None or vid in seen:
                         continue
                     tags = str(hit.get("tags", "")).lower()
-                    if any(re.search(r"\\b" + re.escape(x) + r"\\b", tags) for x in excluded_terms):
+                    if any(re.search(r"\b" + re.escape(x) + r"\b", tags) for x in excluded_terms):
                         continue
                     matched = {
                         sp for sp in expected
-                        if any(re.search(r"\\b" + re.escape(w) + r"s?\\b", tags) for w in aliases[sp])
+                        if any(re.search(r"\b" + re.escape(w) + r"s?\b", tags) for w in aliases[sp])
                     }
                     if not matched or (query_species and not (matched & query_species)):
                         continue
