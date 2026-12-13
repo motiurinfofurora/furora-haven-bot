@@ -44,6 +44,19 @@ class StoryLockContractTests(unittest.TestCase):
         self.assertIn("immutable story for the video", self.apps_text)
         self.assertIn("must never rewrite or regenerate the story", self.apps_text)
 
+    def test_story_lock_is_created_when_queue_row_is_written(self):
+        self.assertIn("function furoraStoryLockHash_(values)", self.apps_text)
+        self.assertIn("\"Story Lock SHA256\": storyLock", self.apps_text)
+        self.assertIn("const storyLock = furoraStoryLockHash_", self.apps_text)
+
+    def test_python_uses_same_ordered_array_lock_contract(self):
+        self.assertIn("lock_values = [cell_val(\"Story ID\")", self.python_text)
+        self.assertIn("separators=(\",\", \":\")", self.python_text)
+
+    def test_near_duplicate_requires_multiple_frame_matches(self):
+        self.assertIn("matches >= 2", self.python_text)
+        self.assertIn("same source clip", self.python_text)
+
 
 if __name__ == "__main__":
     unittest.main()
