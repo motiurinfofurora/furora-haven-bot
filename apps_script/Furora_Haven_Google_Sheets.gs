@@ -76,7 +76,8 @@ const FURORA_HEADERS = [
   "Compliance Issues",
   "Last Compliance Check (UTC)",
   "Last Platform Publish At (UTC)",
-  "Character Dialogue"
+  "Character Dialogue",
+  "Story Lock SHA256"
 ];
 
 function setupFuroraSheet() {
@@ -242,7 +243,18 @@ function setQueueCells_(sheet, rowNum, updates) {
   });
 }
 
+function furoraStoryLockHash_(values) {
+  const canonical = JSON.stringify(values.map(v => String(v == null ? "" : v).replace(/\\r\\n/g, "\\n").replace(/\\r/g, "\\n")));
+  const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, canonical, Utilities.Charset.UTF_8);
+  return bytes.map(b => ("0" + ((b + 256) % 256).toString(16)).slice(-2)).join("");
+}
+
 function appendStoryRow_(sheet, record) {
+  const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(h => String(h).trim());
+  if (headers.indexOf("Story Lock SHA256") === -1) {
+    const nextCol = sheet.getLastColumn() + 1;
+    sheet.getRange(1, nextCol).setValue("Story Lock SHA256");
+  }
   const row = FURORA_HEADERS.map(h => (Object.prototype.hasOwnProperty.call(record, h) ? record[h] : ""));
   sheet.appendRow(row);
   return sheet.getLastRow();
@@ -1164,22 +1176,31 @@ function enqueueFuroraStoryCore_(topicOrIdea, isAutoIdea) {
     }
 
     const compliance = runFuroraCompliancePreflight_(story, finalAudit);
+    const storyId = "FH_" + new Date().getTime();
+    const storyTopic = String(story.story_topic || "");
+    const storyTitle = String(story.shorts_title || "");
+    const storyVoiceover = String(story.voiceover_script || "");
+    const storyScenes = JSON.stringify(story.action_prompts || []);
+    const storyKeywords = (story.keywords || []).join(", ");
+    const storyStyle = String(story.creative_style || "");
+    const storyLock = furoraStoryLockHash_([storyId, storyTopic, storyTitle, storyVoiceover, storyScenes, storyKeywords, storyStyle]);
     const rowNum = appendStoryRow_(sheet, {
-      "Story ID": "FH_" + new Date().getTime(),
+      "Story ID": storyId,
       "Date Added": new Date(),
-      "Story Topic": story.story_topic,
+      "Story Topic": storyTopic,
       "Content Mood": story.content_mood,
-      "Shorts Title": story.shorts_title,
-      "Voiceover Script": story.voiceover_script,
-      "Action & Visual Prompts": JSON.stringify(story.action_prompts),
-      "Pixabay Keywords": story.keywords.join(", "),
+      "Shorts Title": storyTitle,
+      "Voiceover Script": storyVoiceover,
+      "Action & Visual Prompts": storyScenes,
+      "Pixabay Keywords": storyKeywords,
       "Character Dialogue": story.character_dialogue || "",
       "AI Disclosure": "AI_ASSISTED_DISCLOSE",
       "Status": "SCRIPT_READY",
       "Video Status": "PENDING",
       "Approval Status": "PENDING",
       "Cleanup Status": "WAITING",
-      "Creative Style": story.creative_style,
+      "Creative Style": storyStyle,
+      "Story Lock SHA256": storyLock,
       "Compliance Status": compliance.status,
       "Safety Check": compliance.safety,
       "Originality Check": compliance.originality,
