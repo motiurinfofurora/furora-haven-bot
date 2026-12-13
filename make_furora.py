@@ -52,7 +52,7 @@ OPENVERSE_AUDIO_API = "https://api.openverse.org/v1/audio/"
 VIDEO_WIDTH = 1080
 VIDEO_HEIGHT = 1920
 FPS = 30
-MIN_SHORT_DURATION = 14.0
+MIN_SHORT_DURATION = 18.0
 MAX_SHORT_DURATION = 50.0
 OUTRO_DURATION = 1.05  # brand mark overlays the moving final shot; no extra end-card duration
 
@@ -1116,7 +1116,7 @@ def generate_story_from_verified_footage(clips: List[str], initial_topic: str,
 
     prompt = (
         "You are Furora Haven's senior short-form animal storyteller. Create an original, "
-        "heartwarming 14-50 second US-audience micro-story using ONLY the visible evidence below. "
+        "heartwarming 18-50 second US-audience micro-story using ONLY the visible evidence below. "
         "The footage has already been selected and verified. This is not permission to invent events.\\n\\n"
         "NON-NEGOTIABLE FOOTAGE TRUTH: Every narrated action must be directly supported by one or more "
         "listed visible_action descriptions. Do not invent contact, rescue, friendship, cause/effect, "
@@ -1134,7 +1134,7 @@ def generate_story_from_verified_footage(clips: List[str], initial_topic: str,
         "cliches, filler, repetitive adjectives, and generic lines such as 'animals are amazing'. "
         "Name the target animal naturally. Keep every sentence easy to understand on first listen. "
         "30-100 spoken words, "
-        "narration must fit naturally within the final 14-50 second edit. No slow introduction. Family-friendly, no danger or distress. "
+        "narration must fit naturally within the final 18-50 second edit. No slow introduction. Family-friendly, no danger or distress. "
         "Exactly 3 scene prompts, each describing only verified footage and in the order clips are used. "
         "Return exactly 3 distinct searchable keywords, each 2-3 words, for the actual species/actions. "
         "Make title specific and non-generic. content_mood must be heartwarming. "
@@ -1555,7 +1555,7 @@ def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) ->
     usable_capacity = capacity_total - transition * (len(clips) - 1)
     if usable_capacity < MIN_SHORT_DURATION - 0.01:
         raise RuntimeError(
-            "Visual Edit Quality Gate: verified footage capacity is below the 14-second minimum "
+            "Visual Edit Quality Gate: verified footage capacity is below the 18-second minimum "
             f"({usable_capacity:.2f}s). Fetch more verified footage; do not loop or stretch."
         )
     if target_shot_total > capacity_total:
@@ -1627,14 +1627,14 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
         raise RuntimeError(
             f"Duration Quality Gate: narration alone is {voice_dur:.2f}s; narration must leave at least one second of visual payoff within the 50-second maximum."
         )
-    # Aim for a natural narration-led runtime, bounded to 14–50 seconds and the
+    # Aim for a natural narration-led runtime, bounded to 18–50 seconds and the
     # actual verified source capacity. Never loop, freeze, or stretch source footage.
     desired_dur = min(MAX_SHORT_DURATION, max(MIN_SHORT_DURATION, voice_dur + 3.0))
     footage_capacity = usable_footage_capacity(clips)
     if footage_capacity < MIN_SHORT_DURATION:
         raise RuntimeError(
             f"Duration Quality Gate: only {footage_capacity:.2f}s of verified footage is available; "
-            "at least 14 seconds are required. Search for more verified clips."
+            "at least 18 seconds are required. Search for more verified clips."
         )
     total_dur = min(desired_dur, footage_capacity)
     if voice_dur > total_dur:
