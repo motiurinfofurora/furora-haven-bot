@@ -1378,10 +1378,11 @@ def create_thumbnail(title: str, first_clip: str, out_jpg: str, work_dir: str):
 
 
 def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) -> str:
-    """Build a unique-shot timeline; never loop clips to pad runtime."""
+    """Show every unique verified shot within the final runtime; never loop footage."""
     if len(clips) < 7:
         raise RuntimeError("Visual Edit Quality Gate: at least 7 unique relevant clips are required.")
     transition = 0.12
+    shot_duration = (total_dur + transition * (len(clips) - 1)) / len(clips)
     durations = []
     for clip in clips:
         probe = subprocess.run(
@@ -1390,31 +1391,29 @@ def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) ->
             capture_output=True, text=True, check=True
         )
         duration = float(probe.stdout.strip())
-        if duration <= transition + 0.25:
-            raise RuntimeError("Visual Edit Quality Gate: source shot is too short: " + clip)
+        if duration < shot_duration + 0.05:
+            raise RuntimeError(
+                "Visual Edit Quality Gate: source shot is too short for the all-clips timeline: " + clip
+            )
         durations.append(duration)
-    available = sum(durations) - transition * (len(clips) - 1)
-    if available < total_dur - 0.05:
-        raise RuntimeError(
-            "Visual Edit Quality Gate: unique clips cover only " + format(available, ".1f") +
-            "s; need " + format(total_dur, ".1f") + "s. Refusing to repeat footage."
-        )
     inputs, filters = [], []
     for i, clip in enumerate(clips):
         inputs.extend(["-i", clip])
         filters.append(
-            "[" + str(i) + ":v]scale=1080:1920:force_original_aspect_ratio=increase,"
+            "[" + str(i) + ":v]trim=duration=" + format(shot_duration, ".3f") +
+            ",scale=1080:1920:force_original_aspect_ratio=increase,"
             "crop=1080:1920,setsar=1,settb=AVTB,setpts=PTS-STARTPTS,fps=30,format=yuv420p[v" + str(i) + "]"
         )
-    previous, elapsed = "v0", durations[0]
+    previous = "v0"
+    elapsed = shot_duration
     for i in range(1, len(clips)):
         label = "xf" + str(i)
         offset = max(0.0, elapsed - transition)
         filters.append(
-            "[" + previous + "][v" + str(i) + "]xfade=transition=fade:duration=0.12:offset=" +
-            format(offset, ".3f") + "[" + label + "]"
+            "[" + previous + "][v" + str(i) + "]xfade=transition=fade:duration=" +
+            format(transition, ".3f") + ":offset=" + format(offset, ".3f") + "[" + label + "]"
         )
-        elapsed += durations[i] - transition
+        elapsed += shot_duration - transition
         previous = label
     output = os.path.join(work_dir, "stitched.mp4")
     filters.append("[" + previous + "]trim=duration=" + format(total_dur, ".2f") + ",setpts=PTS-STARTPTS[vfinal]")
