@@ -2406,8 +2406,8 @@ function auditFuroraQueueSchedules() {
     "Approved awaiting scheduling: " + approved,
     "Published rows: " + published,
     "Findings: " + findings.length,
-    findings.length ? findings.join("\\n") : "No schedule integrity issues detected."
-  ].join("\\n");
+    findings.length ? findings.join("\n") : "No schedule integrity issues detected."
+  ].join("\n");
   Logger.log(summary);
   sendFuroraMsg_(getFuroraProp_("TELEGRAM_CHAT_ID"), "<b>Queue Schedule Audit</b>\\n" +
     escHtml_(summary).substring(0, 3800));
