@@ -1180,55 +1180,108 @@ def generate_story_from_verified_footage(clips: List[str], initial_topic: str,
     }
     models = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.1-flash-lite"]
     errors = []
+    # Keep the strict quality/evidence gates, but repair rejected drafts instead of
+    # abandoning the whole video-generation run after one weak opening hook.
+    repair_feedback = ""
     for model in models:
-        try:
-            response = requests.post(
-                "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent",
-                params={"key":api_key},
-                json={"contents":[{"parts":[{"text":prompt}]}],
-                      "generationConfig":{"responseMimeType":"application/json",
-                                          "responseSchema":schema,"temperature":0.65,
-                                          "maxOutputTokens":4096}},
-                timeout=45
-            )
-            response.raise_for_status()
-            body = response.json()
-            raw = body["candidates"][0]["content"]["parts"][0]["text"]
-            story = json.loads(raw)
-            title = str(story.get("shorts_title","")).strip()
-            script = str(story.get("voiceover_script","")).strip()
-            kws = story.get("keywords", [])
-            prompts = story.get("action_prompts", [])
-            if not isinstance(kws,list) or len(kws)!=3 or not isinstance(prompts,list) or len(prompts)!=3:
-                raise ValueError("Story must contain exactly 3 scene prompts and 3 keywords.")
-            if any(len(str(k).split()) not in (2,3) for k in kws):
-                raise ValueError("Each footage keyword must contain 2-3 words.")
-            validate_story_quality(title, script, ", ".join(map(str,kws)))
-            # Fail closed if the generated story references an animal/action absent from the evidence.
-            evidence_text = " ".join(
-                str(x.get(k,"")) for x in evidence for k in ("species","visible_action","setting")
-            ).lower()
-            story_text = (title + " " + script + " " + " ".join(prompts)).lower()
-            animal_terms = [x["species"].lower() for x in evidence if x["species"]]
-            if not animal_terms or not any(term in story_text for term in animal_terms):
-                raise ValueError("Story does not explicitly match the Vision-verified animal species.")
-            action_tokens = set(re.findall(r"[a-z]{4,}", evidence_text))
-            story_tokens = set(re.findall(r"[a-z]{4,}", story_text))
-            overlap = len(action_tokens & story_tokens)
-            if overlap < 2:
-                raise ValueError("Story lacks sufficient wording overlap with visible footage evidence.")
-            story["content_mood"] = "heartwarming"
-            story["character_dialogue"] = []
-            story["keywords"] = [str(k).strip() for k in kws]
-            story["action_prompts"] = [str(p).strip() for p in prompts]
-            story["story_dna"] = story.get("story_dna") or {}
-            return story
-        except Exception as exc:
-            errors.append(model + ": " + str(exc)[:260])
-            status = getattr(getattr(exc, "response", None), "status_code", None)
-            if status in (400,401,403,404):
+        for draft_attempt in range(1, 4):
+            request_prompt = prompt
+            if repair_feedback:
+                request_prompt += (
+                    "\\n\\nMANDATORY REVISION AFTER QUALITY REVIEW: The previous draft was rejected: "
+                    + repair_feedback[:700]
+                    + ". Rewrite the complete story, not just the first words. The FIRST sentence must "
+                    "start with a concrete, filmable animal action already visible in the evidence "
+                    "(for example: 'The puppy skids through the puddle...' only if that exact action is "
+                    "verified). Do not start with background, a name introduction, a general statement, "
+                    "or a rhetorical setup. Make the hook specific, immediate, and truthful. Keep all "
+                    "other footage, word-count, originality, and safety requirements."
+                )
+            story = None
+            # Retry temporary Gemini service/rate-limit/network failures with backoff.
+            for api_attempt in range(1, 4):
+                try:
+                    response = requests.post(
+                        "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent",
+                        params={"key": api_key},
+                        json={"contents": [{"parts": [{"text": request_prompt}]}],
+                              "generationConfig": {"responseMimeType": "application/json",
+                                                   "responseSchema": schema, "temperature": 0.45,
+                                                   "maxOutputTokens": 4096}},
+                        timeout=(15, 75)
+                    )
+                    if response.status_code in (408, 429, 500, 502, 503, 504):
+                        raise requests.exceptions.HTTPError(
+                            "Temporary Gemini HTTP " + str(response.status_code),
+                            response=response
+                        )
+                    response.raise_for_status()
+                    body = response.json()
+                    candidates = body.get("candidates") or []
+                    if not candidates:
+                        raise ValueError("Gemini returned no candidates.")
+                    parts = candidates[0].get("content", {}).get("parts", [])
+                    raw = next((p.get("text", "") for p in parts if p.get("text")), "")
+                    if not raw:
+                        raise ValueError("Gemini returned an empty story response.")
+                    story = json.loads(raw)
+                    break
+                except (requests.exceptions.Timeout, requests.exceptions.ConnectionError,
+                        requests.exceptions.ChunkedEncodingError,
+                        requests.exceptions.HTTPError) as exc:
+                    status = getattr(getattr(exc, "response", None), "status_code", None)
+                    errors.append(model + " API attempt " + str(api_attempt) + ": " + str(exc)[:180])
+                    if status in (400, 401, 403, 404):
+                        break
+                    if api_attempt < 3:
+                        time.sleep(min(12, 2 ** api_attempt) + random.uniform(0, 0.8))
+                except Exception as exc:
+                    errors.append(model + " response attempt " + str(api_attempt) + ": " + str(exc)[:180])
+                    break
+            if story is None:
+                # A transient outage on one model must not prevent trying the next model.
+                repair_feedback = ""
                 continue
-    raise RuntimeError("Footage-first story generation failed closed: " + " | ".join(errors)[:1400])
+
+            try:
+                title = str(story.get("shorts_title", "")).strip()
+                script = str(story.get("voiceover_script", "")).strip()
+                kws = story.get("keywords", [])
+                prompts = story.get("action_prompts", [])
+                if not isinstance(kws, list) or len(kws) != 3 or not isinstance(prompts, list) or len(prompts) != 3:
+                    raise ValueError("Story must contain exactly 3 scene prompts and 3 keywords.")
+                if any(len(str(k).split()) not in (2, 3) for k in kws):
+                    raise ValueError("Each footage keyword must contain 2-3 words.")
+                validate_story_quality(title, script, ", ".join(map(str, kws)))
+                # Fail closed if the generated story references an animal/action absent from the evidence.
+                evidence_text = " ".join(
+                    str(x.get(k, "")) for x in evidence for k in ("species", "visible_action", "setting")
+                ).lower()
+                story_text = (title + " " + script + " " + " ".join(prompts)).lower()
+                animal_terms = [x["species"].lower() for x in evidence if x["species"]]
+                if not animal_terms or not any(term in story_text for term in animal_terms):
+                    raise ValueError("Story does not explicitly match the Vision-verified animal species.")
+                action_tokens = set(re.findall(r"[a-z]{4,}", evidence_text))
+                story_tokens = set(re.findall(r"[a-z]{4,}", story_text))
+                overlap = len(action_tokens & story_tokens)
+                if overlap < 2:
+                    raise ValueError("Story lacks sufficient wording overlap with visible footage evidence.")
+                story["content_mood"] = "heartwarming"
+                story["character_dialogue"] = []
+                story["keywords"] = [str(k).strip() for k in kws]
+                story["action_prompts"] = [str(p).strip() for p in prompts]
+                story["story_dna"] = story.get("story_dna") or {}
+                return story
+            except Exception as exc:
+                repair_feedback = str(exc)
+                errors.append(model + " draft " + str(draft_attempt) + ": " + repair_feedback[:240])
+                # Next attempt receives precise feedback and must repair the rejected story.
+                continue
+    raise RuntimeError(
+        "Footage-first story generation exhausted all safe Gemini retries; "
+        "no video was rendered from an unverified/low-quality story. Details: "
+        + " | ".join(errors)[-1200:]
+    )
 
 def create_subtitle_png(text: str, is_hook: bool, out_png: str):
     w, h = 980, 240
