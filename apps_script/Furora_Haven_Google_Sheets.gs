@@ -894,7 +894,100 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
       );
     }
   }
-  const spokenWordCount = script.split(/\s+/).filter(Boolean).length;
+  // Repair an out-of-range narration before the final length gate.
+  // Only the narration field may change; the approved premise, scenes, originality,
+  // safety, animal identities and payoff remain untouched.
+  let spokenWordCount = script.split(/\s+/).filter(Boolean).length;
+  if (spokenWordCount < 30 || spokenWordCount > 48) {
+    const narrationRepairPrompt =
+      "Repair ONLY the voiceover_script for this existing Furora Haven story. Return JSON with exactly one key: voiceover_script. " +
+      "Write 30-48 spoken English words in natural American English, suitable for a 20-24 second Short; keep spoken narration at or below 21 seconds. " +
+      "The current narration has " + spokenWordCount + " words and is outside the required range. " +
+      "Preserve the exact story events, animal species and identities, roles, visible actions, sequence, hook, emotional payoff and truthfulness. " +
+      "Do not invent events, characters, danger, rescue, dialogue or a new twist. Do not add filler or a slow introduction. " +
+      "The first sentence must begin with a concrete visible animal action and must not use an introductory phrase. " +
+      "Use concise, natural sentences and make the narration match these existing scenes.\n" +
+      "Title: " + String(parsed.shorts_title || "") + "\n" +
+      "Story topic: " + String(parsed.story_topic || "") + "\n" +
+      "Existing narration: " + script + "\n" +
+      "Existing scene prompts: " + prompts.join(" | ") + "\n" +
+      "Return only the one-key JSON object.";
+    const narrationRepairSchema = {
+      type: "OBJECT",
+      properties: { voiceover_script: { type: "STRING" } },
+      required: ["voiceover_script"]
+    };
+    const narrationRepairModels = [];
+    [successfulModel].concat(models).forEach(name => {
+      if (name && narrationRepairModels.indexOf(name) === -1) narrationRepairModels.push(name);
+    });
+    const narrationRepairErrors = [];
+    let narrationRepaired = false;
+
+    for (let ri = 0; ri < narrationRepairModels.length && !narrationRepaired; ri++) {
+      const repairModel = narrationRepairModels[ri];
+      const repairUrl = "https://generativelanguage.googleapis.com/v1beta/models/" +
+        encodeURIComponent(repairModel) + ":generateContent?key=" + encodeURIComponent(apiKey);
+      for (let attempt = 0; attempt < 2 && !narrationRepaired; attempt++) {
+        try {
+          const repairResp = UrlFetchApp.fetch(repairUrl, {
+            method: "post",
+            contentType: "application/json",
+            payload: JSON.stringify({
+              contents: [{ parts: [{ text: narrationRepairPrompt }] }],
+              generationConfig: {
+                responseMimeType: "application/json",
+                responseSchema: narrationRepairSchema,
+                temperature: 0.2,
+                maxOutputTokens: 1024
+              }
+            }),
+            muteHttpExceptions: true
+          });
+          const repairCode = repairResp.getResponseCode();
+          const repairBody = repairResp.getContentText();
+          if (repairCode !== 200) {
+            narrationRepairErrors.push(repairModel + " HTTP " + repairCode + ": " + repairBody.substring(0, 220));
+            if ((repairCode === 408 || repairCode === 429 || repairCode >= 500) && attempt === 0) {
+              Utilities.sleep(1500);
+              continue;
+            }
+            break;
+          }
+
+          const repairedInfo = parseStoryResponse_(repairBody);
+          const repairedScript = String(repairedInfo.parsed.voiceover_script || "").trim();
+          const repairedCount = repairedScript.split(/\s+/).filter(Boolean).length;
+          if (repairedCount >= 30 && repairedCount <= 48 && !hasWeakOpening(repairedScript)) {
+            script = repairedScript;
+            parsed.voiceover_script = repairedScript;
+            responseInfo = repairedInfo;
+            successfulModel = repairModel;
+            spokenWordCount = repairedCount;
+            narrationRepaired = true;
+            break;
+          }
+          narrationRepairErrors.push(
+            repairModel + " returned " + repairedCount +
+            " words or a weak opening; required 30-48 words and an action-first hook."
+          );
+          break;
+        } catch (repairError) {
+          narrationRepairErrors.push(repairModel + " repair error: " +
+            String(repairError && repairError.message ? repairError.message : repairError).substring(0, 220));
+          break;
+        }
+      }
+    }
+
+    if (!narrationRepaired) {
+      throw new Error(
+        "Narration length repair failed safely. Original count: " + spokenWordCount +
+        ". Models tried: " + narrationRepairModels.join(", ") +
+        ". No story was queued. Details: " + narrationRepairErrors.join(" | ").substring(0, 1200)
+      );
+    }
+  }
   if (spokenWordCount < 30 || spokenWordCount > 48) {
     throw new Error("Narration length gate: expected 30-48 words for a 20-24 second Short; received " + spokenWordCount + ". No story was queued.");
   }
