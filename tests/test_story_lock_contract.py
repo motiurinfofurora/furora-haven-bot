@@ -20,12 +20,13 @@ class StoryLockContractTests(unittest.TestCase):
         self.assertIsNotNone(self.tree)
 
     def test_story_quality_recovery_is_validation_only(self):
-        node = next(
+        nodes = [
             item for item in self.tree.body
-            if isinstance(item, ast.FunctionDef) and item.name == "recover_story_quality_structure"
-        )
+            if isinstance(item, ast.FunctionDef)
+            and item.name in {"_story_narrative_beats", "recover_story_quality_structure"}
+        ]
         namespace = {"re": re, "List": List}
-        exec(compile(ast.Module(body=[node], type_ignores=[]), str(PYTHON_SOURCE), "exec"), namespace)
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PYTHON_SOURCE), "exec"), namespace)
         script = "A tiny fox taps the glass, then softly, a curious puppy runs closer, and brings the leaf back home."
         before = re.findall(r"\\b[\\w']+\\b", script.lower())
         beats = namespace["recover_story_quality_structure"](script)
@@ -34,12 +35,13 @@ class StoryLockContractTests(unittest.TestCase):
         self.assertEqual(before, after)
 
     def test_story_quality_recovery_does_not_invent_missing_beats(self):
-        node = next(
+        nodes = [
             item for item in self.tree.body
-            if isinstance(item, ast.FunctionDef) and item.name == "recover_story_quality_structure"
-        )
+            if isinstance(item, ast.FunctionDef)
+            and item.name in {"_story_narrative_beats", "recover_story_quality_structure"}
+        ]
         namespace = {"re": re, "List": List}
-        exec(compile(ast.Module(body=[node], type_ignores=[]), str(PYTHON_SOURCE), "exec"), namespace)
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PYTHON_SOURCE), "exec"), namespace)
         script = "A tiny fox taps the glass, then the puppy runs closer."
         self.assertLess(len(namespace["recover_story_quality_structure"](script)), 3)
 
