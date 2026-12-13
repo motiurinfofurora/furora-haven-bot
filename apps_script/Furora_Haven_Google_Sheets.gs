@@ -2285,3 +2285,95 @@ FURORA ORIGINALITY ENGINE NOTES
 - Compliance preflight: deterministic text/metadata risk checks plus originality result; copyright status remains REVIEW until the operator confirms asset rights in Furora_Settings > asset_rights_confirmation by setting CONFIRMED_ORIGINAL_OR_LICENSED. This is not a platform approval or a scan of the final rendered video/audio.
 - Publishing eligibility is checked per queue row by the GitHub publisher. Historical or unrelated REVIEW rows must not block a compliant approved row. The publisher independently requires Compliance Status=PASS for the row being published.
 */
+
+// ============================================================
+// READ-ONLY QUEUE SCHEDULE INTEGRITY AUDIT
+// Run auditFuroraQueueSchedules() manually from Apps Script.
+// This function never edits queue rows or changes existing publish slots.
+// ============================================================
+
+function parseFuroraQueueUtcSlot_(value) {
+  if (value instanceof Date && !isNaN(value.getTime())) return value;
+  const raw = String(value || "").trim().replace(/\\s*UTC$/i, "").trim();
+  if (!raw) return null;
+  const match = raw.match(/^(\\d{4})-(\\d{2})-(\\d{2})[ T](\\d{2}):(\\d{2})(?::(\\d{2}))?$/);
+  if (!match) return null;
+  const d = new Date(Date.UTC(
+    Number(match[1]), Number(match[2]) - 1, Number(match[3]),
+    Number(match[4]), Number(match[5]), Number(match[6] || 0)
+  ));
+  if (d.getUTCFullYear() !== Number(match[1]) ||
+      d.getUTCMonth() !== Number(match[2]) - 1 ||
+      d.getUTCDate() !== Number(match[3]) ||
+      d.getUTCHours() !== Number(match[4]) ||
+      d.getUTCMinutes() !== Number(match[5])) return null;
+  return d;
+}
+
+function auditFuroraQueueSchedules() {
+  const sheet = getQueueSheet_();
+  const map = getQueueHeaderMap_(sheet);
+  const required = ["Status", "Target Publish Slot (UTC)", "Video URL", "Compliance Status"];
+  const missing = required.filter(h => !map[h]);
+  if (missing.length) throw new Error("Schedule audit cannot run; missing columns: " + missing.join(", "));
+
+  const lastRow = sheet.getLastRow();
+  const now = new Date();
+  const findings = [];
+  const slotRows = {};
+  let scheduled = 0, due = 0, future = 0, approved = 0, published = 0;
+
+  if (lastRow >= 2) {
+    const rows = sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues();
+    rows.forEach((r, i) => {
+      const rowNum = i + 2;
+      const status = String(r[map["Status"] - 1] || "").trim().toUpperCase();
+      if (status === "PUBLISHED") { published++; return; }
+      if (status === "APPROVED") { approved++; return; }
+      if (status !== "SCHEDULED" && status !== "FORCE_PUBLISH") return;
+
+      scheduled++;
+      const rawSlot = r[map["Target Publish Slot (UTC)"] - 1];
+      const slot = parseFuroraQueueUtcSlot_(rawSlot);
+      if (!slot) {
+        findings.push("Row " + rowNum + ": missing/invalid UTC publish slot; left unchanged.");
+      } else {
+        const key = slot.toISOString();
+        if (!slotRows[key]) slotRows[key] = [];
+        slotRows[key].push(rowNum);
+        if (slot.getTime() <= now.getTime()) due++; else future++;
+      }
+
+      const videoUrl = String(r[map["Video URL"] - 1] || "").trim();
+      if (!/^https:\\/\\//i.test(videoUrl)) {
+        findings.push("Row " + rowNum + ": Video URL is missing or not HTTPS.");
+      }
+      const compliance = String(r[map["Compliance Status"] - 1] || "").trim().toUpperCase();
+      if (compliance !== "PASS") {
+        findings.push("Row " + rowNum + ": Compliance Status is " + (compliance || "MISSING") + "; publisher must block it.");
+      }
+    });
+  }
+
+  Object.keys(slotRows).forEach(key => {
+    if (slotRows[key].length > 1) {
+      findings.push("Duplicate publish slot " + key + " used by rows " + slotRows[key].join(", ") + ".");
+    }
+  });
+
+  const summary = [
+    "Furora Haven Queue Schedule Audit (READ ONLY)",
+    "Checked at: " + Utilities.formatDate(now, "UTC", "yyyy-MM-dd HH:mm:ss") + " UTC",
+    "Scheduled/Force rows: " + scheduled,
+    "Due now: " + due,
+    "Future: " + future,
+    "Approved awaiting scheduling: " + approved,
+    "Published rows: " + published,
+    "Findings: " + findings.length,
+    findings.length ? findings.join("\\n") : "No schedule integrity issues detected."
+  ].join("\\n");
+  Logger.log(summary);
+  sendFuroraMsg_(getFuroraProp_("TELEGRAM_CHAT_ID"), "<b>Queue Schedule Audit</b>\\n" +
+    escHtml_(summary).substring(0, 3800));
+  return { scheduled, due, future, approved, published, findings };
+}
