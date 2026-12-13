@@ -1009,13 +1009,24 @@ def _hash_distance(left: str, right: str) -> int:
         return 64
 
 
-def is_duplicate_fingerprint(candidate: Dict[str, object], existing: List[Dict[str, str]]) -> bool:
-    if any(candidate.get("sha256") and candidate["sha256"] == item.get("sha256") for item in existing):
+def is_duplicate_fingerprint(candidate: Dict[str, object], existing: List[Dict[str, object]]) -> bool:
+    """Reject exact files, or near-matches only when at least 2 sampled frames match the same source clip."""
+    candidate_sha = str(candidate.get("sha256", ""))
+    if candidate_sha and any(candidate_sha == str(item.get("sha256", "")) for item in existing):
         return True
-    for frame in candidate.get("frames", []):
-        for item in existing:
-            if item.get("dhash") and _hash_distance(str(frame.get("dhash", "")), item["dhash"]) <= 5:
-                return True
+    candidate_frames = [str(frame.get("dhash", "")) for frame in candidate.get("frames", []) if frame.get("dhash")]
+    if len(candidate_frames) < 2:
+        return False
+    groups: Dict[str, List[str]] = {}
+    for item in existing:
+        sha = str(item.get("sha256", ""))
+        dhash = str(item.get("dhash", ""))
+        if sha and dhash:
+            groups.setdefault(sha, []).append(dhash)
+    for hashes in groups.values():
+        matches = sum(1 for frame_hash in candidate_frames if any(_hash_distance(frame_hash, old_hash) <= 5 for old_hash in hashes))
+        if matches >= 2:
+            return True
     return False
 
 
@@ -1800,13 +1811,10 @@ def main():
                 sheet.add_cols(lock_col - sheet.col_count)
             sheet.update_cell(1, lock_col, "Story Lock SHA256")
             col["Story Lock SHA256"] = lock_col
-        lock_payload = {
-            "story_id": cell_val("Story ID"), "topic": cell_val("Story Topic"),
-            "title": title, "voiceover": script,
-            "scene_prompts": cell_val("Action & Visual Prompts"),
-            "keywords": keywords, "creative_style": cell_val("Creative Style")
-        }
-        lock_hash = hashlib.sha256(json.dumps(lock_payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+        lock_values = [cell_val("Story ID"), cell_val("Story Topic"), title, script,
+                       cell_val("Action & Visual Prompts"), keywords, cell_val("Creative Style")]
+        canonical_lock = json.dumps([str(v or "").replace("\\r\\n", "\\n").replace("\\r", "\\n") for v in lock_values], ensure_ascii=False, separators=(",", ":"))
+        lock_hash = hashlib.sha256(canonical_lock.encode("utf-8")).hexdigest()
         stored_lock = str(sheet.cell(target_row, lock_col).value or "").strip()
         if stored_lock and stored_lock != lock_hash:
             raise RuntimeError("Story Lock Gate: queued story changed after lock creation; refusing to render altered content.")
