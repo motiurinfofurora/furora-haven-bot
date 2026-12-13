@@ -52,8 +52,8 @@ OPENVERSE_AUDIO_API = "https://api.openverse.org/v1/audio/"
 VIDEO_WIDTH = 1080
 VIDEO_HEIGHT = 1920
 FPS = 30
-MIN_SHORT_DURATION = 20.0
-MAX_SHORT_DURATION = 24.0
+MIN_SHORT_DURATION = 14.0
+MAX_SHORT_DURATION = 50.0
 OUTRO_DURATION = 1.05  # brand mark overlays the moving final shot; no extra end-card duration
 
 # Strictly dangerous / policy-violating terms that must still block execution
@@ -172,8 +172,8 @@ def validate_story_quality(title: str, script: str, keywords: str) -> None:
     weak_openers = ("once upon a time", "there was", "one day", "in a quiet", "meet ", "this is", "today we", "imagine a")
     if first_sentence.lower().startswith(weak_openers):
         raise ValueError("Quality Gate: begin with visible action, surprise, or a compelling question.")
-    if len(words) < 30 or len(words) > 48:
-        raise ValueError(f"Quality Gate: narration must contain 30-48 words; got {len(words)}.")
+    if len(words) < 30 or len(words) > 100:
+        raise ValueError(f"Quality Gate: narration must contain 30-100 words; got {len(words)}.")
     beats = _story_narrative_beats(script)
     if len(beats) < 3:
         raise ValueError(
@@ -1005,10 +1005,10 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 7, sc
             queries.append(q)
     queries = list(dict.fromkeys(q[:90] for q in queries if q.strip()))[:24]
     accepted, seen_ids = [], set()
-    candidate_count, max_candidates, batch_size = 0, 36, 6
+    candidate_count, max_candidates, batch_size = 0, 60, 8
     excluded_terms = tuple(STRICT_BANNED_WORDS) + tuple(VISUAL_EXCLUDE_TERMS)
     durations = ["3.4", "3.6", "3.5", "3.7", "3.4", "3.6"]
-    for round_no in range(4):
+    for round_no in range(6):
         batch, round_queries = [], queries[round_no * 6:(round_no + 1) * 6]
         print("Pixabay story-specific round " + str(round_no + 1) + ": " + str(len(round_queries)) + " queries; targets=" + ", ".join(TARGET_STORY_SPECIES))
         for query in round_queries:
@@ -1084,15 +1084,15 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 7, sc
                     except OSError: pass
         counts = {s: sum(1 for p in accepted if _canonical_species(VERIFIED_CLIP_METADATA.get(os.path.abspath(p), {}).get("species", "")) == s) for s in TARGET_STORY_SPECIES}
         print("Verified target footage counts: " + str(counts))
-        if len(TARGET_STORY_SPECIES) == 1 and counts[TARGET_STORY_SPECIES[0]] >= 5: break
-        if len(TARGET_STORY_SPECIES) == 2 and all(counts[s] >= 2 for s in TARGET_STORY_SPECIES): break
+        if len(TARGET_STORY_SPECIES) == 1 and counts[TARGET_STORY_SPECIES[0]] >= min(needed, 14): break
+        if len(TARGET_STORY_SPECIES) == 2 and all(counts[s] >= 7 for s in TARGET_STORY_SPECIES) and len(accepted) >= 14: break
     counts = {s: sum(1 for p in accepted if _canonical_species(VERIFIED_CLIP_METADATA.get(os.path.abspath(p), {}).get("species", "")) == s) for s in TARGET_STORY_SPECIES}
     if len(TARGET_STORY_SPECIES) == 1:
         if counts[TARGET_STORY_SPECIES[0]] < 5:
             raise RuntimeError("Visual Quality Gate: insufficient verified footage for " + TARGET_STORY_SPECIES[0] + "; unrelated montage prohibited.")
     elif any(counts[s] < 2 for s in TARGET_STORY_SPECIES) or len(accepted) < 5:
         raise RuntimeError("Visual Quality Gate: both story species need at least two verified clips and five total.")
-    return accepted[:7]
+    return accepted[:14]
 
 
 def generate_story_from_verified_footage(clips: List[str], initial_topic: str,
@@ -1116,7 +1116,7 @@ def generate_story_from_verified_footage(clips: List[str], initial_topic: str,
 
     prompt = (
         "You are Furora Haven's senior short-form animal storyteller. Create an original, "
-        "heartwarming 15-18 second US-audience micro-story using ONLY the visible evidence below. "
+        "heartwarming 14-50 second US-audience micro-story using ONLY the visible evidence below. "
         "The footage has already been selected and verified. This is not permission to invent events.\\n\\n"
         "NON-NEGOTIABLE FOOTAGE TRUTH: Every narrated action must be directly supported by one or more "
         "listed visible_action descriptions. Do not invent contact, rescue, friendship, cause/effect, "
@@ -1133,8 +1133,8 @@ def generate_story_from_verified_footage(clips: List[str], initial_topic: str,
         "payoff the footage actually shows. Use vivid, concrete verbs and natural American English; avoid "
         "cliches, filler, repetitive adjectives, and generic lines such as 'animals are amazing'. "
         "Name the target animal naturally. Keep every sentence easy to understand on first listen. "
-        "30-48 spoken words, "
-        "narration at or below 21 seconds. No slow introduction. Family-friendly, no danger or distress. "
+        "30-100 spoken words, "
+        "narration must fit naturally within the final 14-50 second edit. No slow introduction. Family-friendly, no danger or distress. "
         "Exactly 3 scene prompts, each describing only verified footage and in the order clips are used. "
         "Return exactly 3 distinct searchable keywords, each 2-3 words, for the actual species/actions. "
         "Make title specific and non-generic. content_mood must be heartwarming. "
@@ -1499,8 +1499,31 @@ def order_clips_for_retention(clips: List[str]) -> List[str]:
     print("Retention order: " + " | ".join(meta(p).get("species", "animal") + ": " + meta(p).get("visible_action", "moment") for p in chosen))
     return chosen
 
+def usable_footage_capacity(clips: List[str]) -> float:
+    """Return verified source duration available after per-clip safety margins and xfade overlaps."""
+    if len(clips) < 5:
+        raise RuntimeError("Visual Edit Quality Gate: at least 5 unique relevant clips are required.")
+    transition = 0.08
+    source_total = 0.0
+    for clip in clips:
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", clip],
+            capture_output=True, text=True, check=True
+        )
+        try:
+            source_duration = float(probe.stdout.strip())
+        except (TypeError, ValueError):
+            raise RuntimeError("Visual Edit Quality Gate: could not read source duration: " + clip)
+        usable = source_duration - 0.05
+        if usable < 0.80:
+            raise RuntimeError("Visual Edit Quality Gate: verified source clip is shorter than 0.85 seconds; fetch another usable shot: " + clip)
+        source_total += usable
+    return max(0.0, source_total - transition * (len(clips) - 1))
+
+
 def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) -> str:
-    """Build an action-first edit while adapting every shot to its real source duration."""
+    """Build an action-first edit; shorten to verified footage capacity without looping or stretching."""
     if len(clips) < 5:
         raise RuntimeError("Visual Edit Quality Gate: at least 5 unique relevant clips are required.")
 
@@ -1529,12 +1552,16 @@ def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) ->
     # from short sources to longer ones instead of failing on a fixed timeline.
     target_shot_total = total_dur + transition * (len(clips) - 1)
     capacity_total = sum(source_limits)
-    if capacity_total + 0.001 < target_shot_total:
+    usable_capacity = capacity_total - transition * (len(clips) - 1)
+    if usable_capacity < MIN_SHORT_DURATION - 0.01:
         raise RuntimeError(
-            "Visual Edit Quality Gate: verified footage is too short for the requested "
-            f"{total_dur:.2f}s edit (usable source capacity {capacity_total - transition * (len(clips) - 1):.2f}s). "
-            "Fetch more verified footage; do not loop or stretch unrelated shots."
+            "Visual Edit Quality Gate: verified footage capacity is below the 14-second minimum "
+            f"({usable_capacity:.2f}s). Fetch more verified footage; do not loop or stretch."
         )
+    if target_shot_total > capacity_total:
+        total_dur = usable_capacity
+        target_shot_total = total_dur + transition * (len(clips) - 1)
+        print(f"Adaptive duration: reducing edit to {total_dur:.2f}s to match verified footage capacity.")
 
     shot_durations = [0.0] * len(clips)
     active = set(range(len(clips)))
@@ -1596,13 +1623,26 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
         capture_output=True, text=True, check=True
     )
     voice_dur = max(1.0, float(probe.stdout.strip()))
-    if voice_dur > 21.0:
+    if voice_dur > MAX_SHORT_DURATION - 1.0:
         raise RuntimeError(
-            f"Duration Quality Gate: narration alone is {voice_dur:.2f}s; keep narration at or below 21 seconds for a 20–24 second Short. "
-            "Use character action, short dialogue, and visual-only beats instead of lengthening narration."
+            f"Duration Quality Gate: narration alone is {voice_dur:.2f}s; narration must leave at least one second of visual payoff within the 50-second maximum."
         )
-    # Target a tight Short with a short visual payoff.
-    total_dur = min(MAX_SHORT_DURATION, max(MIN_SHORT_DURATION, voice_dur + 3.0))
+    # Aim for a natural narration-led runtime, bounded to 14–50 seconds and the
+    # actual verified source capacity. Never loop, freeze, or stretch source footage.
+    desired_dur = min(MAX_SHORT_DURATION, max(MIN_SHORT_DURATION, voice_dur + 3.0))
+    footage_capacity = usable_footage_capacity(clips)
+    if footage_capacity < MIN_SHORT_DURATION:
+        raise RuntimeError(
+            f"Duration Quality Gate: only {footage_capacity:.2f}s of verified footage is available; "
+            "at least 14 seconds are required. Search for more verified clips."
+        )
+    total_dur = min(desired_dur, footage_capacity)
+    if voice_dur > total_dur:
+        raise RuntimeError(
+            f"Duration Quality Gate: narration ({voice_dur:.2f}s) is longer than the footage-supported "
+            f"edit ({total_dur:.2f}s). Regenerate a shorter narration; do not cut off the voiceover."
+        )
+    print(f"Final target duration: {total_dur:.2f}s (allowed range {MIN_SHORT_DURATION:.0f}–{MAX_SHORT_DURATION:.0f}s).")
 
     sub_mov = build_subtitle_track(subs, voice_dur, work_dir)
     full_logo = load_clean_logo_image()
@@ -1825,7 +1865,7 @@ def main():
             mp4_out = os.path.join(work_dir, f"furora_row_{target_row}.mp4")
             jpg_out = os.path.join(work_dir, f"thumb_row_{target_row}.jpg")
 
-            clips = download_safe_animal_clips(keywords, work_dir, needed=7,
+            clips = download_safe_animal_clips(keywords, work_dir, needed=14,
                                                script_context=f"{title} {cell_val('Story Topic', '')} {raw_script} {keywords}")
             clips = order_clips_for_retention(clips)
             archive_rows = sheet.get_all_values()
