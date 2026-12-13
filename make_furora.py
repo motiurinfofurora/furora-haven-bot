@@ -1150,7 +1150,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 7, sc
                         fingerprint = fingerprint_video_clip(out)
                         if is_duplicate_fingerprint(fingerprint, historical_fingerprints + run_fingerprints):
                             raise RuntimeError("near-duplicate scene already exists in Furora visual archive")
-                        run_fingerprints.append(fingerprint)
+                        run_fingerprints.extend({"sha256": fingerprint["sha256"], "dhash": frame["dhash"]} for frame in fingerprint["frames"])
                         batch.append(out); seen_ids.add(str(vid))
                     except Exception as exc:
                         print("Pixabay candidate skipped: " + str(vid) + " | " + str(exc)[:140])
