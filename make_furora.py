@@ -821,13 +821,16 @@ def _gemini_visual_score_clip(clip_path: str, story_context: str, work_dir: str,
         _extract_clip_frame_data(clip_path, min(duration * 0.70, duration - 0.1), work_dir, str(clip_index) + "_b")
     ]
     prompt = (
-        "Strictly inspect two sampled frames from one candidate animal video. Compare only visible "
-        "evidence with the story brief: correct species, visible action, relevance, photorealistic "
-        "live-action appearance, and same-subject/setting consistency. Never infer an unseen action. "
-        "Score 90-100 direct match, 70-89 useful supporting footage, 55-69 weak/ambiguous, below 55 reject. "
-        "Reject wrong species, unrelated scenery, cartoon, CGI, toy, illustration, or misleading action. "
-        "Return ONLY JSON: score integer 0-100, species string, visible_action string, reason string.\n"
-        "STORY BRIEF:\n" + story_context[:1800]
+        "Inspect two sampled frames from one candidate animal video as a strict footage-quality reviewer. "
+        "Do NOT assume or invent a story. Identify only what is visibly supported: animal species, "
+        "visible action, setting, subject consistency, image clarity, natural anatomy/behavior, and whether "
+        "the clip is genuine live-action rather than CGI/cartoon/toy/illustration. Never infer an action "
+        "that is not visible. Score 90-100 for clear, sharp, usable live-action animal footage with a "
+        "readable action; 75-89 for good usable footage; 60-74 for marginal; below 60 reject. "
+        "Reject wrong/unclear animal, unrelated scenery, low-quality/blurred footage, unnatural anatomy, "
+        "CGI/cartoon/toy/illustration, visible text/watermarks, or footage unsuitable for a family-friendly channel. "
+        "Return ONLY JSON: score integer 0-100, species string, visible_action string, setting string, "
+        "visual_quality string, reason string.\nSEARCH INTENT (context only, not proof):\n" + story_context[:900]
     )
     parts = [{"text": prompt}]
     for frame in frames:
@@ -874,13 +877,18 @@ def _gemini_visual_score_clip(clip_path: str, story_context: str, work_dir: str,
     return {
         "score": score,
         "species": str(result.get("species", ""))[:80],
-        "visible_action": str(result.get("visible_action", ""))[:120],
+        "visible_action": str(result.get("visible_action", ""))[:160],
+        "setting": str(result.get("setting", ""))[:100],
+        "visual_quality": str(result.get("visual_quality", ""))[:120],
         "reason": str(result.get("reason", ""))[:180]
     }
 
 
+VERIFIED_CLIP_METADATA: Dict[str, Dict] = {}
+
+
 def rank_story_clips_by_visual_match(clips: List[str], story_context: str, work_dir: str,
-                                     minimum_score: int = 65) -> List[str]:
+                                     minimum_score: int = 75) -> List[str]:
     """Fail-closed Gemini Vision review: only visibly relevant live-action clips survive."""
     api_key = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_AI_API_KEY") or "").strip()
     if not api_key:
@@ -893,6 +901,7 @@ def rank_story_clips_by_visual_match(clips: List[str], story_context: str, work_
                   " species=" + verdict["species"] + " action=" + verdict["visible_action"] +
                   " reason=" + verdict["reason"])
             if verdict["score"] >= minimum_score and verdict["species"].strip() and verdict["visible_action"].strip():
+                VERIFIED_CLIP_METADATA[os.path.abspath(clip)] = verdict
                 scored.append((verdict["score"], clip))
             else:
                 print("Visual AI rejected candidate: " + os.path.basename(clip))
@@ -1048,7 +1057,8 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
         print("Pixabay round " + str(round_no) + " downloaded " + str(len(batch)) + " candidates; reviewing now.")
         if batch:
             reviewed = rank_story_clips_by_visual_match(
-                batch, script_context + "\\nPixabay keywords: " + keywords, work_dir, minimum_score=65
+                batch, "Search intent: " + keywords + "\\nOriginal creative brief: " + script_context[:500],
+                work_dir, minimum_score=75
             )
             accepted.extend(reviewed)
             print("Pixabay round " + str(round_no) + " accepted " + str(len(reviewed)) +
@@ -1062,6 +1072,124 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
         )
     return accepted[:needed]
 
+
+
+def generate_story_from_verified_footage(clips: List[str], initial_topic: str,
+                                         history_text: str) -> Dict:
+    """Create the final episode only from Vision-verified visible footage."""
+    api_key = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_AI_API_KEY") or "").strip()
+    if not api_key:
+        raise RuntimeError("Final Story Gate: Gemini API key missing.")
+    evidence = []
+    for index, clip in enumerate(clips, start=1):
+        meta = VERIFIED_CLIP_METADATA.get(os.path.abspath(clip))
+        if not meta:
+            raise RuntimeError("Final Story Gate: a selected clip has no Vision evidence.")
+        evidence.append({
+            "clip": index, "species": meta["species"], "visible_action": meta["visible_action"],
+            "setting": meta.get("setting", ""), "visual_quality": meta.get("visual_quality", ""),
+            "score": meta["score"]
+        })
+    if len(evidence) < 8:
+        raise RuntimeError("Final Story Gate: at least 8 Vision-verified clips are required.")
+
+    prompt = (
+        "You are Furora Haven's senior short-form animal storyteller. Create an original, "
+        "heartwarming 20-24 second US-audience micro-story using ONLY the visible evidence below. "
+        "The footage has already been selected and verified. This is not permission to invent events.\\n\\n"
+        "NON-NEGOTIABLE FOOTAGE TRUTH: Every narrated action must be directly supported by one or more "
+        "listed visible_action descriptions. Do not invent contact, rescue, friendship, cause/effect, "
+        "identity continuity, object interaction, facial emotion, dialogue, or an outcome that is not "
+        "shown. If clips show different individual animals or locations, present them as separate "
+        "moments or a visual collection; never claim they are the same animal or one continuous event. "
+        "Use only a single species for a unified story unless the evidence clearly shows a real interaction "
+        "between species. No anthropomorphic or impossible behavior.\\n\\n"
+        "CREATIVE QUALITY: Immediate action-first hook in first sentence; simple progression; warm, "
+        "satisfying payoff grounded in the footage. 30-48 spoken words, natural American English, "
+        "narration at or below 21 seconds. No slow introduction. Family-friendly, no danger or distress. "
+        "Exactly 3 scene prompts, each describing only verified footage and in the order clips are used. "
+        "Return exactly 3 distinct searchable keywords, each 2-3 words, for the actual species/actions. "
+        "Make title specific and non-generic. content_mood must be heartwarming. "
+        "creative_style must be one of Heartwarming Bond, Playful Entertainment, Curious Surprise, "
+        "Emotional Connection. Character dialogue must be an empty array.\\n\\n"
+        "ORIGINALITY: Avoid repeating the following recent story topics/titles/scripts. Change the "
+        "central action, hook, animal role, setting interaction, and payoff; changing only species or "
+        "title is not enough.\\n" + history_text.slice(0, 9000) +
+        "\\n\\nINITIAL CREATIVE INTENT (inspiration only; discard any event not supported by footage): " +
+        String(initial_topic || "").slice(0, 500) +
+        "\\n\\nVISION-VERIFIED FOOTAGE EVIDENCE (JSON):\\n" + JSON.stringify(evidence) +
+        "\\n\\nReturn ONLY valid JSON with keys: story_topic, content_mood, creative_style, shorts_title, " +
+        "voiceover_script, action_prompts (3 strings), keywords (3 strings), character_dialogue (empty array), " +
+        "story_dna (object with animal_roles, hook_mechanic, setting, conflict, reveal, payoff, visual_signature)."
+    );
+    const schema = {
+        type: "OBJECT",
+        properties: {
+            story_topic: {type:"STRING"}, content_mood:{type:"STRING"}, creative_style:{type:"STRING"},
+            shorts_title:{type:"STRING"}, voiceover_script:{type:"STRING"},
+            action_prompts:{type:"ARRAY",minItems:3,maxItems:3,items:{type:"STRING"}},
+            keywords:{type:"ARRAY",minItems:3,maxItems:3,items:{type:"STRING"}},
+            character_dialogue:{type:"ARRAY",items:{type:"STRING"}},
+            story_dna:{type:"OBJECT",properties:{
+                animal_roles:{type:"STRING"},hook_mechanic:{type:"STRING"},setting:{type:"STRING"},
+                conflict:{type:"STRING"},reveal:{type:"STRING"},payoff:{type:"STRING"},
+                visual_signature:{type:"STRING"}
+            },required:["animal_roles","hook_mechanic","setting","conflict","reveal","payoff","visual_signature"]}
+        },
+        required:["story_topic","content_mood","creative_style","shorts_title","voiceover_script",
+                  "action_prompts","keywords","story_dna"]
+    }
+    models = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.1-flash-lite"]
+    errors = []
+    for model in models:
+        try:
+            response = requests.post(
+                "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent",
+                params={"key":api_key},
+                json={"contents":[{"parts":[{"text":prompt}]}],
+                      "generationConfig":{"responseMimeType":"application/json",
+                                          "responseSchema":schema,"temperature":0.65,
+                                          "maxOutputTokens":4096}},
+                timeout=45
+            )
+            response.raise_for_status()
+            body = response.json()
+            raw = body["candidates"][0]["content"]["parts"][0]["text"]
+            story = json.loads(raw)
+            title = str(story.get("shorts_title","")).strip()
+            script = str(story.get("voiceover_script","")).strip()
+            kws = story.get("keywords", [])
+            prompts = story.get("action_prompts", [])
+            if not isinstance(kws,list) or len(kws)!=3 or not isinstance(prompts,list) or len(prompts)!=3:
+                raise ValueError("Story must contain exactly 3 scene prompts and 3 keywords.")
+            if any(len(str(k).split()) not in (2,3) for k in kws):
+                raise ValueError("Each footage keyword must contain 2-3 words.")
+            validate_story_quality(title, script, ", ".join(map(str,kws)))
+            # Fail closed if the generated story references an animal/action absent from the evidence.
+            evidence_text = " ".join(
+                str(x.get(k,"")) for x in evidence for k in ("species","visible_action","setting")
+            ).lower()
+            story_text = (title + " " + script + " " + " ".join(prompts)).lower()
+            animal_terms = [x["species"].lower() for x in evidence if x["species"]]
+            if not animal_terms or not any(term in story_text for term in animal_terms):
+                raise ValueError("Story does not explicitly match the Vision-verified animal species.")
+            action_tokens = set(re.findall(r"[a-z]{4,}", evidence_text))
+            story_tokens = set(re.findall(r"[a-z]{4,}", story_text))
+            overlap = len(action_tokens & story_tokens)
+            if overlap < 2:
+                raise ValueError("Story lacks sufficient wording overlap with visible footage evidence.")
+            story["content_mood"] = "heartwarming"
+            story["character_dialogue"] = []
+            story["keywords"] = [str(k).strip() for k in kws]
+            story["action_prompts"] = [str(p).strip() for p in prompts]
+            story["story_dna"] = story.get("story_dna") or {}
+            return story
+        except Exception as exc:
+            errors.append(model + ": " + str(exc)[:260])
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            if status in (400,401,403,404):
+                continue
+    raise RuntimeError("Footage-first story generation failed closed: " + " | ".join(errors)[:1400])
 
 def create_subtitle_png(text: str, is_hook: bool, out_png: str):
     w, h = 980, 240
@@ -1492,15 +1620,45 @@ def main():
         mood = cell_val("Content Mood", "emotional_bond") or "emotional_bond"
         character_dialogue = cell_val("Character Dialogue", "")
 
-        title, script, keywords = enforce_content_safety(raw_title, raw_script, raw_kw)
-        validate_story_quality(title, script, keywords)
+        # The queued story is retained as a creative/search seed only. Final narration is
+        # regenerated after independent visual verification of the actual downloaded footage.
+        title = raw_title or "Furora Haven Animal Story"
+        script = raw_script
+        keywords = raw_kw or "animal wildlife, animal playing, animal closeup"
 
         with tempfile.TemporaryDirectory() as work_dir:
             mp4_out = os.path.join(work_dir, f"furora_row_{target_row}.mp4")
             jpg_out = os.path.join(work_dir, f"thumb_row_{target_row}.jpg")
 
+            clips = download_safe_animal_clips(keywords, work_dir, needed=8,
+                                               script_context=f"{title} {cell_val('Story Topic', '')}")
+            archive_rows = sheet.get_all_values()
+            archive_text = " | ".join(
+                " / ".join(str(row_data2[col.get(name, 0)-1]) for name in
+                           ("Story Topic", "Shorts Title", "Voiceover Script")
+                           if col.get(name, 0) and len(row_data2) >= col.get(name, 0))
+                for row_data2 in archive_rows[1:] if row_data2
+            )
+            final_story = generate_story_from_verified_footage(
+                clips, cell_val("Story Topic", title), archive_text
+            )
+            title = str(final_story.get("shorts_title", "")).strip()
+            script = str(final_story.get("voiceover_script", "")).strip()
+            keywords = ", ".join(final_story.get("keywords", []))
+            title, script, keywords = enforce_content_safety(title, script, keywords)
+            validate_story_quality(title, script, keywords)
+            # Update only existing editorial fields; queue schema and publishing fields stay intact.
+            set_val("Story Topic", str(final_story.get("story_topic", title)))
+            set_val("Shorts Title", title)
+            set_val("Voiceover Script", script)
+            set_val("Action & Visual Prompts", json.dumps(final_story.get("action_prompts", [])))
+            set_val("Pixabay Keywords", keywords)
+            set_val("Content Mood", "heartwarming")
+            if "Creative Style" in col:
+                set_val("Creative Style", str(final_story.get("creative_style", "Heartwarming Bond")))
+            if "Character Dialogue" in col:
+                set_val("Character Dialogue", "")
             vo_wav, sub_segs = generate_english_voiceover(script, work_dir)
-            clips = download_safe_animal_clips(keywords, work_dir, needed=8, script_context=f"{title} {script}")
             create_thumbnail(title, clips[0], jpg_out, work_dir)
             build_master_video(
                 clips, vo_wav, sub_segs, jpg_out, mood, mp4_out, work_dir,
