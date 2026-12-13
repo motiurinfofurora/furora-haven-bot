@@ -28,6 +28,11 @@ class StoryLockContractTests(unittest.TestCase):
         self.assertIn("stored_lock != lock_hash", self.python_text)
         self.assertIn("refusing to render altered content", self.python_text)
 
+    def test_video_editor_uses_locked_story_beat_order(self):
+        self.assertIn("def order_clips_for_retention(clips: List[str], scene_prompts: str", self.python_text)
+        self.assertIn("Story-beat edit order", self.python_text)
+        self.assertIn("cell_val(\"Action & Visual Prompts\")", self.python_text)
+
     def test_visual_fingerprints_are_persistent_and_checked(self):
         self.assertIn("Furora_Visual_Fingerprints", self.python_text)
         self.assertIn("is_duplicate_fingerprint", self.python_text)
