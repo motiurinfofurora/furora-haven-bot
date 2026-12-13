@@ -1385,7 +1385,7 @@ def order_clips_for_retention(clips: List[str], scene_prompts: str = "") -> List
     weights = {"jump":5,"leap":5,"run":5,"chase":5,"splash":5,"swim":4,"play":4,"catch":5,"pounce":5,"fetch":4,"climb":4,"fly":4,"flap":3,"roll":3,"spin":3,"paw":3,"nudge":3,"walk":1}
     def action_score(path):
         action = meta(path).get("visible_action", "").lower()
-        activity = sum(v for k,v in weights.items() if re.search(r"\\b" + re.escape(k) + r"s?\\b", action))
+        activity = sum(v for k,v in weights.items() if re.search(r"\b" + re.escape(k) + r"s?\b", action))
         return activity + int(meta(path).get("score", 0)) / 100.0
     try:
         parsed = json.loads(scene_prompts) if scene_prompts else []
