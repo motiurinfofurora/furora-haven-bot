@@ -538,15 +538,8 @@ def main():
             started_today_rows.add(i)
     started_today = len(started_today_rows)
 
-    # A shared queue-wide cooldown prevents multiple approved episodes from publishing
-    # back-to-back. FORCE_ROW/FORCE_PUBLISH intentionally bypasses this cooldown.
-    last_activity = None
-    if "Last Platform Publish At (UTC)" in hmap:
-        for existing in rows[1:]:
-            stamp = parse_utc(get_val(existing, hmap, "Last Platform Publish At (UTC)"))
-            if stamp and (last_activity is None or stamp > last_activity):
-                last_activity = stamp
-
+    # Cooldown is enforced per episode through each row's Target Publish Slot.
+    # A queue-wide cooldown would let a pending TikTok post block unrelated episodes.
     for idx in range(1, len(rows)):
         row_num = idx + 1
         r = rows[idx]
@@ -563,11 +556,6 @@ def main():
             due = parse_utc(get_val(r, hmap, "Target Publish Slot (UTC)"))
             if due is None or now_utc < due:
                 continue
-            if last_activity and now_utc < last_activity + timedelta(minutes=stagger_mins):
-                next_allowed = last_activity + timedelta(minutes=stagger_mins)
-                print(f"Queue cooldown active until {next_allowed:%Y-%m-%d %H:%M UTC}; no episode will publish yet.")
-                return
-
         # Fail-closed gate: FORCE_ROW/FORCE_PUBLISH never bypass compliance.
         compliance_status = get_val(r, hmap, "Compliance Status").strip().upper()
         if compliance_status != "PASS":
@@ -707,7 +695,8 @@ def main():
                 for col in ("YouTube Status", "Facebook Status", "Instagram Status")
             )
             if not prior_three_done:
-                return
+                print(f"Row {row_num}: TikTok prerequisites are not all published; skipping this row without blocking later rows.")
+                continue
 
             tt_status = get_val(fresh_row, hmap, "TikTok Status").upper()
             tt_post_id = get_val(fresh_row, hmap, "TikTok Post ID")
@@ -740,22 +729,22 @@ def main():
                         f"⚠️ <b>TikTok needs manual review (Row {row_num})</b>\n"
                         f"{detail[:600]}\nRelease and Buffer Post ID were retained; no duplicate retry was created."
                     )
-                    return
+                    continue
                 else:
                     update_cells(ws, row_num, hmap, {"TikTok Status": "QUEUED"})
-                    print(f"TikTok Buffer post {tt_post_id} is still {buffer_status or 'pending'}; waiting for sent.")
-                    return
+                    print(f"TikTok Buffer post {tt_post_id} is still {buffer_status or 'pending'}; moving to the next queue row.")
+                    continue
             else:
                 if tt_status in {"ERROR", "SUBMITTING"}:
-                    print(f"TikTok is in {tt_status} state; manual review is required before any retry.")
-                    return
+                    print(f"TikTok is in {tt_status} state; manual review is required before any retry. Skipping this row so other episodes can proceed.")
+                    continue
                 now_dhaka = datetime.now(ZoneInfo("Asia/Dhaka"))
                 submitted_today = tiktok_submissions_today(rows, hmap, now_dhaka)
                 if submitted_today >= BUFFER_TIKTOK_DAILY_LIMIT:
                     message = f"TikTok daily submission cap ({BUFFER_TIKTOK_DAILY_LIMIT}) reached for {now_dhaka:%Y-%m-%d} Asia/Dhaka."
                     update_cells(ws, row_num, hmap, {"Last Error": message})
-                    notify_telegram(f"⏸️ <b>{message}</b>\nRow {row_num} remains queued; no TikTok post was created.")
-                    return
+                    notify_telegram(f"⏸️ <b>{message}</b>\nRow {row_num} remains queued; no TikTok post was created. Other eligible rows will still be checked.")
+                    continue
                 if not BUFFER_API_KEY:
                     raise RuntimeError("BUFFER_API_KEY is missing; TikTok publishing is safely paused.")
                 # Persist intent before the remote mutation. If the request times out
@@ -814,8 +803,9 @@ def main():
                 f"{type(exc).__name__}: {str(exc)[:600]}\n"
                 "Already-published platform statuses were preserved; the failed step will be retried."
             )
-            # Do not fail the whole GitHub Actions run; the next scheduled run retries this row.
-            return
+            # Isolate row failures: the next scheduled run retries this row,
+            # while later eligible rows can still publish in this run.
+            continue
         finally:
             if os.path.exists(master_file):
                 os.remove(master_file)
