@@ -956,23 +956,59 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 7, sc
     TARGET_STORY_SPECIES = list(dict.fromkeys(_canonical_species(x) for x in targets))[:2]
     if not TARGET_STORY_SPECIES:
         raise RuntimeError("Visual Quality Gate: no supported target species identified.")
-    # Balanced species-specific searches; never fall back to unrelated animal montage queries.
-    action_terms = ["close up", "playing", "running", "swimming", "interacting"]
+    # Build a diversified, species-specific search pool. Avoid "close up" as a
+    # default because it often returns unusable macro footage with no story context.
+    # Alias searches improve recall, while the independent Vision + species gates
+    # below remain strict and are never bypassed.
+    species_aliases = {
+        "dog": ["dog", "puppy", "golden retriever", "labrador"],
+        "cat": ["cat", "kitten"],
+        "rabbit": ["rabbit", "bunny"],
+        "horse": ["horse", "pony"],
+        "deer": ["deer", "fawn"],
+        "duck": ["duck", "duckling"],
+        "bird": ["bird"],
+        "elephant": ["elephant"],
+        "fox": ["fox"],
+        "otter": ["otter"],
+        "panda": ["panda"],
+        "red panda": ["red panda"],
+        "squirrel": ["squirrel"],
+        "owl": ["owl"],
+        "raccoon": ["raccoon"],
+        "turtle": ["turtle"],
+        "monkey": ["monkey"],
+        "dolphin": ["dolphin"],
+        "seal": ["seal"],
+        "capybara": ["capybara"]
+    }
+    action_terms = [
+        "playing outdoors", "running grass", "walking outdoors",
+        "playing together", "swimming water", "splashing water",
+        "playing ball", "interacting", "in nature"
+    ]
     queries = []
-    for target in targets:
+    for target in TARGET_STORY_SPECIES:
+        aliases = species_aliases.get(target, [target])
+        # Search the canonical species across several readable actions first.
         for action in action_terms:
-            q = f"{target} {action}"
-            if q not in queries: queries.append(q)
+            queries.append(f"{target} {action}")
+        # Then diversify with common names/aliases instead of repeating the same query.
+        for alias in aliases:
+            if alias == target:
+                continue
+            for action in ("playing outdoors", "running", "walking", "swimming"):
+                queries.append(f"{alias} {action}")
     raw_kws = [simplify_query_keyword(k) for k in keywords.split(",") if k.strip()]
     for q in raw_kws:
         if any(_canonical_species(target) in q.lower() for target in TARGET_STORY_SPECIES):
             queries.append(q)
-    queries = list(dict.fromkeys(queries))[:12]
+    queries = list(dict.fromkeys(q[:90] for q in queries if q.strip()))[:24]
     accepted, seen_ids = [], set()
-    candidate_count, max_candidates, batch_size = 0, 24, 6
+    candidate_count, max_candidates, batch_size = 0, 36, 6
     excluded_terms = tuple(STRICT_BANNED_WORDS) + tuple(VISUAL_EXCLUDE_TERMS)
     durations = ["3.4", "3.6", "3.5", "3.7", "3.4", "3.6"]
-    for round_no in range(2):
+    for round_no in range(4):
         batch, round_queries = [], queries[round_no * 6:(round_no + 1) * 6]
         print("Pixabay story-specific round " + str(round_no + 1) + ": " + str(len(round_queries)) + " queries; targets=" + ", ".join(TARGET_STORY_SPECIES))
         for query in round_queries:
