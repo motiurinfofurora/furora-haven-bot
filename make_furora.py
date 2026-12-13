@@ -1114,9 +1114,9 @@ def generate_story_from_verified_footage(clips: List[str], initial_topic: str,
         "Emotional Connection. Character dialogue must be an empty array.\\n\\n"
         "ORIGINALITY: Avoid repeating the following recent story topics/titles/scripts. Change the "
         "central action, hook, animal role, setting interaction, and payoff; changing only species or "
-        "title is not enough.\\n" + history_text.slice(0, 9000) +
+        "title is not enough.\\n" + history_text[:9000] +
         "\\n\\nINITIAL CREATIVE INTENT (inspiration only; discard any event not supported by footage): " +
-        String(initial_topic || "").slice(0, 500) +
+        str(initial_topic or "")[:500] +
         "\\n\\nVISION-VERIFIED FOOTAGE EVIDENCE (JSON):\\n" + JSON.stringify(evidence) +
         "\\n\\nReturn ONLY valid JSON with keys: story_topic, content_mood, creative_style, shorts_title, " +
         "voiceover_script, action_prompts (3 strings), keywords (3 strings), character_dialogue (empty array), " +
