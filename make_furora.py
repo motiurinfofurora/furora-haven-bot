@@ -1117,7 +1117,7 @@ def generate_story_from_verified_footage(clips: List[str], initial_topic: str,
         "title is not enough.\\n" + history_text[:9000] +
         "\\n\\nINITIAL CREATIVE INTENT (inspiration only; discard any event not supported by footage): " +
         str(initial_topic or "")[:500] +
-        "\\n\\nVISION-VERIFIED FOOTAGE EVIDENCE (JSON):\\n" + JSON.stringify(evidence) +
+        "\\n\\nVISION-VERIFIED FOOTAGE EVIDENCE (JSON):\\n" + json.dumps(evidence, ensure_ascii=False) +
         "\\n\\nReturn ONLY valid JSON with keys: story_topic, content_mood, creative_style, shorts_title, " +
         "voiceover_script, action_prompts (3 strings), keywords (3 strings), character_dialogue (empty array), " +
         "story_dna (object with animal_roles, hook_mechanic, setting, conflict, reveal, payoff, visual_signature)."
