@@ -1669,6 +1669,39 @@ def main():
                 set_val("Creative Style", str(final_story.get("creative_style", "Heartwarming Bond")))
             if "Character Dialogue" in col:
                 set_val("Character Dialogue", "")
+            # Keep the originality archive aligned with the final footage-based story,
+            # so future episodes compare against what was actually produced.
+            try:
+                history_sheet = sheet.spreadsheet.worksheet("Furora_Story_History")
+                history_headers = [str(h).strip() for h in history_sheet.row_values(1)]
+                history_map = {h: i + 1 for i, h in enumerate(history_headers)}
+                story_id = cell_val("Story ID", "")
+                if story_id and history_map.get("Story ID"):
+                    history_rows = history_sheet.get_all_values()
+                    for history_row_num in range(2, len(history_rows) + 1):
+                        history_row = history_rows[history_row_num - 1]
+                        if history_row and len(history_row) >= history_map["Story ID"] and history_row[history_map["Story ID"] - 1] == story_id:
+                            final_dna = final_story.get("story_dna", {})
+                            history_updates = {
+                                "Topic": str(final_story.get("story_topic", title)),
+                                "Title": title,
+                                "Voiceover": script,
+                                "Scene Prompts": json.dumps(final_story.get("action_prompts", [])),
+                                "Animal Roles": str(final_dna.get("animal_roles", "")),
+                                "Hook Mechanic": str(final_dna.get("hook_mechanic", "")),
+                                "Setting": str(final_dna.get("setting", "")),
+                                "Conflict": str(final_dna.get("conflict", "")),
+                                "Reveal": str(final_dna.get("reveal", "")),
+                                "Payoff": str(final_dna.get("payoff", "")),
+                                "Visual Signature": str(final_dna.get("visual_signature", "")),
+                                "Creative Style": str(final_story.get("creative_style", "Heartwarming Bond"))
+                            }
+                            for field, value in history_updates.items():
+                                if history_map.get(field):
+                                    history_sheet.update_cell(history_row_num, history_map[field], value)
+                            break
+            except Exception as history_exc:
+                raise RuntimeError("Final story archive update failed; refusing to generate from an unarchived final story: " + str(history_exc)[:300])
             vo_wav, sub_segs = generate_english_voiceover(script, work_dir)
             create_thumbnail(title, clips[0], jpg_out, work_dir)
             build_master_video(
