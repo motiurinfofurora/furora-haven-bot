@@ -1416,13 +1416,22 @@ def order_clips_for_retention(clips: List[str]) -> List[str]:
     print("Retention order: " + " | ".join(meta(p).get("species", "animal") + ": " + meta(p).get("visible_action", "moment") for p in ordered))
     return ordered
 def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) -> str:
-    """Show every unique verified shot within the final runtime; never loop footage."""
+    """Use a fast action-first opening, then measured story and payoff shots."""
     if len(clips) < 7:
         raise RuntimeError("Visual Edit Quality Gate: at least 7 unique relevant clips are required.")
-    transition = 0.12
-    shot_duration = (total_dur + transition * (len(clips) - 1)) / len(clips)
-    durations = []
-    for clip in clips:
+    transition = 0.08
+    shot_durations = [1.60, 2.00]
+    remaining = len(clips) - 2
+    available = total_dur + transition * (len(clips) - 1) - sum(shot_durations)
+    if remaining < 1 or available <= 0:
+        raise RuntimeError("Retention Edit Quality Gate: insufficient timeline for selected clips.")
+    base = available / remaining
+    shot_durations.extend([base] * remaining)
+    if len(shot_durations) >= 3:
+        shot_durations[-1] += 0.15
+        shot_durations[-2] -= 0.15
+    inputs, filters = [], []
+    for i, (clip, shot_duration) in enumerate(zip(clips, shot_durations)):
         probe = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries", "format=duration",
              "-of", "default=noprint_wrappers=1:nokey=1", clip],
@@ -1430,12 +1439,7 @@ def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) ->
         )
         duration = float(probe.stdout.strip())
         if duration < shot_duration + 0.05:
-            raise RuntimeError(
-                "Visual Edit Quality Gate: source shot is too short for the all-clips timeline: " + clip
-            )
-        durations.append(duration)
-    inputs, filters = [], []
-    for i, clip in enumerate(clips):
+            raise RuntimeError("Visual Edit Quality Gate: source shot is too short for its retention timeline: " + clip)
         inputs.extend(["-i", clip])
         filters.append(
             "[" + str(i) + ":v]trim=duration=" + format(shot_duration, ".3f") +
@@ -1443,7 +1447,7 @@ def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) ->
             "crop=1080:1920,setsar=1,settb=AVTB,setpts=PTS-STARTPTS,fps=30,format=yuv420p[v" + str(i) + "]"
         )
     previous = "v0"
-    elapsed = shot_duration
+    elapsed = shot_durations[0]
     for i in range(1, len(clips)):
         label = "xf" + str(i)
         offset = max(0.0, elapsed - transition)
@@ -1451,7 +1455,7 @@ def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) ->
             "[" + previous + "][v" + str(i) + "]xfade=transition=fade:duration=" +
             format(transition, ".3f") + ":offset=" + format(offset, ".3f") + "[" + label + "]"
         )
-        elapsed += shot_duration - transition
+        elapsed += shot_durations[i] - transition
         previous = label
     output = os.path.join(work_dir, "stitched.mp4")
     filters.append("[" + previous + "]trim=duration=" + format(total_dur, ".2f") + ",setpts=PTS-STARTPTS[vfinal]")
