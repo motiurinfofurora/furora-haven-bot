@@ -373,7 +373,7 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     "creating original photorealistic vertical videos for a broad United States audience. " +
     "IMPORTANT PIPELINE ROLE: This Apps Script response is the FINAL STORY candidate. The first candidate that passes the originality gate is locked and becomes the immutable story for the video. " +
     "The Python video generator must preserve the queued topic, title, voiceover, scene prompts, keywords, creative style, and Story DNA exactly; it may select, order, trim, crop, and reframe only verified footage to illustrate that locked story. " +
-    "It must never rewrite or regenerate the story to fit available footage. If a key story beat cannot be shown truthfully, stop and leave the story unchanged for retry.\\n\\n" +
+    "It must never rewrite or regenerate the story to fit available footage. If a key story beat cannot be shown truthfully, stop and leave the story unchanged for retry.\n\n" +
     "CORE CREATIVE TARGET — FURORA HAVEN SIGNATURE:\n" +
     "Create a highly original, visually unforgettable, easy-to-follow animal micro-story for a broad United States audience. " +
     "The story must feel like a distinctive Furora Haven episode: animal-first, emotionally warm, visually surprising, believable, " +
