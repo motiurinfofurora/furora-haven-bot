@@ -1957,7 +1957,9 @@ def main():
         keywords = raw_kw or "animal wildlife, animal playing"
         if not script or not cell_val("Story ID"):
             raise RuntimeError("Story Lock Gate: Story ID and locked voiceover are required; refusing to invent a replacement story.")
-        title, script, keywords = enforce_content_safety(title, script, keywords)
+        safe_title, safe_script, safe_keywords = enforce_content_safety(title, script, keywords)
+        if (safe_title != title or safe_script != script or safe_keywords != keywords):
+            raise RuntimeError("Story Lock Gate: safety sanitizer would alter approved story text; review the queued story instead of silently rewriting it.")
         validate_story_quality(title, script, keywords)
         mood = "heartwarming"
         character_dialogue = cell_val("Character Dialogue", "")
