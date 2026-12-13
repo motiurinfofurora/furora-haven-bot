@@ -60,7 +60,7 @@ OUTRO_DURATION = 1.05  # brand mark overlays the moving final shot; no extra end
 STRICT_BANNED_WORDS = {
     "blood", "bleeding", "dead", "death", "kill", "killing", "abuse", "torture",
     "trap", "trapped", "injured", "wound", "fire", "wildfire", "fight", "attack",
-    "venom", "snake", "spider", "gun", "weapon", "cruel", "starving", "skeleton",
+    "venom", "gun", "weapon", "cruel", "starving", "skeleton",
     "meat", "raw meat", "carcass"
 }
 
@@ -703,6 +703,28 @@ def extract_story_animal_keywords(script: str, title: str) -> List[str]:
         ("otter", "otter"),
         ("hedgehog", "hedgehog"),
         ("hamster", "hamster"),
+        ("turtle", "turtle"),
+        ("tortoise", "tortoise"),
+        ("frog", "frog"),
+        ("toad", "toad"),
+        ("lizard", "lizard"),
+        ("gecko", "gecko"),
+        ("snake", "snake"),
+        ("spider", "spider"),
+        ("butterfly", "butterfly"),
+        ("bee", "bee"),
+        ("fish", "fish"),
+        ("koi", "koi fish"),
+        ("dolphin", "dolphin"),
+        ("whale", "whale"),
+        ("penguin", "penguin"),
+        ("parrot", "parrot"),
+        ("eagle", "eagle"),
+        ("raccoon", "raccoon"),
+        ("meerkat", "meerkat"),
+        ("capybara", "capybara"),
+        ("seal", "seal"),
+        ("crab", "crab"),
     ]
     for token, q in animal_map:
         if re.search(rf"\b{re.escape(token)}s?\b", text) and q not in animal_queries:
@@ -1487,7 +1509,9 @@ def validate_rendered_video(video_path: str) -> None:
         raise RuntimeError(f"Render Quality Gate: expected 30 FPS, got {video.get('r_frame_rate')}.")
     duration = float(media.get("format", {}).get("duration", 0) or 0)
     if duration < MIN_SHORT_DURATION or duration > MAX_SHORT_DURATION:
-        raise RuntimeError(f"Render Quality Gate: duration must be 25–50 seconds; got {duration:.2f}s.")
+        raise RuntimeError(
+            f"Render Quality Gate: duration must be {MIN_SHORT_DURATION:.0f}–{MAX_SHORT_DURATION:.0f} seconds; got {duration:.2f}s."
+        )
 
     measured = subprocess.run(
         ["ffmpeg", "-hide_banner", "-i", video_path, "-vn", "-af", "volumedetect", "-f", "null", "-"],
@@ -1669,6 +1693,9 @@ def main():
                 set_val("Creative Style", str(final_story.get("creative_style", "Heartwarming Bond")))
             if "Character Dialogue" in col:
                 set_val("Character Dialogue", "")
+            # The queued draft dialogue/mood must not leak into the final footage-based render.
+            character_dialogue = ""
+            mood = "heartwarming"
             # Keep the originality archive aligned with the final footage-based story,
             # so future episodes compare against what was actually produced.
             try:
