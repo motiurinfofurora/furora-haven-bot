@@ -244,7 +244,7 @@ function setQueueCells_(sheet, rowNum, updates) {
 }
 
 function furoraStoryLockHash_(values) {
-  const canonical = JSON.stringify(values.map(v => String(v == null ? "" : v).replace(/\\r\\n/g, "\\n").replace(/\\r/g, "\\n")));
+  const canonical = JSON.stringify(values.map(v => String(v == null ? "" : v).replace(/\r\n/g, "\n").replace(/\r/g, "\n")));
   const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, canonical, Utilities.Charset.UTF_8);
   return bytes.map(b => ("0" + ((b + 256) % 256).toString(16)).slice(-2)).join("");
 }
