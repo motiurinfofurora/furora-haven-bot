@@ -1076,7 +1076,7 @@ def generate_story_from_verified_footage(clips: List[str], initial_topic: str,
             "score": meta["score"]
         })
     if len(evidence) < 5:
-        raise RuntimeError("Final Story Gate: at least 7 coherent Vision-verified clips are required.")
+        raise RuntimeError("Final Story Gate: at least 5 coherent Vision-verified clips are required.")
 
     prompt = (
         "You are Furora Haven's senior short-form animal storyteller. Create an original, "
@@ -1091,8 +1091,13 @@ def generate_story_from_verified_footage(clips: List[str], initial_topic: str,
         "when the listed visual evidence explicitly proves it; otherwise tell a truthful parallel-moment story "
         "without suggesting they met. Do not invent identity continuity across different animals or locations. "
         "No anthropomorphic or impossible behavior.\\n\\n"
-        "CREATIVE QUALITY: Immediate action-first hook in first sentence; simple progression; warm, "
-        "satisfying payoff grounded in the footage. 30-48 spoken words, natural American English, "
+        "CREATIVE QUALITY: Write a miniature story, not a list of animal facts or a generic montage. "
+        "Open with the most surprising verified action in the first sentence. Build a clear progression "
+        "with a visible change, discovery, or gentle emotional turn, then end on the strongest satisfying "
+        "payoff the footage actually shows. Use vivid, concrete verbs and natural American English; avoid "
+        "cliches, filler, repetitive adjectives, and generic lines such as 'animals are amazing'. "
+        "Name the target animal naturally. Keep every sentence easy to understand on first listen. "
+        "30-48 spoken words, "
         "narration at or below 21 seconds. No slow introduction. Family-friendly, no danger or distress. "
         "Exactly 3 scene prompts, each describing only verified footage and in the order clips are used. "
         "Return exactly 3 distinct searchable keywords, each 2-3 words, for the actual species/actions. "
@@ -1408,7 +1413,7 @@ def order_clips_for_retention(clips: List[str]) -> List[str]:
 def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) -> str:
     """Use a fast action-first opening, then measured story and payoff shots."""
     if len(clips) < 5:
-        raise RuntimeError("Visual Edit Quality Gate: at least 7 unique relevant clips are required.")
+        raise RuntimeError("Visual Edit Quality Gate: at least 5 unique relevant clips are required.")
     transition = 0.08
     shot_durations = [1.60, 2.00]
     remaining = len(clips) - 2
