@@ -1085,12 +1085,12 @@ def generate_story_from_verified_footage(clips: List[str], initial_topic: str,
         "NON-NEGOTIABLE FOOTAGE TRUTH: Every narrated action must be directly supported by one or more "
         "listed visible_action descriptions. Do not invent contact, rescue, friendship, cause/effect, "
         "identity continuity, object interaction, facial emotion, dialogue, or an outcome that is not "
-        "shown. If clips show different individual animals or locations, present them as separate "
-        "moments or a visual collection; never claim they are the same animal or one continuous event. "
-        "Prefer a coherent story centered on the species with the strongest usable footage. If no single "
-        "species has enough distinct footage, a short animal-moment montage across multiple species is allowed, "
-        "but describe each as a separate moment and never imply they met, interacted, share an identity, or caused "
-        "one another's actions. No anthropomorphic or impossible behavior.\\n\\n"
+        "shown. Use only these target species: " + ", ".join(TARGET_STORY_SPECIES) + ". "
+        "Never add unrelated animals or create a random montage. For two-species stories, give each animal "
+        "a clear role supported by the footage. Claim rescue, friendship, contact, or cause-and-effect only "
+        "when the listed visual evidence explicitly proves it; otherwise tell a truthful parallel-moment story "
+        "without suggesting they met. Do not invent identity continuity across different animals or locations. "
+        "No anthropomorphic or impossible behavior.\\n\\n"
         "CREATIVE QUALITY: Immediate action-first hook in first sentence; simple progression; warm, "
         "satisfying payoff grounded in the footage. 30-48 spoken words, natural American English, "
         "narration at or below 21 seconds. No slow introduction. Family-friendly, no danger or distress. "
@@ -1697,7 +1697,7 @@ def main():
             jpg_out = os.path.join(work_dir, f"thumb_row_{target_row}.jpg")
 
             clips = download_safe_animal_clips(keywords, work_dir, needed=7,
-                                               script_context=f"{title} {cell_val('Story Topic', '')}")
+                                               script_context=f"{title} {cell_val('Story Topic', '')} {raw_script} {keywords}")
             clips = order_clips_for_retention(clips)
             archive_rows = sheet.get_all_values()
             archive_text = " | ".join(
