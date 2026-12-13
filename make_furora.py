@@ -172,8 +172,8 @@ def validate_story_quality(title: str, script: str, keywords: str) -> None:
     weak_openers = ("once upon a time", "there was", "one day", "in a quiet", "meet ", "this is", "today we", "imagine a")
     if first_sentence.lower().startswith(weak_openers):
         raise ValueError("Quality Gate: begin with visible action, surprise, or a compelling question.")
-    if len(words) < 30 or len(words) > 100:
-        raise ValueError(f"Quality Gate: narration must contain 30-100 words; got {len(words)}.")
+    if len(words) < 30 or len(words) > 48:
+        raise ValueError(f"Quality Gate: narration must contain 30-48 words for the target short-form runtime; got {len(words)}.")
     beats = _story_narrative_beats(script)
     if len(beats) < 3:
         raise ValueError(
@@ -1127,16 +1127,27 @@ def generate_story_from_verified_footage(clips: List[str], initial_topic: str,
         "when the listed visual evidence explicitly proves it; otherwise tell a truthful parallel-moment story "
         "without suggesting they met. Do not invent identity continuity across different animals or locations. "
         "No anthropomorphic or impossible behavior.\\n\\n"
-        "CREATIVE QUALITY: Write a miniature story, not a list of animal facts or a generic montage. "
-        "Open with the most surprising verified action in the first sentence. Build a clear progression "
-        "with a visible change, discovery, or gentle emotional turn, then end on the strongest satisfying "
-        "payoff the footage actually shows. Use vivid, concrete verbs and natural American English; avoid "
-        "cliches, filler, repetitive adjectives, and generic lines such as 'animals are amazing'. "
-        "Name the target animal naturally. Keep every sentence easy to understand on first listen. "
-        "30-100 spoken words, "
-        "narration must fit naturally within the final 18-50 second edit. No slow introduction. Family-friendly, no danger or distress. "
-        "Exactly 3 scene prompts, each describing only verified footage and in the order clips are used. "
-        "Return exactly 3 distinct searchable keywords, each 2-3 words, for the actual species/actions. "
+        "ANIMAL-TO-ANIMAL KINDNESS: When the verified footage genuinely shows one animal helping, guiding, "
+        "protecting, or cooperating with another, give that relationship a clear and emotionally satisfying role. "
+        "A reciprocal-help reveal or flashback is welcome ONLY when the footage visibly supports both directions "
+        "of help and the same individuals can be reliably identified; otherwise do not imply a prior rescue, "
+        "meeting, friendship, or cause-and-effect. Never force a rescue plot when the evidence shows play, "
+        "curiosity, family behavior, or another stronger natural story.\\n\\n"
+        "CREATIVE QUALITY: Write a complete miniature story, not a list of animal facts or a generic montage. "
+        "The first 1-2 seconds must begin in the middle of the strongest verified animal action; the first spoken "
+        "sentence must name the animal and describe that visible action immediately. No greeting, introduction, "
+        "background setup, rhetorical filler, or slow establishing beat. Build a simple causal progression: "
+        "instant hook, clear goal/interaction, one meaningful escalation or reveal, and a warm, satisfying payoff. "
+        "Introduce a fresh visual or emotional beat every 2-4 seconds without repeating the same shot or idea. "
+        "Use vivid concrete verbs and natural conversational American English; avoid cliches, filler, repetitive "
+        "adjectives, and generic lines such as 'animals are amazing'. Keep the story instantly understandable "
+        "with sound off. Narration must contain 30-48 spoken words and fit the 20-24 second target, while the "
+        "rendered video remains within the existing hard 18-50 second technical limit. Leave a brief visual-only "
+        "payoff when the verified footage allows it. Family-friendly; no danger, distress, or imitation-risk behavior. "
+        "Exactly 3 chronological scene prompts: hook, progression/reveal, and payoff. Each prompt must identify "
+        "the same verified animal(s), visible action, and relevant continuity details; do not invent markings, "
+        "props, camera-visible events, or identity continuity absent from evidence. Return exactly 3 distinct "
+        "searchable keywords, each 2-3 words, for the actual species/actions. "
         "Make title specific and non-generic. content_mood must be heartwarming. "
         "creative_style must be one of Heartwarming Bond, Playful Entertainment, Curious Surprise, "
         "Emotional Connection. Character dialogue must be an empty array.\\n\\n"
