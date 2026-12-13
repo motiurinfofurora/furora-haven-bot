@@ -405,7 +405,7 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     "ANIMAL STORY VARIETY: Rotate naturally among dogs, cats, birds, rabbits, horses, farm animals, and other suitable species. " +
     "Do not repeatedly default to dogs or cats when another species offers a stronger, believable visual story. Animal-to-animal help, cooperation, protection, or reciprocal kindness is welcome when the footage can genuinely support it. " +
     "If using a reciprocal-help reveal, the earlier help must be shown as a real visual flashback using clearly identifiable same individuals; never invent the past event from narration alone. " +
-    "If the footage cannot prove the relationship or sequence, tell a different truthful story instead.\n\n"
+    "If the footage cannot prove the relationship or sequence, tell a different truthful story instead.\n\n" +
     "VISUAL PROMPTS: Return exactly 3 connected scene prompts for a 20-24 second vertical video. Each prompt MUST show a specific visible story beat that advances the same story; do not write generic animal beauty shots or unrelated stock-footage descriptions. " +
     "Scene 1 shows the exact hook action; Scene 2 shows the next causal action or complication; Scene 3 shows the truthful payoff. Maintain the same individual animal(s), exact species, coat colors/markings, size, accessories, location, lighting continuity, and relevant props in every scene. " +
     "Use realistic anatomy, animal behavior, physics, and natural expressions. Keep the animal(s) as the dominant subject. " +
