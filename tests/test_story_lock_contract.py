@@ -1,0 +1,62 @@
+import ast
+import pathlib
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+PYTHON_SOURCE = ROOT / "make_furora.py"
+APPS_SCRIPT_SOURCE = ROOT / "apps_script" / "Furora_Haven_Google_Sheets.gs"
+
+
+class StoryLockContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.python_text = PYTHON_SOURCE.read_text(encoding="utf-8")
+        cls.apps_text = APPS_SCRIPT_SOURCE.read_text(encoding="utf-8")
+        cls.tree = ast.parse(cls.python_text)
+
+    def test_python_generator_parses(self):
+        self.assertIsNotNone(self.tree)
+
+    def test_main_does_not_regenerate_story_from_footage(self):
+        main = next(node for node in self.tree.body if isinstance(node, ast.FunctionDef) and node.name == "main")
+        called = {node.func.id for node in ast.walk(main) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
+        self.assertNotIn("generate_story_from_verified_footage", called)
+        self.assertNotIn("generateFuroraStory_", called)
+
+    def test_story_lock_hash_is_verified_before_render(self):
+        self.assertIn("Story Lock SHA256", self.python_text)
+        self.assertIn("stored_lock != lock_hash", self.python_text)
+        self.assertIn("refusing to render altered content", self.python_text)
+
+    def test_video_editor_uses_locked_story_beat_order(self):
+        self.assertIn("def order_clips_for_retention(clips: List[str], scene_prompts: str", self.python_text)
+        self.assertIn("Story-beat edit order", self.python_text)
+        self.assertIn("cell_val(\"Action & Visual Prompts\")", self.python_text)
+
+    def test_visual_fingerprints_are_persistent_and_checked(self):
+        self.assertIn("Furora_Visual_Fingerprints", self.python_text)
+        self.assertIn("is_duplicate_fingerprint", self.python_text)
+        self.assertIn("save_video_fingerprints", self.python_text)
+        self.assertIn("SOURCE_CLIP", self.python_text)
+        self.assertIn("RENDERED_VIDEO", self.python_text)
+
+    def test_story_prompt_declares_immutable_approved_story(self):
+        self.assertIn("immutable story for the video", self.apps_text)
+        self.assertIn("must never rewrite or regenerate the story", self.apps_text)
+
+    def test_story_lock_is_created_when_queue_row_is_written(self):
+        self.assertIn("function furoraStoryLockHash_(values)", self.apps_text)
+        self.assertIn("\"Story Lock SHA256\": storyLock", self.apps_text)
+        self.assertIn("const storyLock = furoraStoryLockHash_", self.apps_text)
+
+    def test_python_uses_same_ordered_array_lock_contract(self):
+        self.assertIn("lock_values = [cell_val(\"Story ID\")", self.python_text)
+        self.assertIn("separators=(\",\", \":\")", self.python_text)
+
+    def test_near_duplicate_requires_multiple_frame_matches(self):
+        self.assertIn("matches >= 2", self.python_text)
+        self.assertIn("same source clip", self.python_text)
+
+
+if __name__ == "__main__":
+    unittest.main()
