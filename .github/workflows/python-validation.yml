@@ -21,3 +21,7 @@ jobs:
           python-version: "3.11"
       - name: Compile generator and publisher
         run: python -m py_compile make_furora.py publish_furora.py engage_furora.py
+      - name: Check Google Apps Script JavaScript syntax
+        run: |
+          cp apps_script/Furora_Haven_Google_Sheets.gs /tmp/Furora_Haven_Google_Sheets.js
+          node --check /tmp/Furora_Haven_Google_Sheets.js
