@@ -28,9 +28,9 @@ class StoryLockContractTests(unittest.TestCase):
         namespace = {"re": re, "List": List}
         exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PYTHON_SOURCE), "exec"), namespace)
         script = "A tiny fox taps the glass, then softly, a curious puppy runs closer, and brings the leaf back home."
-        before = re.findall(r"\\b[\\w']+\\b", script.lower())
+        before = re.findall(r"\b[\w']+\b", script.lower())
         beats = namespace["recover_story_quality_structure"](script)
-        after = re.findall(r"\\b[\\w']+\\b", " ".join(beats).lower())
+        after = re.findall(r"\b[\w']+\b", " ".join(beats).lower())
         self.assertGreaterEqual(len(beats), 3)
         self.assertEqual(before, after)
 
