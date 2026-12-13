@@ -401,7 +401,11 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     "Create a distinctive title based on the actual unusual action or reveal. Do NOT repeatedly use generic title frames such as 'The Backyard ...', 'The Little ...', 'A ... Delivery Service', 'The ... Partnership', 'The Unexpected ...', or any other repeated prefix/suffix pattern. Never use the same opening 2-3 words or title grammar as a recent episode. Avoid titles that sound like a series template. Compare title wording and title structure against the archive; if it feels like a near-match, invent a new title with a different construction. The title must be specific to this episode, not a generic label.\n" +
     "Invent a concrete, specific event rather than selecting a generic template. Possible broad story engines include: a harmless chase reversal; a visible physical puzzle; a funny misunderstanding; unexpected teamwork; discovery of a natural phenomenon; reciprocal help with a visible flashback; a harmless everyday predicament; a rhythm/mimicry game; a parent-young learning moment; adapting to changing weather or water; a clever second attempt after failure; or believable play/courtship behavior. These are inspiration categories only—do not reuse their familiar stock execution. Create a fresh combination with a distinctive action viewers can recognize in the first second.\n" +
     "Every episode must have at least FOUR clearly distinctive elements among: (1) first-frame hook mechanic, (2) central animal action, (3) animal roles/relationship, (4) obstacle or conflict, (5) reveal/twist, (6) setting interaction, (7) visual signature, (8) final emotional payoff. At least TWO of these must be genuinely new compared with the closest archive stories, and the central action/event sequence must not substantially match any previous story.\n" +
-    "Do not force danger, rescue, gifts, object carrying, sleeping companions, or a human intervention. Do not use fake suspense, misleading hooks, random magical behavior, impossible animal intelligence, or anthropomorphic actions. The main action must be physically visible, species-plausible, and different from simply carrying, gifting, or placing an object.\n\n"
+    "Do not force danger, rescue, gifts, object carrying, sleeping companions, or a human intervention. Do not use fake suspense, misleading hooks, random magical behavior, impossible animal intelligence, or anthropomorphic actions. The main action must be physically visible, species-plausible, and different from simply carrying, gifting, or placing an object.\n" +
+    "ANIMAL STORY VARIETY: Rotate naturally among dogs, cats, birds, rabbits, horses, farm animals, and other suitable species. " +
+    "Do not repeatedly default to dogs or cats when another species offers a stronger, believable visual story. Animal-to-animal help, cooperation, protection, or reciprocal kindness is welcome when the footage can genuinely support it. " +
+    "If using a reciprocal-help reveal, the earlier help must be shown as a real visual flashback using clearly identifiable same individuals; never invent the past event from narration alone. " +
+    "If the footage cannot prove the relationship or sequence, tell a different truthful story instead.\n\n" +
     "VISUAL PROMPTS: Return exactly 3 connected scene prompts for a 20-24 second vertical video. Each prompt MUST show a specific visible story beat that advances the same story; do not write generic animal beauty shots or unrelated stock-footage descriptions. " +
     "Scene 1 shows the exact hook action; Scene 2 shows the next causal action or complication; Scene 3 shows the truthful payoff. Maintain the same individual animal(s), exact species, coat colors/markings, size, accessories, location, lighting continuity, and relevant props in every scene. " +
     "Use realistic anatomy, animal behavior, physics, and natural expressions. Keep the animal(s) as the dominant subject. " +
@@ -2290,78 +2294,110 @@ FURORA ORIGINALITY ENGINE NOTES
 // READ-ONLY QUEUE SCHEDULE INTEGRITY AUDIT
 // Run auditFuroraQueueSchedules() manually from Apps Script.
 // This function never edits queue rows or changes existing publish slots.
+// Parser intentionally uses no regular expressions to avoid Apps Script
+// slash-escaping / "Invalid regular expression flags" copy-paste failures.
 // ============================================================
 
 function parseFuroraQueueUtcSlot_(value) {
   if (value instanceof Date && !isNaN(value.getTime())) return value;
-  const raw = String(value || "").trim().replace(/\s*UTC$/i, "").trim();
+
+  var raw = String(value || "").trim();
   if (!raw) return null;
-  const match = raw.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/);
-  if (!match) return null;
-  const d = new Date(Date.UTC(
-    Number(match[1]), Number(match[2]) - 1, Number(match[3]),
-    Number(match[4]), Number(match[5]), Number(match[6] || 0)
-  ));
-  if (d.getUTCFullYear() !== Number(match[1]) ||
-      d.getUTCMonth() !== Number(match[2]) - 1 ||
-      d.getUTCDate() !== Number(match[3]) ||
-      d.getUTCHours() !== Number(match[4]) ||
-      d.getUTCMinutes() !== Number(match[5])) return null;
-  return d;
+  if (raw.toUpperCase().slice(-3) === "UTC") {
+    raw = raw.slice(0, -3).trim();
+  }
+  if (!raw) return null;
+
+  var separator = raw.indexOf(" ");
+  if (separator < 0) separator = raw.indexOf("T");
+  if (separator < 0) return null;
+
+  var datePart = raw.slice(0, separator);
+  var timePart = raw.slice(separator + 1);
+  var dateBits = datePart.split("-");
+  var timeBits = timePart.split(":");
+  if (dateBits.length !== 3 || timeBits.length < 2 || timeBits.length > 3) return null;
+
+  var year = Number(dateBits[0]);
+  var month = Number(dateBits[1]);
+  var day = Number(dateBits[2]);
+  var hour = Number(timeBits[0]);
+  var minute = Number(timeBits[1]);
+  var second = timeBits.length > 2 ? Number(timeBits[2]) : 0;
+  var parts = [year, month, day, hour, minute, second];
+  for (var p = 0; p < parts.length; p++) {
+    if (!isFinite(parts[p])) return null;
+  }
+  if (dateBits[0].length !== 4 || dateBits[1].length !== 2 || dateBits[2].length !== 2) return null;
+  if (timeBits[0].length !== 2 || timeBits[1].length !== 2) return null;
+  if (timeBits.length > 2 && timeBits[2].length !== 2) return null;
+
+  var parsed = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+  if (parsed.getUTCFullYear() !== year ||
+      parsed.getUTCMonth() !== month - 1 ||
+      parsed.getUTCDate() !== day ||
+      parsed.getUTCHours() !== hour ||
+      parsed.getUTCMinutes() !== minute ||
+      parsed.getUTCSeconds() !== second) return null;
+  return parsed;
 }
 
 function auditFuroraQueueSchedules() {
-  const sheet = getQueueSheet_();
-  const map = getQueueHeaderMap_(sheet);
-  const required = ["Status", "Target Publish Slot (UTC)", "Video URL", "Compliance Status"];
-  const missing = required.filter(h => !map[h]);
+  var sheet = getQueueSheet_();
+  var map = getQueueHeaderMap_(sheet);
+  var required = ["Status", "Target Publish Slot (UTC)", "Video URL", "Compliance Status"];
+  var missing = required.filter(function(header) { return !map[header]; });
   if (missing.length) throw new Error("Schedule audit cannot run; missing columns: " + missing.join(", "));
 
-  const lastRow = sheet.getLastRow();
-  const now = new Date();
-  const findings = [];
-  const slotRows = {};
-  let scheduled = 0, due = 0, future = 0, approved = 0, published = 0;
+  var lastRow = sheet.getLastRow();
+  var now = new Date();
+  var findings = [];
+  var slotRows = {};
+  var scheduled = 0;
+  var due = 0;
+  var future = 0;
+  var approved = 0;
+  var published = 0;
 
   if (lastRow >= 2) {
-    const rows = sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues();
-    rows.forEach((r, i) => {
-      const rowNum = i + 2;
-      const status = String(r[map["Status"] - 1] || "").trim().toUpperCase();
+    var rows = sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues();
+    rows.forEach(function(row, index) {
+      var rowNum = index + 2;
+      var status = String(row[map["Status"] - 1] || "").trim().toUpperCase();
       if (status === "PUBLISHED") { published++; return; }
       if (status === "APPROVED") { approved++; return; }
       if (status !== "SCHEDULED" && status !== "FORCE_PUBLISH") return;
 
       scheduled++;
-      const rawSlot = r[map["Target Publish Slot (UTC)"] - 1];
-      const slot = parseFuroraQueueUtcSlot_(rawSlot);
+      var rawSlot = row[map["Target Publish Slot (UTC)"] - 1];
+      var slot = parseFuroraQueueUtcSlot_(rawSlot);
       if (!slot) {
         findings.push("Row " + rowNum + ": missing/invalid UTC publish slot; left unchanged.");
       } else {
-        const key = slot.toISOString();
+        var key = slot.toISOString();
         if (!slotRows[key]) slotRows[key] = [];
         slotRows[key].push(rowNum);
         if (slot.getTime() <= now.getTime()) due++; else future++;
       }
 
-      const videoUrl = String(r[map["Video URL"] - 1] || "").trim();
-      if (videoUrl.toLowerCase().indexOf("https://") !== 0) {
+      var videoUrl = String(row[map["Video URL"] - 1] || "").trim().toLowerCase();
+      if (videoUrl.indexOf("https://") !== 0) {
         findings.push("Row " + rowNum + ": Video URL is missing or not HTTPS.");
       }
-      const compliance = String(r[map["Compliance Status"] - 1] || "").trim().toUpperCase();
+      var compliance = String(row[map["Compliance Status"] - 1] || "").trim().toUpperCase();
       if (compliance !== "PASS") {
         findings.push("Row " + rowNum + ": Compliance Status is " + (compliance || "MISSING") + "; publisher must block it.");
       }
     });
   }
 
-  Object.keys(slotRows).forEach(key => {
+  Object.keys(slotRows).forEach(function(key) {
     if (slotRows[key].length > 1) {
       findings.push("Duplicate publish slot " + key + " used by rows " + slotRows[key].join(", ") + ".");
     }
   });
 
-  const summary = [
+  var summary = [
     "Furora Haven Queue Schedule Audit (READ ONLY)",
     "Checked at: " + Utilities.formatDate(now, "UTC", "yyyy-MM-dd HH:mm:ss") + " UTC",
     "Scheduled/Force rows: " + scheduled,
@@ -2370,10 +2406,10 @@ function auditFuroraQueueSchedules() {
     "Approved awaiting scheduling: " + approved,
     "Published rows: " + published,
     "Findings: " + findings.length,
-    findings.length ? findings.join("\\n") : "No schedule integrity issues detected."
-  ].join("\\n");
+    findings.length ? findings.join("\n") : "No schedule integrity issues detected."
+  ].join("\n");
   Logger.log(summary);
   sendFuroraMsg_(getFuroraProp_("TELEGRAM_CHAT_ID"), "<b>Queue Schedule Audit</b>\\n" +
     escHtml_(summary).substring(0, 3800));
-  return { scheduled, due, future, approved, published, findings };
+  return { scheduled: scheduled, due: due, future: future, approved: approved, published: published, findings: findings };
 }
