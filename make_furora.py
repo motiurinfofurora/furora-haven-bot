@@ -1379,14 +1379,30 @@ def _canonical_species(species_name: str) -> str:
     return value.split()[0] if value else ""
 
 
-def order_clips_for_retention(clips: List[str]) -> List[str]:
-    """Select only target species and lead with a strong visible action."""
+def order_clips_for_retention(clips: List[str], scene_prompts: str = "") -> List[str]:
+    """Arrange verified clips by locked story beats, then use action strength within each beat."""
     def meta(path): return VERIFIED_CLIP_METADATA.get(os.path.abspath(path), {})
     weights = {"jump":5,"leap":5,"run":5,"chase":5,"splash":5,"swim":4,"play":4,"catch":5,"pounce":5,"fetch":4,"climb":4,"fly":4,"flap":3,"roll":3,"spin":3,"paw":3,"nudge":3,"walk":1}
-    def score(path):
+    def action_score(path):
         action = meta(path).get("visible_action", "").lower()
-        activity = sum(v for k,v in weights.items() if re.search(r"\b" + re.escape(k) + r"s?\b", action))
+        activity = sum(v for k,v in weights.items() if re.search(r"\\b" + re.escape(k) + r"s?\\b", action))
         return activity + int(meta(path).get("score", 0)) / 100.0
+    try:
+        parsed = json.loads(scene_prompts) if scene_prompts else []
+        if isinstance(parsed, dict): parsed = parsed.get("scenes", parsed.get("action_prompts", []))
+        beats = [str(x) for x in parsed if str(x).strip()] if isinstance(parsed, list) else []
+    except Exception:
+        beats = [scene_prompts] if scene_prompts else []
+    def tokens(value):
+        stop = {"the","and","with","from","that","this","then","into","while","same","animal","camera","scene","shot","close","wide"}
+        return {x for x in re.findall(r"[a-z]{3,}", str(value).lower()) if x not in stop}
+    beat_tokens = [tokens(x) for x in beats]
+    def beat_index(path):
+        action = tokens(meta(path).get("visible_action", ""))
+        if not beat_tokens or not action: return len(beat_tokens)
+        scores = [len(action & target) / max(1, len(action | target)) for target in beat_tokens]
+        best = max(range(len(scores)), key=lambda i: scores[i])
+        return best if scores[best] >= 0.08 else len(beat_tokens)
     targets = list(TARGET_STORY_SPECIES)
     groups = {}
     for path in clips:
@@ -1395,18 +1411,18 @@ def order_clips_for_retention(clips: List[str]) -> List[str]:
     if not groups or any(not groups.get(s) for s in targets): raise RuntimeError("Selected footage does not cover every target species.")
     if len(targets) == 2 and any(len(groups[s]) < 2 for s in targets): raise RuntimeError("Two-species story needs two verified clips per species.")
     if len(targets) == 1 and len(groups[targets[0]]) < 4: raise RuntimeError("Fewer than four verified clips for target species.")
-    ranked = {s: sorted(groups[s], key=score, reverse=True) for s in targets}
+    ranked = {s: sorted(groups[s], key=lambda p: (beat_index(p), -action_score(p))) for s in targets}
     chosen = []
-    if len(targets) == 1: chosen = ranked[targets[0]][:7]
+    if len(targets) == 1:
+        chosen = ranked[targets[0]][:8]
     else:
-        for i in range(4):
+        for i in range(max(len(ranked[s]) for s in targets)):
             for species in targets:
                 if i < len(ranked[species]): chosen.append(ranked[species][i])
     if len(chosen) < 4: raise RuntimeError("Insufficient coherent footage; unrelated montage prohibited.")
     print("Selected story species: " + ", ".join(targets))
-    print("Retention order: " + " | ".join(meta(p).get("species", "animal") + ": " + meta(p).get("visible_action", "moment") for p in chosen))
+    print("Story-beat edit order: " + " | ".join(meta(p).get("species", "animal") + ": " + meta(p).get("visible_action", "moment") for p in chosen))
     return chosen
-
 def usable_footage_capacity(clips: List[str]) -> float:
     """Return verified source duration available after per-clip safety margins and xfade overlaps."""
     if len(clips) < 4:
@@ -1804,7 +1820,7 @@ def main():
                 keywords, work_dir, needed=14,
                 script_context=f"{title} {cell_val('Story Topic', '')} {script} {cell_val('Action & Visual Prompts')}"
             )
-            clips = order_clips_for_retention(clips)
+            clips = order_clips_for_retention(clips, cell_val("Action & Visual Prompts"))
             vo_wav, sub_segs = generate_english_voiceover(script, work_dir)
             create_thumbnail(title, clips[0], jpg_out, work_dir)
             build_master_video(
