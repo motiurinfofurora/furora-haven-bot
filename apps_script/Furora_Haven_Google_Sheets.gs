@@ -1096,6 +1096,7 @@ function enqueueFuroraStoryCore_(topicOrIdea, isAutoIdea) {
     let dispatchErr = "";
     try {
       dispatched = triggerFuroraWorkflow_(FURORA_CONFIG.GITHUB_GENERATE_WORKFLOW);
+      if (dispatched) markScheduledWorkflowDispatch_("generate");
     } catch (e) {
       dispatchErr = String(e.message).substring(0, 400);
       setQueueCells_(sheet, rowNum, { "Last Error": dispatchErr });
@@ -1654,6 +1655,7 @@ function handleFuroraCallback_(cb) {
         "Last Error": ""
       });
       triggerFuroraWorkflow_(FURORA_CONFIG.GITHUB_GENERATE_WORKFLOW);
+      markScheduledWorkflowDispatch_("generate");
       editFuroraMarkup_(chatId, msg.message_id, {
         inline_keyboard: [[{ text: "🔄 Regenerating...", callback_data: "NOOP" }]]
       });
@@ -1929,7 +1931,7 @@ function dispatchScheduledWorkflowOnce_(kind) {
   const propKey = isPublish ? "FURORA_LAST_SCHEDULED_PUBLISH_DISPATCH_MS" : "FURORA_LAST_SCHEDULED_GENERATE_DISPATCH_MS";
   const props = PropertiesService.getScriptProperties();
   const lastMs = Number(props.getProperty(propKey) || "0");
-  const cooldownMs = isPublish ? 10 * 60 * 1000 : 5 * 60 * 1000;
+  const cooldownMs = isPublish ? 10 * 60 * 1000 : 15 * 60 * 1000;
   if (lastMs && Date.now() - lastMs < cooldownMs) {
     Logger.log("Scheduled " + kind + " dispatch skipped: cooldown is active.");
     return false;
@@ -1937,6 +1939,13 @@ function dispatchScheduledWorkflowOnce_(kind) {
   const dispatched = triggerFuroraWorkflow_(workflow);
   if (dispatched) props.setProperty(propKey, String(Date.now()));
   return dispatched;
+}
+
+function markScheduledWorkflowDispatch_(kind) {
+  const propKey = kind === "publish"
+    ? "FURORA_LAST_SCHEDULED_PUBLISH_DISPATCH_MS"
+    : "FURORA_LAST_SCHEDULED_GENERATE_DISPATCH_MS";
+  PropertiesService.getScriptProperties().setProperty(propKey, String(Date.now()));
 }
 
 function scheduledFuroraTick() {
