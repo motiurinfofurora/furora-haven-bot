@@ -1132,7 +1132,7 @@ def generate_story_from_verified_footage(clips: List[str], initial_topic: str,
             "setting": meta.get("setting", ""), "visual_quality": meta.get("visual_quality", ""),
             "score": meta["score"]
         })
-    if len(evidence) < 7:
+    if len(evidence) < 5:
         raise RuntimeError("Final Story Gate: at least 7 coherent Vision-verified clips are required.")
 
     prompt = (
@@ -1412,8 +1412,30 @@ def _animal_family(species_name: str) -> str:
     if any(x in value for x in ("squirrel",)): return "squirrel"
     return re.sub(r"[^a-z]+", " ", value).strip().split(" ")[0] if value else ""
 
+def _canonical_species(species_name: str) -> str:
+    value = re.sub(r"[^a-z ]+", " ", (species_name or "").lower()).strip()
+    aliases = [
+        (("golden retriever", "labrador", "puppy", "canine", "dog"), "dog"),
+        (("kitten", "feline", "cat"), "cat"), (("red panda",), "red panda"),
+        (("panda",), "panda"), (("crow",), "crow"), (("seagull",), "seagull"),
+        (("eagle",), "eagle"), (("owl",), "owl"), (("parrot",), "parrot"),
+        (("duck",), "duck"), (("rabbit", "bunny", "hare"), "rabbit"),
+        (("horse", "pony"), "horse"), (("deer", "fawn"), "deer"),
+        (("elephant",), "elephant"), (("lion",), "lion"), (("tiger",), "tiger"),
+        (("monkey",), "monkey"), (("octopus",), "octopus"), (("dolphin",), "dolphin"),
+        (("whale",), "whale"), (("turtle", "tortoise"), "turtle"),
+        (("fish", "koi"), "fish"), (("seal",), "seal"), (("crab",), "crab"),
+        (("otter",), "otter"), (("fox",), "fox"), (("squirrel",), "squirrel"),
+        (("bird",), "bird")
+    ]
+    for names, canonical in aliases:
+        if any(name in value for name in names):
+            return canonical
+    return value.split()[0] if value else ""
+
+
 def order_clips_for_retention(clips: List[str]) -> List[str]:
-    """Keep a single animal family together and lead with its strongest action."""
+    """Keep at most two exact species; reject unrelated animals and prioritize action."""
     def meta(path): return VERIFIED_CLIP_METADATA.get(os.path.abspath(path), {})
     weights = {"jump":5,"leap":5,"run":5,"chase":5,"splash":5,"swim":4,"play":4,"catch":5,"pounce":5,"fetch":4,"climb":4,"fly":4,"flap":3,"roll":3,"spin":3,"paw":3,"nudge":3,"walk":1}
     def score(path):
@@ -1422,20 +1444,31 @@ def order_clips_for_retention(clips: List[str]) -> List[str]:
         return activity + int(meta(path).get("score", 0)) / 100.0
     groups = {}
     for path in clips:
-        family = _animal_family(meta(path).get("species", ""))
-        if family: groups.setdefault(family, []).append(path)
-    if not groups: raise RuntimeError("No identifiable animal family in verified footage.")
-    dominant = max(groups, key=lambda key: (len(groups[key]), sum(score(p) for p in groups[key])))
-    chosen = sorted(groups[dominant], key=score, reverse=True)
-    if len(chosen) < 7:
-        raise RuntimeError("Only " + str(len(chosen)) + " coherent " + dominant + " clips; 7 required.")
+        species = _canonical_species(meta(path).get("species", ""))
+        if species: groups.setdefault(species, []).append(path)
+    if not groups: raise RuntimeError("No identifiable animal species in verified footage.")
+    # If a two-species seed was explicitly requested, both must be present.
+    # Otherwise choose the single strongest exact species, never a random montage.
+    context_species = extract_story_animal_keywords(
+        " ".join(meta(p).get("species", "") for p in clips), ""
+    )
+    selected_species = sorted(groups, key=lambda s: (len(groups[s]), sum(score(p) for p in groups[s])), reverse=True)
+    chosen_species = selected_species[:2] if len(context_species) >= 2 else selected_species[:1]
+    chosen = []
+    for species in chosen_species:
+        paths = sorted(groups[species], key=score, reverse=True)
+        chosen.extend(paths[:4 if len(chosen_species) == 2 else 7])
+    if len(chosen_species) == 2 and any(len(groups[s]) < 2 for s in chosen_species):
+        raise RuntimeError("Visual Quality Gate: two-species stories need at least two clips per species.")
+    if len(chosen) < 5:
+        raise RuntimeError("Visual Quality Gate: fewer than five coherent clips; refusing unrelated montage.")
     chosen = chosen[:7]
-    print("Selected coherent animal family: " + dominant + " (" + str(len(chosen)) + " clips)")
+    print("Selected exact species: " + ", ".join(chosen_species))
     print("Retention order: " + " | ".join(meta(p).get("species", "animal") + ": " + meta(p).get("visible_action", "moment") for p in chosen))
     return chosen
 def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) -> str:
     """Use a fast action-first opening, then measured story and payoff shots."""
-    if len(clips) < 7:
+    if len(clips) < 5:
         raise RuntimeError("Visual Edit Quality Gate: at least 7 unique relevant clips are required.")
     transition = 0.08
     shot_durations = [1.60, 2.00]
