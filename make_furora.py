@@ -986,7 +986,11 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
     durations = ["3.4", "3.6", "3.5", "3.7", "3.4", "3.6"]
 
     for round_no, round_queries in enumerate(query_rounds, start=1):
-        if len(accepted) >= needed or candidate_count >= max_candidates:
+        family_counts = {}
+        for path in accepted:
+            family = _animal_family(VERIFIED_CLIP_METADATA.get(os.path.abspath(path), {}).get("species", ""))
+            if family: family_counts[family] = family_counts.get(family, 0) + 1
+        if max(family_counts.values(), default=0) >= 7 or candidate_count >= max_candidates:
             break
         batch = []
         print("Pixabay adaptive search round " + str(round_no) + ": " + str(len(round_queries)) + " queries")
@@ -1094,13 +1098,21 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
             print("Pixabay round " + str(round_no) + " accepted " + str(len(reviewed)) +
                   "; cumulative relevant clips " + str(len(accepted)) + " / " + str(needed))
 
-    if len(accepted) < needed:
+    family_groups = {}
+    for path in accepted:
+        family = _animal_family(VERIFIED_CLIP_METADATA.get(os.path.abspath(path), {}).get("species", ""))
+        if family: family_groups.setdefault(family, []).append(path)
+    if not family_groups:
+        raise RuntimeError("Visual Quality Gate: no coherent, identifiable animal group found.")
+    family, coherent = max(family_groups.items(), key=lambda item: len(item[1]))
+    if len(coherent) < 7:
         raise RuntimeError(
-            "Visual Quality Gate: only " + str(len(accepted)) + " high-confidence, Vision-verified clips "
-            "survived " + str(candidate_count) + " candidates across " + str(len(query_rounds)) + " bounded rounds; " +
-            str(needed) + " required. No unrelated or unreviewed footage will be used."
+            "Visual Quality Gate: searched " + str(candidate_count) + " candidates across bounded rounds; "
+            "best coherent group was " + family + " with " + str(len(coherent)) +
+            " clips. Need 7 matching clips; refusing an unrelated montage."
         )
-    return accepted[:needed]
+    print("Search complete: " + str(len(coherent)) + " coherent " + family + " clips available.")
+    return coherent[:7]
 
 
 
@@ -1120,12 +1132,12 @@ def generate_story_from_verified_footage(clips: List[str], initial_topic: str,
             "setting": meta.get("setting", ""), "visual_quality": meta.get("visual_quality", ""),
             "score": meta["score"]
         })
-    if len(evidence) < 8:
-        raise RuntimeError("Final Story Gate: at least 8 Vision-verified clips are required.")
+    if len(evidence) < 7:
+        raise RuntimeError("Final Story Gate: at least 7 coherent Vision-verified clips are required.")
 
     prompt = (
         "You are Furora Haven's senior short-form animal storyteller. Create an original, "
-        "heartwarming 20-24 second US-audience micro-story using ONLY the visible evidence below. "
+        "heartwarming 15-18 second US-audience micro-story using ONLY the visible evidence below. "
         "The footage has already been selected and verified. This is not permission to invent events.\\n\\n"
         "NON-NEGOTIABLE FOOTAGE TRUTH: Every narrated action must be directly supported by one or more "
         "listed visible_action descriptions. Do not invent contact, rescue, friendship, cause/effect, "
@@ -1387,34 +1399,40 @@ def create_thumbnail(title: str, first_clip: str, out_jpg: str, work_dir: str):
     canvas.convert("RGB").save(out_jpg, "JPEG", quality=92)
 
 
+def _animal_family(species_name: str) -> str:
+    value = (species_name or "").lower()
+    if any(x in value for x in ("dog", "puppy", "canine", "retriever", "labrador")): return "dog"
+    if any(x in value for x in ("cat", "kitten", "feline")): return "cat"
+    if any(x in value for x in ("bird", "eagle", "owl", "duck", "goose", "seagull", "parrot", "pigeon", "sparrow", "tit")): return "bird"
+    if any(x in value for x in ("rabbit", "bunny", "hare")): return "rabbit"
+    if any(x in value for x in ("horse", "pony", "equine")): return "horse"
+    if any(x in value for x in ("deer", "fawn")): return "deer"
+    if any(x in value for x in ("fox",)): return "fox"
+    if any(x in value for x in ("bear", "panda")): return "bear"
+    if any(x in value for x in ("squirrel",)): return "squirrel"
+    return re.sub(r"[^a-z]+", " ", value).strip().split(" ")[0] if value else ""
+
 def order_clips_for_retention(clips: List[str]) -> List[str]:
-    """Lead with visible action, then keep the strongest animal group together."""
-    if len(clips) < 2:
-        return clips
-    def meta(path):
-        return VERIFIED_CLIP_METADATA.get(os.path.abspath(path), {})
-    def species(path):
-        words = re.findall(r"[a-z]+", meta(path).get("species", "").lower())
-        return " ".join(words[-2:]) if words else ""
-    weights = {"jump":5,"leap":5,"run":5,"chase":5,"splash":5,"swim":4,"play":4,"catch":5,"pounce":5,"fetch":4,"climb":4,"fly":4,"flap":3,"roll":3,"spin":3,"paw":3,"nudge":3,"walk":1,"rest":0,"sleep":0}
+    """Keep a single animal family together and lead with its strongest action."""
+    def meta(path): return VERIFIED_CLIP_METADATA.get(os.path.abspath(path), {})
+    weights = {"jump":5,"leap":5,"run":5,"chase":5,"splash":5,"swim":4,"play":4,"catch":5,"pounce":5,"fetch":4,"climb":4,"fly":4,"flap":3,"roll":3,"spin":3,"paw":3,"nudge":3,"walk":1}
     def score(path):
         action = meta(path).get("visible_action", "").lower()
         activity = sum(v for k,v in weights.items() if re.search(r"\\b" + re.escape(k) + r"s?\\b", action))
         return activity + int(meta(path).get("score", 0)) / 100.0
-    counts = {}
+    groups = {}
     for path in clips:
-        key = species(path)
-        if key:
-            counts[key] = counts.get(key, 0) + 1
-    dominant = max(counts, key=counts.get) if counts else ""
-    if dominant and counts[dominant] >= max(4, len(clips) // 2):
-        main = sorted([p for p in clips if species(p) == dominant], key=score, reverse=True)
-        extra = sorted([p for p in clips if species(p) != dominant], key=score, reverse=True)
-        ordered = main + extra
-    else:
-        ordered = sorted(clips, key=score, reverse=True)
-    print("Retention order: " + " | ".join(meta(p).get("species", "animal") + ": " + meta(p).get("visible_action", "moment") for p in ordered))
-    return ordered
+        family = _animal_family(meta(path).get("species", ""))
+        if family: groups.setdefault(family, []).append(path)
+    if not groups: raise RuntimeError("No identifiable animal family in verified footage.")
+    dominant = max(groups, key=lambda key: (len(groups[key]), sum(score(p) for p in groups[key])))
+    chosen = sorted(groups[dominant], key=score, reverse=True)
+    if len(chosen) < 7:
+        raise RuntimeError("Only " + str(len(chosen)) + " coherent " + dominant + " clips; 7 required.")
+    chosen = chosen[:7]
+    print("Selected coherent animal family: " + dominant + " (" + str(len(chosen)) + " clips)")
+    print("Retention order: " + " | ".join(meta(p).get("species", "animal") + ": " + meta(p).get("visible_action", "moment") for p in chosen))
+    return chosen
 def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) -> str:
     """Use a fast action-first opening, then measured story and payoff shots."""
     if len(clips) < 7:
@@ -1706,7 +1724,7 @@ def main():
             mp4_out = os.path.join(work_dir, f"furora_row_{target_row}.mp4")
             jpg_out = os.path.join(work_dir, f"thumb_row_{target_row}.jpg")
 
-            clips = download_safe_animal_clips(keywords, work_dir, needed=8,
+            clips = download_safe_animal_clips(keywords, work_dir, needed=7,
                                                script_context=f"{title} {cell_val('Story Topic', '')}")
             clips = order_clips_for_retention(clips)
             archive_rows = sheet.get_all_values()
