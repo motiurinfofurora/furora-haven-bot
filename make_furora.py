@@ -1378,37 +1378,33 @@ def _canonical_species(species_name: str) -> str:
 
 
 def order_clips_for_retention(clips: List[str]) -> List[str]:
-    """Keep at most two exact species; reject unrelated animals and prioritize action."""
+    """Select only target species and lead with a strong visible action."""
     def meta(path): return VERIFIED_CLIP_METADATA.get(os.path.abspath(path), {})
     weights = {"jump":5,"leap":5,"run":5,"chase":5,"splash":5,"swim":4,"play":4,"catch":5,"pounce":5,"fetch":4,"climb":4,"fly":4,"flap":3,"roll":3,"spin":3,"paw":3,"nudge":3,"walk":1}
     def score(path):
         action = meta(path).get("visible_action", "").lower()
         activity = sum(v for k,v in weights.items() if re.search(r"\\b" + re.escape(k) + r"s?\\b", action))
         return activity + int(meta(path).get("score", 0)) / 100.0
+    targets = list(TARGET_STORY_SPECIES)
     groups = {}
     for path in clips:
         species = _canonical_species(meta(path).get("species", ""))
-        if species: groups.setdefault(species, []).append(path)
-    if not groups: raise RuntimeError("No identifiable animal species in verified footage.")
-    # If a two-species seed was explicitly requested, both must be present.
-    # Otherwise choose the single strongest exact species, never a random montage.
-    context_species = extract_story_animal_keywords(
-        " ".join(meta(p).get("species", "") for p in clips), ""
-    )
-    selected_species = sorted(groups, key=lambda s: (len(groups[s]), sum(score(p) for p in groups[s])), reverse=True)
-    chosen_species = selected_species[:2] if len(context_species) >= 2 else selected_species[:1]
+        if species in targets: groups.setdefault(species, []).append(path)
+    if not groups or any(not groups.get(s) for s in targets): raise RuntimeError("Selected footage does not cover every target species.")
+    if len(targets) == 2 and any(len(groups[s]) < 2 for s in targets): raise RuntimeError("Two-species story needs two clips per species.")
+    if len(targets) == 1 and len(groups[targets[0]]) < 5: raise RuntimeError("Fewer than five clips for target species.")
+    ranked = {s: sorted(groups[s], key=score, reverse=True) for s in targets}
     chosen = []
-    for species in chosen_species:
-        paths = sorted(groups[species], key=score, reverse=True)
-        chosen.extend(paths[:4 if len(chosen_species) == 2 else 7])
-    if len(chosen_species) == 2 and any(len(groups[s]) < 2 for s in chosen_species):
-        raise RuntimeError("Visual Quality Gate: two-species stories need at least two clips per species.")
-    if len(chosen) < 5:
-        raise RuntimeError("Visual Quality Gate: fewer than five coherent clips; refusing unrelated montage.")
-    chosen = chosen[:7]
-    print("Selected exact species: " + ", ".join(chosen_species))
+    if len(targets) == 1: chosen = ranked[targets[0]][:7]
+    else:
+        for i in range(4):
+            for species in targets:
+                if i < len(ranked[species]): chosen.append(ranked[species][i])
+    if len(chosen) < 5: raise RuntimeError("Insufficient coherent footage; unrelated montage prohibited.")
+    print("Selected story species: " + ", ".join(targets))
     print("Retention order: " + " | ".join(meta(p).get("species", "animal") + ": " + meta(p).get("visible_action", "moment") for p in chosen))
     return chosen
+
 def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) -> str:
     """Use a fast action-first opening, then measured story and payoff shots."""
     if len(clips) < 5:
