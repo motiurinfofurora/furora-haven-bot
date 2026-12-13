@@ -2294,9 +2294,9 @@ FURORA ORIGINALITY ENGINE NOTES
 
 function parseFuroraQueueUtcSlot_(value) {
   if (value instanceof Date && !isNaN(value.getTime())) return value;
-  const raw = String(value || "").trim().replace(/\\s*UTC$/i, "").trim();
+  const raw = String(value || "").trim().replace(/\s*UTC$/i, "").trim();
   if (!raw) return null;
-  const match = raw.match(/^(\\d{4})-(\\d{2})-(\\d{2})[ T](\\d{2}):(\\d{2})(?::(\\d{2}))?$/);
+  const match = raw.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/);
   if (!match) return null;
   const d = new Date(Date.UTC(
     Number(match[1]), Number(match[2]) - 1, Number(match[3]),
@@ -2345,7 +2345,7 @@ function auditFuroraQueueSchedules() {
       }
 
       const videoUrl = String(r[map["Video URL"] - 1] || "").trim();
-      if (!/^https:\\/\\//i.test(videoUrl)) {
+      if (videoUrl.toLowerCase().indexOf("https://") !== 0) {
         findings.push("Row " + rowNum + ": Video URL is missing or not HTTPS.");
       }
       const compliance = String(r[map["Compliance Status"] - 1] || "").trim().toUpperCase();
