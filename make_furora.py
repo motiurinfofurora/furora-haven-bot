@@ -843,16 +843,19 @@ def _gemini_visual_score_clip(clip_path: str, story_context: str, work_dir: str,
         _extract_clip_frame_data(clip_path, min(duration * 0.70, duration - 0.1), work_dir, str(clip_index) + "_b")
     ]
     prompt = (
-        "Inspect two sampled frames from one candidate animal video as a strict footage-quality reviewer. "
-        "Do NOT assume or invent a story. Identify only what is visibly supported: animal species, "
-        "visible action, setting, subject consistency, image clarity, natural anatomy/behavior, and whether "
-        "the clip is genuine live-action rather than CGI/cartoon/toy/illustration. Never infer an action "
-        "that is not visible. Score 90-100 for clear, sharp, usable live-action animal footage with a "
-        "readable action; 75-89 for good usable footage; 60-74 for marginal; below 60 reject. "
-        "Reject wrong/unclear animal, unrelated scenery, low-quality/blurred footage, unnatural anatomy, "
-        "CGI/cartoon/toy/illustration, visible text/watermarks, or footage unsuitable for a family-friendly channel. "
+        "Inspect two sampled frames from one candidate animal video as an independent footage-quality reviewer. "
+        "The original story idea and search phrase are NOT requirements: do not reject a good animal clip merely "
+        "because it shows a different species, a different action, or only one of several animals from the seed idea. "
+        "The final story will be rewritten to fit the footage that survives. Identify only what is visibly supported: "
+        "animal species, visible action or calm behavior, setting, subject consistency, image clarity, natural "
+        "anatomy/behavior, and whether it is genuine live-action rather than CGI/cartoon/toy/illustration. "
+        "Never infer an action that is not visible. Score 85-100 for clear, sharp, usable live-action animal footage "
+        "with a readable action; 70-84 for good-quality, clearly identifiable animal footage including calm/resting "
+        "shots; 60-69 for marginal footage; below 60 reject. Reject unrelated scenery with no animal, unclear or "
+        "unidentifiable subjects, severe blur, unnatural anatomy, CGI/cartoon/toy/illustration, visible text/watermarks, "
+        "or footage unsuitable for a family-friendly channel. Do not score down for not matching the seed story. "
         "Return ONLY JSON: score integer 0-100, species string, visible_action string, setting string, "
-        "visual_quality string, reason string.\nSEARCH INTENT (context only, not proof):\n" + story_context[:900]
+        "visual_quality string, reason string.\nSEED CONTEXT (inspiration only; NOT a matching requirement):\n" + story_context[:900]
     )
     parts = [{"text": prompt}]
     for frame in frames:
@@ -955,8 +958,8 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
     if not base_queries:
         raise RuntimeError("Visual Quality Gate: no concrete animal/action search terms; generic footage is forbidden.")
 
-    # The story's exact species/action keywords lead. Later rounds broaden framing,
-    # not species, and Vision—not a fixed species whitelist—decides what is visible.
+    # Seed-specific searches first; later rounds deliberately broaden to animal footage.
+    # The final story is rewritten from Vision-verified clips, so seed mismatch is not fatal.
     round_one = base_queries[:6]
     round_two = list(dict.fromkeys(
         [q + " close up" for q in raw_kws] +
@@ -964,16 +967,20 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
         [q for q in beat_kws]
     ))[:6]
     round_three = list(dict.fromkeys(
-        [q.split()[0] + " animal" for q in raw_kws if q.split()] +
-        [q.split()[0] + " wildlife" for q in raw_kws if q.split()] +
+        [q + " animal" for q in raw_kws] +
+        [q + " wildlife" for q in raw_kws] +
         [q for q in raw_kws]
     ))[:6]
-    query_rounds = [round_one, round_two, round_three]
+    round_four = [
+        "wild animal close up", "cute animals outdoors", "animal behavior",
+        "farm animals", "wildlife in nature", "animals playing"
+    ]
+    query_rounds = [round_one, round_two, round_three, round_four]
 
     accepted = []
     seen_ids = set()
     candidate_count = 0
-    max_candidates = 18
+    max_candidates = 24
     batch_size = 6
     excluded_terms = tuple(STRICT_BANNED_WORDS) + tuple(VISUAL_EXCLUDE_TERMS)
     durations = ["3.4", "3.6", "3.5", "3.7", "3.4", "3.6"]
@@ -1079,8 +1086,8 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
         print("Pixabay round " + str(round_no) + " downloaded " + str(len(batch)) + " candidates; reviewing now.")
         if batch:
             reviewed = rank_story_clips_by_visual_match(
-                batch, "Search intent: " + keywords + "\\nOriginal creative brief: " + script_context[:500],
-                work_dir, minimum_score=75
+                batch, "Seed keywords: " + keywords + "\\nSeed idea (not a restriction): " + script_context[:500],
+                work_dir, minimum_score=70
             )
             accepted.extend(reviewed)
             print("Pixabay round " + str(round_no) + " accepted " + str(len(reviewed)) +
@@ -1089,7 +1096,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
     if len(accepted) < needed:
         raise RuntimeError(
             "Visual Quality Gate: only " + str(len(accepted)) + " high-confidence, Vision-verified clips "
-            "survived " + str(candidate_count) + " candidates across 3 bounded rounds; " +
+            "survived " + str(candidate_count) + " candidates across " + str(len(query_rounds)) + " bounded rounds; " +
             str(needed) + " required. No unrelated or unreviewed footage will be used."
         )
     return accepted[:needed]
@@ -1124,8 +1131,10 @@ def generate_story_from_verified_footage(clips: List[str], initial_topic: str,
         "identity continuity, object interaction, facial emotion, dialogue, or an outcome that is not "
         "shown. If clips show different individual animals or locations, present them as separate "
         "moments or a visual collection; never claim they are the same animal or one continuous event. "
-        "Use only a single species for a unified story unless the evidence clearly shows a real interaction "
-        "between species. No anthropomorphic or impossible behavior.\\n\\n"
+        "Prefer a coherent story centered on the species with the strongest usable footage. If no single "
+        "species has enough distinct footage, a short animal-moment montage across multiple species is allowed, "
+        "but describe each as a separate moment and never imply they met, interacted, share an identity, or caused "
+        "one another's actions. No anthropomorphic or impossible behavior.\\n\\n"
         "CREATIVE QUALITY: Immediate action-first hook in first sentence; simple progression; warm, "
         "satisfying payoff grounded in the footage. 30-48 spoken words, natural American English, "
         "narration at or below 21 seconds. No slow introduction. Family-friendly, no danger or distress. "
