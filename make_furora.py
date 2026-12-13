@@ -880,12 +880,11 @@ def _gemini_visual_score_clip(clip_path: str, story_context: str, work_dir: str,
 
 
 def rank_story_clips_by_visual_match(clips: List[str], story_context: str, work_dir: str,
-                                     minimum_score: int = 55) -> List[str]:
-    """Optionally rank/reject clips with Gemini Vision; preserve legacy fallback."""
+                                     minimum_score: int = 65) -> List[str]:
+    """Fail-closed Gemini Vision review: only visibly relevant live-action clips survive."""
     api_key = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_AI_API_KEY") or "").strip()
     if not api_key:
-        print("Visual AI review skipped: add GEMINI_API_KEY; strict Pixabay species/tag checks remain active.")
-        return clips
+        raise RuntimeError("Visual Quality Gate: Gemini Vision key missing; unreviewed footage is not accepted.")
     scored = []
     for index, clip in enumerate(clips):
         try:
@@ -893,83 +892,68 @@ def rank_story_clips_by_visual_match(clips: List[str], story_context: str, work_
             print("Visual AI review: " + os.path.basename(clip) + " score=" + str(verdict["score"]) +
                   " species=" + verdict["species"] + " action=" + verdict["visible_action"] +
                   " reason=" + verdict["reason"])
-            if verdict["score"] >= minimum_score:
+            if verdict["score"] >= minimum_score and verdict["species"].strip() and verdict["visible_action"].strip():
                 scored.append((verdict["score"], clip))
             else:
-                print("Visual AI rejected low-relevance clip: " + os.path.basename(clip))
+                print("Visual AI rejected candidate: " + os.path.basename(clip))
                 try:
                     os.remove(clip)
                 except OSError:
                     pass
         except Exception as exc:
-            print("Visual AI review unavailable for " + os.path.basename(clip) + ": " + str(exc)[:220])
-            scored.append((55, clip))
+            print("Visual AI review failed; rejecting candidate " + os.path.basename(clip) + ": " + str(exc)[:220])
+            try:
+                os.remove(clip)
+            except OSError:
+                pass
     scored.sort(key=lambda item: item[0], reverse=True)
-    ranked = [clip for _, clip in scored]
-    if len(ranked) < 7:
-        raise RuntimeError("Visual AI Quality Gate: fewer than 7 unique relevant clips survived review.")
-    return ranked
+    return [clip for _, clip in scored]
 
 
 def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, script_context: str = "") -> List[str]:
-    """Fetch a bounded set of high-quality, story-relevant animal clips; never use generic fallback footage."""
+    """Search any animal species in bounded rounds; review each batch before expanding search."""
     api_key = os.environ.get("PIXABAY_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("PIXABAY_API_KEY missing; refusing generic footage.")
 
+    raw_kws = [simplify_query_keyword(k) for k in keywords.split(",") if k.strip()]
     story_kws = extract_story_animal_keywords(script_context, keywords)
     hook_kws = extract_hook_visual_queries(script_context, keywords)
     beat_kws = extract_story_beat_queries(script_context, keywords)
-    raw_kws = [simplify_query_keyword(k) for k in keywords.split(",") if k.strip()]
-    aliases = {
-        "dog": ("dog", "puppy", "golden retriever"), "cat": ("cat", "kitten"),
-        "rabbit": ("rabbit", "bunny"), "owl": ("owl",), "bird": ("bird",),
-        "fox": ("fox",), "duck": ("duck", "duckling"), "horse": ("horse",),
-        "deer": ("deer",), "squirrel": ("squirrel",), "otter": ("otter",),
-        "hedgehog": ("hedgehog",), "hamster": ("hamster",), "panda": ("panda", "red panda")
-    }
-    expected = set()
-    for phrase in story_kws:
-        for species, words in aliases.items():
-            if any(re.search(r"\b" + re.escape(word) + r"s?\b", phrase.lower()) for word in words):
-                expected.add(species)
-    if not expected:
-        raise RuntimeError("Visual Quality Gate: no identifiable story animal; generic fallback is forbidden.")
+    base_queries = list(dict.fromkeys(q.strip() for q in hook_kws + beat_kws + raw_kws + story_kws if q and q.strip()))
+    if not base_queries:
+        raise RuntimeError("Visual Quality Gate: no concrete animal/action search terms; generic footage is forbidden.")
 
-    # Three bounded search rounds. Each round changes query specificity rather than
-    # repeatedly downloading the same popular results. Requests/downloads stay sequential.
-    primary_queries = list(dict.fromkeys(q.strip() for q in hook_kws + beat_kws + story_kws + raw_kws if q and q.strip()))
-    primary_queries = primary_queries[:6]
-    species_terms = []
-    for species in sorted(expected):
-        species_terms.append(aliases[species][0])
-    combo = " ".join(species_terms)
-    expanded_queries = []
-    if len(species_terms) > 1:
-        expanded_queries.extend([
-            combo,
-            " ".join(species_terms[::-1]),
-            " ".join([species_terms[0], "with", " ".join(species_terms[1:])])
-        ])
-    expanded_queries.extend([term + " close up" for term in species_terms])
-    broad_queries = list(dict.fromkeys(species_terms + [term + " animal" for term in species_terms]))
-    query_rounds = [
-        primary_queries,
-        list(dict.fromkeys(expanded_queries))[:6],
-        list(dict.fromkeys(broad_queries))[:6]
-    ]
+    # The story's exact species/action keywords lead. Later rounds broaden framing,
+    # not species, and Vision—not a fixed species whitelist—decides what is visible.
+    round_one = base_queries[:6]
+    round_two = list(dict.fromkeys(
+        [q + " close up" for q in raw_kws] +
+        [q + " outdoors" for q in raw_kws] +
+        [q for q in beat_kws]
+    ))[:6]
+    round_three = list(dict.fromkeys(
+        [q.split()[0] + " animal" for q in raw_kws if q.split()] +
+        [q.split()[0] + " wildlife" for q in raw_kws if q.split()] +
+        [q for q in raw_kws]
+    ))[:6]
+    query_rounds = [round_one, round_two, round_three]
 
-    downloaded, seen = [], set()
-    candidate_limit = min(20, max(needed + 8, 16))
-    durations = ["3.4", "3.6", "3.5", "3.7", "3.4", "3.6", "3.5", "3.7"]
+    accepted = []
+    seen_ids = set()
+    candidate_count = 0
+    max_candidates = 18
+    batch_size = 6
     excluded_terms = tuple(STRICT_BANNED_WORDS) + tuple(VISUAL_EXCLUDE_TERMS)
+    durations = ["3.4", "3.6", "3.5", "3.7", "3.4", "3.6"]
 
     for round_no, round_queries in enumerate(query_rounds, start=1):
-        if len(downloaded) >= candidate_limit:
+        if len(accepted) >= needed or candidate_count >= max_candidates:
             break
-        print("Pixabay footage search round " + str(round_no) + ": " + str(len(round_queries)) + " targeted queries")
+        batch = []
+        print("Pixabay adaptive search round " + str(round_no) + ": " + str(len(round_queries)) + " queries")
         for query in round_queries:
-            if len(downloaded) >= candidate_limit:
+            if len(batch) >= batch_size or candidate_count + len(batch) >= max_candidates:
                 break
             try:
                 url = (
@@ -980,51 +964,38 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
                 response = requests.get(url, timeout=18)
                 response.raise_for_status()
                 hits = response.json().get("hits", [])
-                # Prefer higher-resolution candidates; keep tie-breaking stable.
                 hits.sort(
                     key=lambda hit: max(
-                        (
-                            v.get("width", 0) * v.get("height", 0)
-                            for v in hit.get("videos", {}).values()
-                            if isinstance(v, dict)
-                        ),
+                        (v.get("width", 0) * v.get("height", 0)
+                         for v in hit.get("videos", {}).values() if isinstance(v, dict)),
                         default=0
-                    ),
-                    reverse=True
+                    ), reverse=True
                 )
-                query_species = {
-                    sp for sp, words in aliases.items()
-                    if any(re.search(r"\b" + re.escape(w) + r"s?\b", query.lower()) for w in words)
-                }
                 for hit in hits:
-                    if len(downloaded) >= candidate_limit:
+                    if len(batch) >= batch_size or candidate_count + len(batch) >= max_candidates:
                         break
                     vid = hit.get("id")
-                    if vid is None or vid in seen:
+                    if vid is None or str(vid) in seen_ids:
                         continue
                     tags = str(hit.get("tags", "")).lower()
                     if any(re.search(r"\b" + re.escape(x) + r"\b", tags) for x in excluded_terms):
                         continue
-                    matched = {
-                        sp for sp in expected
-                        if any(re.search(r"\b" + re.escape(w) + r"s?\b", tags) for w in aliases[sp])
-                    }
-                    if not matched or (query_species and not (matched & query_species)):
+                    # Reject obviously unrelated search results, but do not restrict
+                    # species to a hard-coded list (fish, insects, reptiles, all birds, etc.).
+                    query_terms = [t for t in re.findall(r"[a-z]{3,}", query.lower())
+                                   if t not in {"close", "outdoors", "animal", "wildlife", "playing", "running",
+                                                "flying", "swimming", "jumping", "walking", "nature"}]
+                    if query_terms and not any(re.search(r"\b" + re.escape(t) + r"s?\b", tags) for t in query_terms):
                         continue
-
                     variants = hit.get("videos", {})
-                    # Prefer large/medium sources, falling back to small only when necessary.
-                    info = None
-                    for size_name in ("large", "medium", "small"):
-                        candidate = variants.get(size_name)
-                        if candidate and candidate.get("url"):
-                            info = candidate
-                            break
+                    info = next((variants.get(sz) for sz in ("large", "medium", "small")
+                                 if variants.get(sz) and variants[sz].get("url")), None)
                     if not info:
                         continue
 
-                    raw = os.path.join(work_dir, "raw_clip_" + str(len(downloaded)) + ".mp4")
-                    out = os.path.join(work_dir, "clip_" + str(len(downloaded)) + ".mp4")
+                    candidate_index = candidate_count + len(batch)
+                    raw = os.path.join(work_dir, "raw_clip_" + str(candidate_index) + ".mp4")
+                    out = os.path.join(work_dir, "clip_" + str(candidate_index) + ".mp4")
                     try:
                         with requests.get(info["url"], timeout=40, stream=True) as media:
                             media.raise_for_status()
@@ -1034,7 +1005,6 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
                                     if not chunk:
                                         continue
                                     total_bytes += len(chunk)
-                                    # Avoid oversized downloads exhausting the Actions runner.
                                     if total_bytes > 80 * 1024 * 1024:
                                         raise RuntimeError("source clip exceeded 80 MB safety limit")
                                     handle.write(chunk)
@@ -1049,19 +1019,19 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
                             ["ffmpeg", "-y", "-threads", "2", "-i", raw, "-vf", vf,
                              "-an", "-c:v", "libx264", "-preset", "veryfast",
                              "-crf", "20", "-pix_fmt", "yuv420p", "-r", str(FPS),
-                             "-t", durations[len(downloaded) % len(durations)], out],
+                             "-t", durations[candidate_index % len(durations)], out],
                             check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
                         )
                         if not os.path.exists(out) or os.path.getsize(out) < 20 * 1024:
                             raise RuntimeError("processed clip failed minimum output check")
-                        downloaded.append(out)
-                        seen.add(vid)
+                        batch.append(out)
+                        seen_ids.add(str(vid))
                     except Exception as clip_exc:
                         print("Pixabay candidate skipped: " + str(vid) + " | " + str(clip_exc)[:150])
-                        for path in (raw, out):
+                        for p in (raw, out):
                             try:
-                                if os.path.exists(path):
-                                    os.remove(path)
+                                if os.path.exists(p):
+                                    os.remove(p)
                             except OSError:
                                 pass
                     finally:
@@ -1074,17 +1044,24 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
             except Exception as exc:
                 print("Pixabay query skipped (round " + str(round_no) + "): " + query + " | " + str(exc)[:160])
 
-    print("Pixabay candidates downloaded: " + str(len(downloaded)) + " / target " + str(candidate_limit))
-    if len(downloaded) < 7:
+        candidate_count += len(batch)
+        print("Pixabay round " + str(round_no) + " downloaded " + str(len(batch)) + " candidates; reviewing now.")
+        if batch:
+            reviewed = rank_story_clips_by_visual_match(
+                batch, script_context + "\\nPixabay keywords: " + keywords, work_dir, minimum_score=65
+            )
+            accepted.extend(reviewed)
+            print("Pixabay round " + str(round_no) + " accepted " + str(len(reviewed)) +
+                  "; cumulative relevant clips " + str(len(accepted)) + " / " + str(needed))
+
+    if len(accepted) < needed:
         raise RuntimeError(
-            "Visual Quality Gate: found only " + str(len(downloaded)) +
-            " unique story-matched clips after 3 bounded search rounds; need 7. "
-            "No generic, unrelated, cartoon, or repeated footage will be used."
+            "Visual Quality Gate: only " + str(len(accepted)) + " high-confidence, Vision-verified clips "
+            "survived " + str(candidate_count) + " candidates across 3 bounded rounds; " +
+            str(needed) + " required. No unrelated or unreviewed footage will be used."
         )
-    reviewed = rank_story_clips_by_visual_match(
-        downloaded, script_context + "\\nPixabay keywords: " + keywords, work_dir
-    )
-    return reviewed[:needed]
+    return accepted[:needed]
+
 
 def create_subtitle_png(text: str, is_hook: bool, out_png: str):
     w, h = 980, 240
