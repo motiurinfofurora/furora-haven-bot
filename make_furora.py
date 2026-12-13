@@ -1003,7 +1003,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 7, sc
     for q in raw_kws:
         if any(_canonical_species(target) in q.lower() for target in TARGET_STORY_SPECIES):
             queries.append(q)
-    queries = list(dict.fromkeys(q[:90] for q in queries if q.strip()))[:24]
+    queries = list(dict.fromkeys(q[:90] for q in queries if q.strip()))[:36]
     accepted, seen_ids = [], set()
     candidate_count, max_candidates, batch_size = 0, 60, 8
     excluded_terms = tuple(STRICT_BANNED_WORDS) + tuple(VISUAL_EXCLUDE_TERMS)
