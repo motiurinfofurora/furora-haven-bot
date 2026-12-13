@@ -145,13 +145,13 @@ def _story_narrative_beats(script: str) -> List[str]:
     expanded, or replaced.
     """
     parts = re.split(
-        r"(?<=[.!?])\\s+|[;:—]+|,\\s*|\\s+(?=(?:then|but|while|after|before|until|when|suddenly|finally|instead|so|and)\\b)",
+        r"(?<=[.!?])\s+|[;:—]+|,\s*|\s+(?=(?:then|but|while|after|before|until|when|suddenly|finally|instead|so|and)\b)",
         script,
         flags=re.IGNORECASE,
     )
     clauses = []
     for part in parts:
-        cleaned = part.strip(" \\t,;:-—")
+        cleaned = part.strip(" \t,;:-—")
         if cleaned:
             clauses.append(cleaned)
 
@@ -160,7 +160,7 @@ def _story_narrative_beats(script: str) -> List[str]:
     merged = []
     pending = []
     for clause in clauses:
-        count = len(re.findall(r"\\b[\\w']+\\b", clause))
+        count = len(re.findall(r"\b[\w']+\b", clause))
         if count < 4:
             if merged:
                 merged[-1] = (merged[-1] + " " + clause).strip()
@@ -178,7 +178,7 @@ def _story_narrative_beats(script: str) -> List[str]:
 
     return [
         beat for beat in merged
-        if len(re.findall(r"\\b[\\w']+\\b", beat)) >= 4
+        if len(re.findall(r"\b[\w']+\b", beat)) >= 4
     ]
 
 
