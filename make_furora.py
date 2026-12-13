@@ -1813,7 +1813,7 @@ def main():
             col["Story Lock SHA256"] = lock_col
         lock_values = [cell_val("Story ID"), cell_val("Story Topic"), title, script,
                        cell_val("Action & Visual Prompts"), keywords, cell_val("Creative Style")]
-        canonical_lock = json.dumps([str(v or "").replace("\\r\\n", "\\n").replace("\\r", "\\n") for v in lock_values], ensure_ascii=False, separators=(",", ":"))
+        canonical_lock = json.dumps([str(v or "").replace("\r\n", "\n").replace("\r", "\n") for v in lock_values], ensure_ascii=False, separators=(",", ":"))
         lock_hash = hashlib.sha256(canonical_lock.encode("utf-8")).hexdigest()
         stored_lock = str(sheet.cell(target_row, lock_col).value or "").strip()
         if stored_lock and stored_lock != lock_hash:
