@@ -386,8 +386,8 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     "Never begin with a character introduction or phrases such as Meet [name], This is [name], Here is [name], Introducing [name], Once upon a time, There was, One day, In a quiet, Today we, Imagine, Welcome, or Let me tell you. " +
     "Do not introduce the animal, narrator, channel, or setting before the action begins. " +
     "No establishing shot, slow intro, logo, brand name, title card, greeting, or explanatory setup. The hook must be truthful to the story payoff, not fake bait.\n\n" +
-    "STORY & RETENTION — FIXED SHORTS STANDARD: The finished video MUST be 20-24 seconds total. Design the complete story for this runtime, not longer. " +
-    "Write 35-48 spoken English words, paced naturally, and never exceed 21 seconds of narration. Leave a short visual-only payoff; do not add filler or repeated shots. If the premise cannot be told clearly in 20-24 seconds, simplify the premise rather than extending the video. " +
+    "STORY & RETENTION — FIXED SHORTS STANDARD: The finished video MUST be 25-50 seconds total. Design a complete story that fits this runtime naturally; do not pad a short idea. " +
+    "Write 45-75 spoken English words in natural American English, paced clearly, with narration ending before the final visual payoff. Leave a short visual-only payoff; do not add filler or repeated shots. If the premise cannot be told clearly in this runtime, simplify or clarify the story rather than adding empty scenes. " +
     "Use a clear progression: immediate hook -> meaningful complication or goal -> escalating action -> "
     "clear satisfying payoff. Introduce a new meaningful visual beat about every 2-4 seconds. End on an image or " +
     "motion that can transition naturally back to the opening for a seamless loop. Avoid repetitive beats and filler.\n\n" +
@@ -399,7 +399,7 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     "Invent a concrete, specific event rather than selecting a generic template. Possible broad story engines include: a harmless chase reversal; a visible physical puzzle; a funny misunderstanding; unexpected teamwork; discovery of a natural phenomenon; reciprocal help with a visible flashback; a harmless everyday predicament; a rhythm/mimicry game; a parent-young learning moment; adapting to changing weather or water; a clever second attempt after failure; or believable play/courtship behavior. These are inspiration categories only—do not reuse their familiar stock execution. Create a fresh combination with a distinctive action viewers can recognize in the first second.\n" +
     "Every episode must have at least FOUR clearly distinctive elements among: (1) first-frame hook mechanic, (2) central animal action, (3) animal roles/relationship, (4) obstacle or conflict, (5) reveal/twist, (6) setting interaction, (7) visual signature, (8) final emotional payoff. At least TWO of these must be genuinely new compared with the closest archive stories, and the central action/event sequence must not substantially match any previous story.\n" +
     "Do not force danger, rescue, gifts, object carrying, sleeping companions, or a human intervention. Do not use fake suspense, misleading hooks, random magical behavior, impossible animal intelligence, or anthropomorphic actions. The main action must be physically visible, species-plausible, and different from simply carrying, gifting, or placing an object.\n\n"
-    "VISUAL PROMPTS: Return exactly 3 connected scene prompts for a 20-24 second vertical video. Each prompt MUST show a specific visible story beat that advances the same story; do not write generic animal beauty shots or unrelated stock-footage descriptions. " +
+    "VISUAL PROMPTS: Return exactly 3 connected scene prompts for a 25-50 second vertical video. Each prompt MUST show a specific visible story beat that advances the same story; do not write generic animal beauty shots or unrelated stock-footage descriptions. " +
     "Scene 1 shows the exact hook action; Scene 2 shows the next causal action or complication; Scene 3 shows the truthful payoff. Maintain the same individual animal(s), exact species, coat colors/markings, size, accessories, location, lighting continuity, and relevant props in every scene. " +
     "Use realistic anatomy, animal behavior, physics, and natural expressions. Keep the animal(s) as the dominant subject. " +
     "No visible human faces; if a human is essential, show only hands or a partial body. No text, subtitles, logos, " +
@@ -479,44 +479,8 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
   let rawResponseText = "";
   let successfulUrl = "";
   let successfulModel = "";
+  let successfulResponseInfo = null;
   let lastErr = null;
-
-  for (let m = 0; m < models.length; m++) {
-    const modelName = models[m];
-    const url =
-      "https://generativelanguage.googleapis.com/v1beta/models/" +
-      encodeURIComponent(modelName) +
-      ":generateContent?key=" +
-      encodeURIComponent(apiKey);
-
-    let ok = false;
-    for (let attempt = 0; attempt <= 2; attempt++) {
-      const resp = UrlFetchApp.fetch(url, {
-        method: "post",
-        contentType: "application/json",
-        payload: JSON.stringify(payload),
-        muteHttpExceptions: true
-      });
-      const code = resp.getResponseCode();
-      rawResponseText = resp.getContentText();
-
-      if (code === 200) {
-        ok = true;
-        successfulUrl = url;
-        successfulModel = modelName;
-        break;
-      }
-      lastErr = new Error("Gemini (" + modelName + ") HTTP " + code + ": " + rawResponseText.substring(0, 500));
-      if (code === 429 || code === 503 || code >= 500) {
-        Utilities.sleep((attempt + 1) * 1500);
-      } else {
-        break;
-      }
-    }
-    if (ok) break;
-  }
-
-  if (!rawResponseText) throw lastErr || new Error("Gemini রেসপন্স পাওয়া যায়নি।");
 
   function parseStoryResponse_(responseBody) {
     const data = JSON.parse(responseBody);
@@ -528,22 +492,80 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     responseParts.forEach(part => {
       if (part.text && !part.thought) responseText += part.text;
     });
-    responseText = responseText.replace(/```json/gi, "").replace(/```/g, "").trim();
+    responseText = responseText.replace(/\`\`\`json/gi, "").replace(/\`\`\`/g, "").trim();
     if (!responseText) {
-      return {
-        parsed: {},
-        finishReason: candidate.finishReason || "NO_TEXT",
-        responsePreview: JSON.stringify(data).substring(0, 900)
-      };
+      throw new Error("Gemini returned no usable JSON text; finishReason=" + (candidate.finishReason || "NO_TEXT"));
+    }
+    const parsed = JSON.parse(responseText);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || Object.keys(parsed).length === 0) {
+      throw new Error("Gemini returned an empty or invalid story object.");
     }
     return {
-      parsed: JSON.parse(responseText),
+      parsed: parsed,
       finishReason: candidate.finishReason || "UNKNOWN",
       responsePreview: responseText.substring(0, 900)
     };
   }
 
-  let responseInfo = parseStoryResponse_(rawResponseText);
+  for (let m = 0; m < models.length; m++) {
+    const modelName = models[m];
+    const url =
+      "https://generativelanguage.googleapis.com/v1beta/models/" +
+      encodeURIComponent(modelName) +
+      ":generateContent?key=" +
+      encodeURIComponent(apiKey);
+
+    let ok = false;
+    for (let attempt = 0; attempt <= 2; attempt++) {
+      let resp;
+      try {
+        resp = UrlFetchApp.fetch(url, {
+          method: "post",
+          contentType: "application/json",
+          payload: JSON.stringify(payload),
+          muteHttpExceptions: true
+        });
+      } catch (fetchErr) {
+        lastErr = new Error("Gemini (" + modelName + ") network error: " +
+          String(fetchErr && fetchErr.message ? fetchErr.message : fetchErr).substring(0, 350));
+        if (attempt < 2) Utilities.sleep((attempt + 1) * 1500);
+        continue;
+      }
+      const code = resp.getResponseCode();
+      rawResponseText = resp.getContentText();
+
+      if (code === 200) {
+        try {
+          const candidateInfo = parseStoryResponse_(rawResponseText);
+          successfulResponseInfo = candidateInfo;
+          ok = true;
+          successfulUrl = url;
+          successfulModel = modelName;
+          break;
+        } catch (parseErr) {
+          lastErr = new Error("Gemini (" + modelName + ") returned HTTP 200 but invalid/incomplete JSON: " +
+            String(parseErr && parseErr.message ? parseErr.message : parseErr).substring(0, 350));
+          // A broken 200 response is not success: move to the next configured model.
+          break;
+        }
+      }
+      lastErr = new Error("Gemini (" + modelName + ") HTTP " + code + ": " + rawResponseText.substring(0, 500));
+      if (code === 408 || code === 429 || code === 500 || code === 502 || code === 503 || code === 504 || code >= 500) {
+        if (attempt < 2) Utilities.sleep((attempt + 1) * 1500);
+      } else {
+        break;
+      }
+    }
+    if (ok) break;
+  }
+
+  if (!rawResponseText) throw lastErr || new Error("Gemini রেসপন্স পাওয়া যায়নি।");
+
+  if (!successfulResponseInfo) {
+    throw lastErr || new Error("Gemini কোনো বৈধ JSON story response দেয়নি; কোনো গল্প Queue-তে পাঠানো হয়নি।");
+  }
+
+  let responseInfo = successfulResponseInfo;
   let parsed = responseInfo.parsed;
   let script = String(parsed.voiceover_script || parsed.voiceOverScript || parsed.voiceover || parsed.narration || "").trim();
 
@@ -553,7 +575,7 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     const retryPayload = JSON.parse(JSON.stringify(payload));
     retryPayload.contents[0].parts[0].text =
       prompt + "\n\nCRITICAL OUTPUT REPAIR: Your previous response omitted voiceover_script. " +
-      "Generate the COMPLETE story again. voiceover_script is REQUIRED and MUST be a non-empty natural American-English narration of about 35-48 words for a 20-24 second Short. " +
+      "Generate the COMPLETE story again. voiceover_script is REQUIRED and MUST be a non-empty natural American-English narration of about 45-75 words for a 25-50 second Short. " +
       "Do not return an empty string, null, or omit this key. Return the complete JSON object matching the response schema.";
     const retryResp = UrlFetchApp.fetch(successfulUrl, {
       method: "post",
@@ -873,8 +895,8 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     }
   }
   const spokenWordCount = script.split(/\s+/).filter(Boolean).length;
-  if (spokenWordCount < 30 || spokenWordCount > 48) {
-    throw new Error("Narration length gate: expected 30-48 words for a 20-24 second Short; received " + spokenWordCount + ". No story was queued.");
+  if (spokenWordCount < 45 || spokenWordCount > 75) {
+    throw new Error("Narration length gate: expected 45-75 words for a 25-50 second Short; received " + spokenWordCount + ". No story was queued.");
   }
   const characterDialogue = Array.isArray(parsed.character_dialogue)
     ? parsed.character_dialogue.map(x => String(x).trim())
@@ -1899,6 +1921,24 @@ function getNextQueuePublishSlot_(sheet, map, rawWindows, now) {
   return getNextPeakSlotUtc_(rawWindows, base);
 }
 
+// Prevent the five-minute scheduler from dispatching the same workflow repeatedly
+// while GitHub Actions is still starting or updating the queue row.
+function dispatchScheduledWorkflowOnce_(kind) {
+  const isPublish = kind === "publish";
+  const workflow = isPublish ? FURORA_CONFIG.GITHUB_PUBLISH_WORKFLOW : FURORA_CONFIG.GITHUB_GENERATE_WORKFLOW;
+  const propKey = isPublish ? "FURORA_LAST_SCHEDULED_PUBLISH_DISPATCH_MS" : "FURORA_LAST_SCHEDULED_GENERATE_DISPATCH_MS";
+  const props = PropertiesService.getScriptProperties();
+  const lastMs = Number(props.getProperty(propKey) || "0");
+  const cooldownMs = isPublish ? 10 * 60 * 1000 : 5 * 60 * 1000;
+  if (lastMs && Date.now() - lastMs < cooldownMs) {
+    Logger.log("Scheduled " + kind + " dispatch skipped: cooldown is active.");
+    return false;
+  }
+  const dispatched = triggerFuroraWorkflow_(workflow);
+  if (dispatched) props.setProperty(propKey, String(Date.now()));
+  return dispatched;
+}
+
 function scheduledFuroraTick() {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(15000)) return;
@@ -1918,7 +1958,7 @@ function scheduledFuroraTickCore_() {
     const settings = getSettingsMap_();
     const dailyLimit = Math.min(Number(settings.daily_publish_limit || 2), Number(settings.max_daily_cap || 3));
     const autoGenOn = String(settings.auto_generate_daily || "ON").toUpperCase() === "ON";
-    const autoPubOn = String(settings.auto_publish_mode || "ON").toUpperCase() === "ON";
+    const autoPubOn = String(settings.auto_publish_mode || "OFF").toUpperCase() === "ON";
 
     const usedToday = getPublishedTodayCount_(sheet, map);
     const createdToday = getCreatedOrActiveTodayCount_(sheet, map);
@@ -1961,8 +2001,9 @@ function scheduledFuroraTickCore_() {
 
       if (st === "SCRIPT_READY") hasScriptReady = true;
 
-      // ২. Auto-Publish ON থাকলে তৈরি হওয়া ভিডিও নিজে থেকেই APPROVED হয়ে লিমিট অনুযায়ী পাবলিশ হবে
-      if (st === "APPROVED" && usedToday < dailyLimit) {
+      // Auto-Publish ON হলে APPROVED rows scheduler-এ যাবে। OFF থাকলে
+      // scheduler কোনো approved row নিজে থেকে schedule/publish করবে।
+      if (autoPubOn && st === "APPROVED" && usedToday < dailyLimit) {
         // Every approved episode gets a unique queue slot; existing scheduled rows
         // reserve their place, so approving a batch never publishes them together.
         const queueSlot = getNextQueuePublishSlot_(sheet, map, settings.peak_windows_utc, nowUtc);
@@ -1971,7 +2012,7 @@ function scheduledFuroraTickCore_() {
           "Status": "SCHEDULED",
           "Target Publish Slot (UTC)": queueSlot
         });
-      } else if (st === "SCHEDULED" && usedToday < dailyLimit && slotStr) {
+      } else if (autoPubOn && st === "SCHEDULED" && usedToday < dailyLimit && slotStr) {
         const dt = new Date(slotStr.replace(" ", "T") + ":00Z");
         if (!isNaN(dt.getTime()) && nowUtc >= dt) {
           hasDuePublish = true;
@@ -1980,10 +2021,10 @@ function scheduledFuroraTickCore_() {
     }
 
     if (hasScriptReady) {
-      triggerFuroraWorkflow_(FURORA_CONFIG.GITHUB_GENERATE_WORKFLOW);
+      dispatchScheduledWorkflowOnce_("generate");
     }
     if (hasDuePublish) {
-      triggerFuroraWorkflow_(FURORA_CONFIG.GITHUB_PUBLISH_WORKFLOW);
+      dispatchScheduledWorkflowOnce_("publish");
     }
 }
 
