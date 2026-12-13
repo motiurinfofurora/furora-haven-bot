@@ -1387,6 +1387,34 @@ def create_thumbnail(title: str, first_clip: str, out_jpg: str, work_dir: str):
     canvas.convert("RGB").save(out_jpg, "JPEG", quality=92)
 
 
+def order_clips_for_retention(clips: List[str]) -> List[str]:
+    """Lead with visible action, then keep the strongest animal group together."""
+    if len(clips) < 2:
+        return clips
+    def meta(path):
+        return VERIFIED_CLIP_METADATA.get(os.path.abspath(path), {})
+    def species(path):
+        words = re.findall(r"[a-z]+", meta(path).get("species", "").lower())
+        return " ".join(words[-2:]) if words else ""
+    weights = {"jump":5,"leap":5,"run":5,"chase":5,"splash":5,"swim":4,"play":4,"catch":5,"pounce":5,"fetch":4,"climb":4,"fly":4,"flap":3,"roll":3,"spin":3,"paw":3,"nudge":3,"walk":1,"rest":0,"sleep":0}
+    def score(path):
+        action = meta(path).get("visible_action", "").lower()
+        activity = sum(v for k,v in weights.items() if re.search(r"\\b" + re.escape(k) + r"s?\\b", action))
+        return activity + int(meta(path).get("score", 0)) / 100.0
+    counts = {}
+    for path in clips:
+        key = species(path)
+        if key:
+            counts[key] = counts.get(key, 0) + 1
+    dominant = max(counts, key=counts.get) if counts else ""
+    if dominant and counts[dominant] >= max(4, len(clips) // 2):
+        main = sorted([p for p in clips if species(p) == dominant], key=score, reverse=True)
+        extra = sorted([p for p in clips if species(p) != dominant], key=score, reverse=True)
+        ordered = main + extra
+    else:
+        ordered = sorted(clips, key=score, reverse=True)
+    print("Retention order: " + " | ".join(meta(p).get("species", "animal") + ": " + meta(p).get("visible_action", "moment") for p in ordered))
+    return ordered
 def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) -> str:
     """Show every unique verified shot within the final runtime; never loop footage."""
     if len(clips) < 7:
@@ -1676,6 +1704,7 @@ def main():
 
             clips = download_safe_animal_clips(keywords, work_dir, needed=8,
                                                script_context=f"{title} {cell_val('Story Topic', '')}")
+            clips = order_clips_for_retention(clips)
             archive_rows = sheet.get_all_values()
             archive_text = " | ".join(
                 " / ".join(str(row_data2[col.get(name, 0)-1]) for name in
