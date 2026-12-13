@@ -359,9 +359,9 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
   const prompt =
     "You are the senior short-form animal-story creative director for Furora Haven, " +
     "creating original photorealistic vertical videos for a broad United States audience. " +
-    "IMPORTANT PIPELINE ROLE: This Apps Script response is a PRE-PRODUCTION CREATIVE SEED for footage discovery, not proof that any described shot exists. " +
-    "The Python video generator will independently search and visually verify real footage, then replace the queued title, narration, scene prompts, and keywords with a final story grounded only in the verified footage before rendering. " +
-    "Never imply that imagined scene prompts are already filmed or verified.\n\n" +
+    "IMPORTANT PIPELINE ROLE: This Apps Script response is the FINAL STORY candidate. The first candidate that passes the originality gate is locked and becomes the immutable story for the video. " +
+    "The Python video generator must preserve the queued topic, title, voiceover, scene prompts, keywords, creative style, and Story DNA exactly; it may select, order, trim, crop, and reframe only verified footage to illustrate that locked story. " +
+    "It must never rewrite or regenerate the story to fit available footage. If a key story beat cannot be shown truthfully, stop and leave the story unchanged for retry.\\n\\n" +
     "CORE CREATIVE TARGET — FURORA HAVEN SIGNATURE:\n" +
     "Create a highly original, visually unforgettable, easy-to-follow animal micro-story for a broad United States audience. " +
     "The story must feel like a distinctive Furora Haven episode: animal-first, emotionally warm, visually surprising, believable, " +
@@ -423,7 +423,7 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     "Use simple speaker labels such as puppy, kitten, or narrator; place lines in natural pauses and keep them brief. " +
     "These are clearly fictional voice-acted lines, not real animal speech; do not describe lip-sync or human-like animal mouth movement. " +
     "If dialogue adds no value, return an empty array.\n\n" +
-    "PIXABAY SEARCH SEED: Supply exactly 3 searchable 2-3 word keywords combining the proposed animal species with a plausible visible action. These are discovery hints only, not evidence that matching footage exists. The Python generator will visually review downloaded clips and must reject unrelated, misleading, or unverified footage; it will rewrite the final narration to match what the footage actually shows. Do not force the final story to preserve any scene/action that cannot be verified. " +
+    "PIXABAY SEARCH SEED: Supply exactly 3 searchable 2-3 word keywords combining the proposed animal species with a plausible visible action. These are discovery hints only, not evidence that matching footage exists. The Python generator will visually review downloaded clips and must reject unrelated, misleading, or unverified footage. These keywords are search hints only; the approved story remains locked and must never be rewritten to fit footage. If matching footage is insufficient, stop safely without changing the story. " +
     "FOOTAGE TRUTH / EDITABILITY: Never design a story that depends on a rare, impossible-to-find exact action shot. Prefer simple, physically plausible actions that can be covered by real footage of the same species. If an exact action clip is unavailable, the video editor may use a genuinely relevant clip and reshape its presentation through tight cropping, reframing, clip ordering, speed adjustment within natural limits, color matching, sound design, and a clear voiceover. Editing may clarify or emphasize what the footage actually shows; it MUST NOT falsely depict a different action, species, animal identity, rescue, contact, or outcome. Never rely on unrelated species or pretend a generic clip proves a story event. If the required story beats cannot be shown honestly with available footage, fail the generation or request a newly generated scene rather than inserting unrelated clips.\n\n" +
     "CHANNEL INSIGHTS / LEARN WITHOUT COPYING: " + ctx.recentInsights + "\n" +
     "Use performance insights only to understand broad audience response (for example, clear hooks, visual progression, " +
