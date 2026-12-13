@@ -983,10 +983,13 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 8, sc
                 # Prefer higher-resolution candidates; keep tie-breaking stable.
                 hits.sort(
                     key=lambda hit: max(
-                        (v.get("width", 0) * v.get("height", 0))
-                        for v in hit.get("videos", {}).values()
-                        if isinstance(v, dict)
-                    ) if hit.get("videos") else 0,
+                        (
+                            v.get("width", 0) * v.get("height", 0)
+                            for v in hit.get("videos", {}).values()
+                            if isinstance(v, dict)
+                        ),
+                        default=0
+                    ),
                     reverse=True
                 )
                 query_species = {
