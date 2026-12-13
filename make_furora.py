@@ -138,14 +138,23 @@ def enforce_content_safety(title: str, script: str, keywords: str) -> Tuple[str,
 
 
 def _story_narrative_beats(script: str) -> List[str]:
-    """Split narration into readable beats without requiring three full-stop sentences."""
-    sentence_parts = [
-        part.strip(" \t,;:-—")
-        for part in re.split(r"(?<=[.!?])\s+|[;:—]+|,\s+(?=(?:then|but|while|as|until|and)\b)", script, flags=re.IGNORECASE)
-        if part.strip(" \t,;:-—")
-    ]
-    # Ignore fragments too short to carry a meaningful visual beat.
-    return [part for part in sentence_parts if len(re.findall(r"\b[\w']+\b", part)) >= 4]
+    """Find meaningful story beats across sentences and natural spoken clauses.
+
+    Narration is often written as one flowing American-English sentence. Do not
+    require full stops: recognize commas and clear transition words, while
+    discarding fragments that are too short to represent a visual beat.
+    """
+    parts = re.split(
+        r"(?<=[.!?])\s+|[;:—]+|,\s*|\s+(?=(?:then|but|while|after|before|until|when|suddenly|finally|instead|so)\b)",
+        script,
+        flags=re.IGNORECASE,
+    )
+    beats = []
+    for part in parts:
+        cleaned = part.strip(" \t,;:-—")
+        if len(re.findall(r"\b[\w']+\b", cleaned)) >= 4:
+            beats.append(cleaned)
+    return beats
 
 
 def validate_story_quality(title: str, script: str, keywords: str) -> None:
