@@ -740,9 +740,12 @@ def extract_story_animal_keywords(script: str, title: str) -> List[str]:
     ]
     found = []
     for token, query in animal_map:
-        if re.search(rf"\b{re.escape(token)}s?\b", text) and query not in found:
-            found.append(query)
-    return found[:3]
+        match = re.search(rf"\b{re.escape(token)}s?\b", text)
+        if match and query not in [item[1] for item in found]:
+            found.append((match.start(), query))
+    # Preserve the order animals are introduced in the approved story.
+    found.sort(key=lambda item: item[0])
+    return [query for _, query in found[:3]]
 
 
 def extract_hook_visual_queries(script_context: str, keywords: str) -> List[str]:
