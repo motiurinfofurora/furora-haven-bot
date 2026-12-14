@@ -64,6 +64,16 @@ class PublisherSafetyContractTests(unittest.TestCase):
         self.assertIn('"Status": "NEEDS_REVIEW"', self.publisher)
         self.assertIn("Automatic retry blocked to prevent duplicate publishing.", self.publisher)
         self.assertIn("manual verification required", self.publisher)
+        self.assertIn("remote_submission_started = set()", self.publisher)
+        self.assertIn("remote_submission_started | {", self.publisher)
+
+    def test_facebook_ai_generated_flag_is_forwarded_to_meta(self):
+        self.assertIn('"is_ai_generated": str(bool(disclose_ai)).lower()', self.publisher)
+
+    def test_existing_tiktok_idempotency_guard_is_preserved(self):
+        self.assertIn("if tt_post_id:", self.publisher)
+        self.assertIn('if tt_status in {"ERROR", "SUBMITTING"}:', self.publisher)
+        self.assertIn('"TikTok Status": "SUBMITTING"', self.publisher)
 
     def test_meta_media_ids_are_persisted_by_callbacks(self):
         self.assertIn('on_video_created=lambda video_id: update_cells', self.publisher)
