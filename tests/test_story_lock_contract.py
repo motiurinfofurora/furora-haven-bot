@@ -79,6 +79,13 @@ class StoryLockContractTests(unittest.TestCase):
         self.assertIn("chosen.sort(key=lambda p: (beat_index(p), -action_score(p)))", self.python_text)
         self.assertIn("needed=6", self.python_text)
 
+    def test_visual_review_requires_direct_match_to_immutable_locked_story(self):
+        self.assertIn("approved story below is LOCKED and IMMUTABLE", self.python_text)
+        self.assertIn("story_match", self.python_text)
+        self.assertIn("verdict[\"story_match\"] and verdict[\"story_beat\"] >= 0", self.python_text)
+        self.assertIn("verified_beat = meta(path).get(\"story_beat\", -1)", self.python_text)
+        self.assertNotIn("The final story will be rewritten to fit the footage", self.python_text)
+
     def test_main_does_not_regenerate_story_from_footage(self):
         main = next(node for node in self.tree.body if isinstance(node, ast.FunctionDef) and node.name == "main")
         called = {node.func.id for node in ast.walk(main) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
