@@ -17,6 +17,7 @@ TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
 
 ANALYTICS_SHEET = "Furora_Analytics"
+META_GRAPH_API_VERSION = os.environ.get("META_GRAPH_API_VERSION", "v27.0").strip() or "v27.0"
 GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.1-flash-lite"]
 GEMINI_FAILURE_NOTIFIED = False
 
@@ -86,7 +87,7 @@ def process_facebook_comments(analytics_ws):
         return
     try:
         resp = requests.get(
-            f"https://graph.facebook.com/v21.0/{FB_PAGE_ID}/posts",
+            f"https://graph.facebook.com/{META_GRAPH_API_VERSION}/{FB_PAGE_ID}/posts",
             params={"fields": "id,message,comments.limit(5){id,message,from}", "limit": 5, "access_token": FB_PAGE_ACCESS_TOKEN},
             timeout=25
         )
@@ -118,7 +119,7 @@ def process_facebook_comments(analytics_ws):
                 reply_txt = decision["reply"]
                 try:
                     r = requests.post(
-                        f"https://graph.facebook.com/v21.0/{cid}/comments",
+                        f"https://graph.facebook.com/{META_GRAPH_API_VERSION}/{cid}/comments",
                         data={"message": reply_txt, "access_token": FB_PAGE_ACCESS_TOKEN},
                         timeout=20
                     )
@@ -146,7 +147,7 @@ def process_instagram_comments(analytics_ws):
         return
     try:
         resp = requests.get(
-            f"https://graph.facebook.com/v21.0/{IG_USER_ID}/media",
+            f"https://graph.facebook.com/{META_GRAPH_API_VERSION}/{IG_USER_ID}/media",
             params={"fields": "id,caption,comments.limit(5){id,text,username}", "limit": 5, "access_token": IG_ACCESS_TOKEN},
             timeout=25
         )
@@ -178,7 +179,7 @@ def process_instagram_comments(analytics_ws):
                 reply_txt = decision["reply"]
                 try:
                     r = requests.post(
-                        f"https://graph.facebook.com/v21.0/{cid}/replies",
+                        f"https://graph.facebook.com/{META_GRAPH_API_VERSION}/{cid}/replies",
                         data={"message": reply_txt, "access_token": IG_ACCESS_TOKEN},
                         timeout=20
                     )
