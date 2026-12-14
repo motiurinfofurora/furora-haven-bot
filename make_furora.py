@@ -713,26 +713,36 @@ def extract_story_animal_keywords(script: str, title: str) -> List[str]:
     """Return up to two explicit animal search phrases from the queued story."""
     text = f"{title} {script}".lower()
     animal_map = [
+        # Broad species coverage; this is a discovery list, not a fixed channel roster.
         ("golden retriever", "golden retriever"), ("labrador", "labrador dog"),
         ("puppy", "puppy"), ("dog", "dog"), ("kitten", "kitten"), ("cat", "cat"),
-        ("elephant", "elephant"), ("lion", "lion"), ("tiger", "tiger"),
-        ("monkey", "monkey"), ("red panda", "red panda"), ("panda", "panda"),
-        ("crow", "crow"), ("seagull", "seagull"), ("eagle", "eagle"), ("owl", "owl"),
-        ("parrot", "parrot"), ("penguin", "penguin"), ("duckling", "duckling"), ("duck", "duck"),
-        ("bunny", "rabbit"), ("rabbit", "rabbit"), ("horse", "horse"), ("deer", "deer"),
-        ("fox", "fox"), ("squirrel", "squirrel"), ("otter", "otter"), ("hedgehog", "hedgehog"),
-        ("hamster", "hamster"), ("turtle", "turtle"), ("tortoise", "tortoise"),
-        ("frog", "frog"), ("lizard", "lizard"), ("gecko", "gecko"), ("snake", "snake"),
-        ("spider", "spider"), ("butterfly", "butterfly"), ("bee", "bee"), ("octopus", "octopus"),
-        ("dolphin", "dolphin"), ("whale", "whale"), ("fish", "fish"), ("seal", "seal"),
-        ("crab", "crab"), ("raccoon", "raccoon"), ("meerkat", "meerkat"),
-        ("capybara", "capybara"), ("bird", "bird")
+        ("red panda", "red panda"), ("elephant", "elephant"), ("lion", "lion"), ("tiger", "tiger"),
+        ("leopard", "leopard"), ("cheetah", "cheetah"), ("jaguar", "jaguar"), ("bear", "bear"),
+        ("polar bear", "polar bear"), ("panda", "panda"), ("monkey", "monkey"), ("gorilla", "gorilla"),
+        ("chimpanzee", "chimpanzee"), ("orangutan", "orangutan"), ("lemur", "lemur"),
+        ("crow", "crow"), ("raven", "raven"), ("seagull", "seagull"), ("eagle", "eagle"),
+        ("owl", "owl"), ("parrot", "parrot"), ("penguin", "penguin"), ("flamingo", "flamingo"),
+        ("peacock", "peacock"), ("duckling", "duckling"), ("duck", "duck"), ("goose", "goose"),
+        ("swan", "swan"), ("chicken", "chicken"), ("turkey", "turkey"), ("hummingbird", "hummingbird"),
+        ("bunny", "rabbit"), ("rabbit", "rabbit"), ("horse", "horse"), ("zebra", "zebra"),
+        ("giraffe", "giraffe"), ("deer", "deer"), ("moose", "moose"), ("elk", "elk"),
+        ("fox", "fox"), ("wolf", "wolf"), ("coyote", "coyote"), ("squirrel", "squirrel"),
+        ("otter", "otter"), ("hedgehog", "hedgehog"), ("hamster", "hamster"), ("guinea pig", "guinea pig"),
+        ("ferret", "ferret"), ("raccoon", "raccoon"), ("skunk", "skunk"), ("beaver", "beaver"),
+        ("capybara", "capybara"), ("meerkat", "meerkat"), ("kangaroo", "kangaroo"), ("koala", "koala"),
+        ("sloth", "sloth"), ("armadillo", "armadillo"), ("opossum", "opossum"), ("badger", "badger"),
+        ("turtle", "turtle"), ("tortoise", "tortoise"), ("frog", "frog"), ("toad", "toad"),
+        ("lizard", "lizard"), ("gecko", "gecko"), ("snake", "snake"), ("chameleon", "chameleon"),
+        ("spider", "spider"), ("butterfly", "butterfly"), ("bee", "bee"), ("ladybug", "ladybug"),
+        ("octopus", "octopus"), ("dolphin", "dolphin"), ("whale", "whale"), ("shark", "shark"),
+        ("fish", "fish"), ("seal", "seal"), ("sea lion", "sea lion"), ("walrus", "walrus"),
+        ("crab", "crab"), ("lobster", "lobster"), ("penguin", "penguin"), ("bird", "bird")
     ]
     found = []
     for token, query in animal_map:
         if re.search(rf"\b{re.escape(token)}s?\b", text) and query not in found:
             found.append(query)
-    return found[:2]
+    return found[:3]
 
 
 def extract_hook_visual_queries(script_context: str, keywords: str) -> List[str]:
@@ -1092,43 +1102,48 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 7, sc
     # below remain strict and are never bypassed.
     species_aliases = {
         "dog": ["dog", "puppy", "golden retriever", "labrador"],
-        "cat": ["cat", "kitten"],
-        "rabbit": ["rabbit", "bunny"],
-        "horse": ["horse", "pony"],
-        "deer": ["deer", "fawn"],
-        "duck": ["duck", "duckling"],
-        "bird": ["bird"],
-        "elephant": ["elephant"],
-        "fox": ["fox"],
-        "otter": ["otter"],
-        "panda": ["panda"],
-        "red panda": ["red panda"],
-        "squirrel": ["squirrel"],
-        "owl": ["owl"],
-        "raccoon": ["raccoon"],
-        "turtle": ["turtle"],
-        "monkey": ["monkey"],
-        "dolphin": ["dolphin"],
-        "seal": ["seal"],
-        "capybara": ["capybara"]
+        "cat": ["cat", "kitten"], "rabbit": ["rabbit", "bunny"],
+        "horse": ["horse", "pony"], "deer": ["deer", "fawn"],
+        "duck": ["duck", "duckling"], "bird": ["bird", "songbird"],
+        "elephant": ["elephant"], "fox": ["fox"], "otter": ["otter"],
+        "panda": ["panda"], "red panda": ["red panda"], "squirrel": ["squirrel"],
+        "owl": ["owl"], "raccoon": ["raccoon"], "turtle": ["turtle"],
+        "monkey": ["monkey"], "dolphin": ["dolphin"], "seal": ["seal"],
+        "capybara": ["capybara"], "lion": ["lion"], "tiger": ["tiger"],
+        "bear": ["bear"], "wolf": ["wolf"], "zebra": ["zebra"],
+        "giraffe": ["giraffe"], "kangaroo": ["kangaroo"], "koala": ["koala"],
+        "penguin": ["penguin"], "parrot": ["parrot"], "eagle": ["eagle"],
+        "owl": ["owl"], "frog": ["frog"], "snake": ["snake"],
+        "octopus": ["octopus"], "whale": ["whale"], "shark": ["shark"],
+        "hedgehog": ["hedgehog"], "hamster": ["hamster"], "beaver": ["beaver"],
+        "sloth": ["sloth"], "meerkat": ["meerkat"], "flamingo": ["flamingo"],
+        "peacock": ["peacock"], "swan": ["swan"], "goose": ["goose"],
+        "chimpanzee": ["chimpanzee"], "gorilla": ["gorilla"], "leopard": ["leopard"],
+        "cheetah": ["cheetah"], "moose": ["moose"], "walrus": ["walrus"],
+        "crab": ["crab"], "butterfly": ["butterfly"], "bee": ["bee"]
     }
     action_terms = [
         "playing outdoors", "running grass", "walking outdoors",
         "playing together", "swimming water", "splashing water",
         "playing ball", "interacting", "in nature"
     ]
+    # Put the actual hook and later story beats first. Then interleave species searches
+    # so a multi-animal episode does not spend its entire search budget on species one.
     queries = []
+    queries.extend(extract_hook_visual_queries(script_context, keywords))
+    queries.extend(extract_story_beat_queries(script_context, keywords))
+    per_species = []
     for target in TARGET_STORY_SPECIES:
         aliases = species_aliases.get(target, [target])
-        # Search the canonical species across several readable actions first.
-        for action in action_terms:
-            queries.append(f"{target} {action}")
-        # Then diversify with common names/aliases instead of repeating the same query.
+        species_queries = [f"{target} {action}" for action in action_terms]
         for alias in aliases:
-            if alias == target:
-                continue
-            for action in ("playing outdoors", "running", "walking", "swimming"):
-                queries.append(f"{alias} {action}")
+            if alias != target:
+                species_queries.extend(f"{alias} {action}" for action in ("playing outdoors", "running", "walking", "swimming"))
+        per_species.append(list(dict.fromkeys(species_queries)))
+    for index in range(max((len(items) for items in per_species), default=0)):
+        for items in per_species:
+            if index < len(items):
+                queries.append(items[index])
     raw_kws = [simplify_query_keyword(k) for k in keywords.split(",") if k.strip()]
     for q in raw_kws:
         if any(_canonical_species(target) in q.lower() for target in TARGET_STORY_SPECIES):
@@ -1221,14 +1236,14 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 7, sc
                     except OSError: pass
         counts = {s: sum(1 for p in accepted if _canonical_species(VERIFIED_CLIP_METADATA.get(os.path.abspath(p), {}).get("species", "")) == s) for s in TARGET_STORY_SPECIES}
         print("Verified target footage counts: " + str(counts))
-        if len(TARGET_STORY_SPECIES) == 1 and counts[TARGET_STORY_SPECIES[0]] >= min(needed, 14): break
-        if len(TARGET_STORY_SPECIES) == 2 and all(counts[s] >= 7 for s in TARGET_STORY_SPECIES) and len(accepted) >= 14: break
+        if len(TARGET_STORY_SPECIES) == 1 and counts[TARGET_STORY_SPECIES[0]] >= needed: break
+        if len(TARGET_STORY_SPECIES) > 1 and all(counts[s] >= 2 for s in TARGET_STORY_SPECIES) and len(accepted) >= max(needed, 2 * len(TARGET_STORY_SPECIES)): break
     counts = {s: sum(1 for p in accepted if _canonical_species(VERIFIED_CLIP_METADATA.get(os.path.abspath(p), {}).get("species", "")) == s) for s in TARGET_STORY_SPECIES}
     if len(TARGET_STORY_SPECIES) == 1:
         if counts[TARGET_STORY_SPECIES[0]] < 4:
             raise RuntimeError("Visual Quality Gate: fewer than four distinct verified clips for " + TARGET_STORY_SPECIES[0] + "; more footage is required.")
-    elif any(counts[s] < 2 for s in TARGET_STORY_SPECIES) or len(accepted) < 4:
-        raise RuntimeError("Visual Quality Gate: each locked-story species needs at least two verified clips and four total.")
+    elif any(counts[s] < 2 for s in TARGET_STORY_SPECIES) or len(accepted) < 2 * len(TARGET_STORY_SPECIES):
+        raise RuntimeError("Visual Quality Gate: each locked-story species needs at least two verified clips.")
     return accepted[:14]
 
 
@@ -1453,13 +1468,22 @@ def order_clips_for_retention(clips: List[str], scene_prompts: str = "") -> List
     if len(targets) == 2 and any(len(groups[s]) < 2 for s in targets): raise RuntimeError("Two-species story needs two verified clips per species.")
     if len(targets) == 1 and len(groups[targets[0]]) < 4: raise RuntimeError("Fewer than four verified clips for target species.")
     ranked = {s: sorted(groups[s], key=lambda p: (beat_index(p), -action_score(p))) for s in targets}
+    # Guarantee representation of each story animal, then fill only a compact edit
+    # from the strongest remaining clips. Sort the final selection by narrative beat;
+    # do not alternate species mechanically, which created disconnected montages.
     chosen = []
-    if len(targets) == 1:
-        chosen = ranked[targets[0]][:8]
-    else:
-        for i in range(max(len(ranked[s]) for s in targets)):
-            for species in targets:
-                if i < len(ranked[species]): chosen.append(ranked[species][i])
+    for species in targets:
+        chosen.extend(ranked[species][:2] if len(targets) > 1 else ranked[species][:4])
+    chosen_ids = {os.path.abspath(p) for p in chosen}
+    remaining = sorted(
+        (p for p in clips if os.path.abspath(p) not in chosen_ids),
+        key=lambda p: (beat_index(p), -action_score(p))
+    )
+    for path in remaining:
+        if len(chosen) >= 6:
+            break
+        chosen.append(path)
+    chosen.sort(key=lambda p: (beat_index(p), -action_score(p)))
     if len(chosen) < 4: raise RuntimeError("Insufficient coherent footage; unrelated montage prohibited.")
     print("Selected story species: " + ", ".join(targets))
     print("Story-beat edit order: " + " | ".join(meta(p).get("species", "animal") + ": " + meta(p).get("visible_action", "moment") for p in chosen))
@@ -1855,7 +1879,7 @@ def main():
             mp4_out = os.path.join(work_dir, f"furora_row_{target_row}.mp4")
             jpg_out = os.path.join(work_dir, f"thumb_row_{target_row}.jpg")
             clips = download_safe_animal_clips(
-                keywords, work_dir, needed=14,
+                keywords, work_dir, needed=6,
                 script_context=f"{title} {cell_val('Story Topic', '')} {script} {cell_val('Action & Visual Prompts')}"
             )
             clips = order_clips_for_retention(clips, cell_val("Action & Visual Prompts"))
