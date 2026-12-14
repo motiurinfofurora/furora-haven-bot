@@ -14,8 +14,9 @@ Prioritize finished-video quality over generation volume. Automated checks canno
 - Each accepted clip must identify a story species in its stock-video tags; species-specific searches must match that species.
 - Reject cartoon, animation, illustration, 3D/CGI, toy, plush, game, mascot, and other synthetic-looking footage.
 - Never rewrite one animal species into another. Never use generic fallbacks such as cute puppy, cute kitten, cute rabbit, or cute animal.
-- Require at least 7 unique relevant clips. If unavailable, fail the row for review; do not substitute or recycle footage.
-- Use each unique shot once and in story/search order. Never loop clips to fill runtime.
+- Select a compact edit of 4–6 unique relevant clips for the normal 20–24 second target. For multi-species stories, require at least two verified clips per named species; if that coverage is unavailable, fail the row for review rather than inventing continuity.
+- Search using the opening hook and later story beats, including the species named in each beat. Interleave search coverage across species so one animal does not consume the full search budget.
+- Choose the strongest usable shots, then order the selected shots by the approved story-beat sequence. Do not mechanically alternate species or create an unrelated montage. Use each unique shot once; never loop clips to fill runtime.
 - Use restrained short dissolves; avoid repetitive wipes and artificial zooms.
 - Normalize shots to 1080x1920, square pixels, 30 FPS, and compatible pixel format. Preserve natural fur, eyes, and colors.
 - Thumbnail must use a frame from the first relevant shot. Avoid misleading claims or clutter.
