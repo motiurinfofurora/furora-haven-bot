@@ -35,8 +35,10 @@ Prioritize finished-video quality over generation volume. Automated checks canno
 - Generated files must pass technical and visual relevance gates before release upload and Telegram approval.
 - Do not auto-publish merely because rendering succeeded. Passing code checks is not a guarantee of views or monetization.
 
-## Optional AI visual inspection
-- When the GitHub Actions secret `GEMINI_API_KEY` is configured, sample two frames from each candidate clip and ask Gemini Vision to score visible species/action/story relevance.
-- Rank stronger visual matches first and reject clips scored below the configured relevance threshold. The model must judge visible evidence only; it must not claim an unseen rescue, contact, or action.
-- If the secret is not configured, the existing strict Pixabay species/tag gate continues unchanged. If the Vision API is temporarily unavailable for a candidate, log the failure and retain the existing species/tag-checked clip so an optional service outage does not break the established workflow.
-- AI scores are an assistive filter, not proof of exact character identity or continuous action. Manually inspect the final edit before approval.
+## Mandatory AI visual inspection and story lock
+- Gemini Vision is required by the current video-generation code. The GitHub Actions secret `GEMINI_API_KEY` (or supported `GOOGLE_AI_API_KEY`) must be configured; if it is missing or the Vision service cannot review a candidate, that candidate is rejected and generation fails closed when sufficient verified footage is unavailable.
+- Sample two frames from each candidate clip and compare them with the immutable approved story. A correct species alone is NOT enough: the clip must visibly depict a specific action, interaction, or event explicitly described in the locked story.
+- The Vision response must explicitly return `story_match=true` and a non-negative story beat index, as well as a recognized species and visible action. Missing, malformed, ambiguous, or negative match results are rejected.
+- Never rewrite or regenerate the story to fit available stock footage. Never fill runtime with generic, unrelated, or merely same-species footage. If suitable clips cannot be found, hold the row for review instead of rendering a montage.
+- Sort accepted clips by the story beat index returned by visual review. This improves narrative order but does not prove that the same individual animal appears in every shot or that a continuous physical action occurred.
+- AI review is an assistive filter, not proof of exact character identity or causal continuity. Manually inspect the complete final edit before approval.
