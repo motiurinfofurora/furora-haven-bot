@@ -629,6 +629,18 @@ def main():
             )
             continue
 
+        preflight_states = [
+            ("YouTube", get_val(r, hmap, "YouTube Status")),
+            ("Facebook", get_val(r, hmap, "Facebook Status")),
+            ("Instagram", get_val(r, hmap, "Instagram Status")),
+        ]
+        review_platforms = [name for name, value in preflight_states if platform_needs_manual_review(value)]
+        if review_platforms:
+            detail = "Manual review required before retry: " + ", ".join(review_platforms)
+            update_cells(ws, row_num, hmap, {"Status": "NEEDS_REVIEW", "Last Error": detail})
+            print(f"Row {row_num}: {detail}; no automatic re-upload will be attempted.")
+            continue
+
         video_url = get_val(r, hmap, "Video URL")
         if not video_url.startswith("https://"):
             update_cells(ws, row_num, hmap, {"Last Error": "Video URL is missing or is not HTTPS."})
@@ -643,6 +655,7 @@ def main():
         disclose_ai = should_disclose_ai(disclosure_flag, topic_text, mood_text)
 
         master_file = f"master_fh_{row_num}.mp4"
+        remote_submission_started = set()
 
         try:
             # Reuse metadata only when both its schema version and source fingerprint match.
@@ -681,15 +694,6 @@ def main():
             yt_st = get_val(r, hmap, "YouTube Status")
             fb_st = get_val(r, hmap, "Facebook Status")
             ig_st = get_val(r, hmap, "Instagram Status")
-            review_platforms = [
-                name for name, value in (("YouTube", yt_st), ("Facebook", fb_st), ("Instagram", ig_st))
-                if platform_needs_manual_review(value)
-            ]
-            if review_platforms:
-                detail = "Manual review required before retry: " + ", ".join(review_platforms)
-                update_cells(ws, row_num, hmap, {"Status": "NEEDS_REVIEW", "Last Error": detail})
-                print(f"Row {row_num}: {detail}; no automatic re-upload will be attempted.")
-                continue
             next_slot = (now_utc + timedelta(minutes=stagger_mins)).strftime("%Y-%m-%d %H:%M UTC")
             published_any = False
 
@@ -702,6 +706,7 @@ def main():
                         "YouTube Status": "SUBMITTING",
                         "YouTube Publish Started At (UTC)": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
                     })
+                    remote_submission_started.add("YouTube")
                     platform_url = publish_youtube(
                         variant, meta, disclose_ai,
                         on_video_created=lambda video_id: update_cells(ws, row_num, hmap, {"YouTube Video ID": video_id}),
@@ -717,6 +722,7 @@ def main():
                     "Last Platform Publish At (UTC)": now_utc.strftime("%Y-%m-%d %H:%M UTC"),
                     "Last Error": "",
                 })
+                remote_submission_started.discard("YouTube")
                 notify_telegram(f"▶️ <b>YouTube published (Row {row_num})</b>\n{platform_url}")
                 published_any = True
                 if not is_forced:
@@ -730,6 +736,7 @@ def main():
                         "Facebook Status": "SUBMITTING",
                         "Facebook Publish Started At (UTC)": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
                     })
+                    remote_submission_started.add("Facebook")
                     platform_url = publish_facebook(
                         variant, meta, disclose_ai,
                         on_video_created=lambda video_id: update_cells(ws, row_num, hmap, {"Facebook Video ID": video_id}),
@@ -745,6 +752,7 @@ def main():
                     "Last Platform Publish At (UTC)": now_utc.strftime("%Y-%m-%d %H:%M UTC"),
                     "Last Error": "",
                 })
+                remote_submission_started.discard("Facebook")
                 notify_telegram(f"📘 <b>Facebook Reels published (Row {row_num})</b>\n{platform_url}")
                 published_any = True
                 if not is_forced:
@@ -755,6 +763,7 @@ def main():
                     "Instagram Status": "SUBMITTING",
                     "Instagram Publish Started At (UTC)": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
                 })
+                remote_submission_started.add("Instagram")
                 platform_url = publish_instagram(
                     video_url, meta,
                     on_container_created=lambda container_id: update_cells(ws, row_num, hmap, {"Instagram Container ID": container_id}),
@@ -767,6 +776,7 @@ def main():
                     "Last Platform Publish At (UTC)": now_utc.strftime("%Y-%m-%d %H:%M UTC"),
                     "Last Error": "",
                 })
+                remote_submission_started.discard("Instagram")
                 notify_telegram(f"📸 <b>Instagram Reels published (Row {row_num})</b>\n{platform_url}")
                 published_any = True
                 if not is_forced:
@@ -883,14 +893,14 @@ def main():
                 latest_row = latest_rows[row_num - 1] if row_num - 1 < len(latest_rows) else r
             except Exception:
                 latest_row = r
-            uncertain_platforms = [
+            uncertain_platforms = sorted(remote_submission_started | {
                 name for name, col in (
                     ("YouTube", "YouTube Status"),
                     ("Facebook", "Facebook Status"),
                     ("Instagram", "Instagram Status"),
                 )
                 if platform_needs_manual_review(get_val(latest_row, hmap, col))
-            ]
+            })
             if uncertain_platforms:
                 detail = (
                     "REMOTE_PUBLISH_OUTCOME_UNCERTAIN; manual verification required for "
