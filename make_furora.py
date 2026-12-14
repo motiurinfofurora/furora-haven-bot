@@ -816,8 +816,10 @@ def extract_story_beat_queries(script_context: str, keywords: str) -> List[str]:
     for sentence in sentences[1:]:
         lower = sentence.lower()
         action = next((label for pattern, label in patterns if re.search(pattern, lower)), "")
+        sentence_animals = extract_story_animal_keywords(sentence, "")
+        sentence_animal = sentence_animals[0] if sentence_animals else animal
         detail = simplify_query_keyword(sentence)
-        query = f"{animal} {action or detail}".strip()
+        query = f"{sentence_animal} {action or detail}".strip()
         if query not in queries:
             queries.append(query[:90])
         if len(queries) >= 5:
@@ -1093,7 +1095,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 7, sc
     targets = extract_story_animal_keywords(script_context, keywords)
     if not targets:
         raise RuntimeError("Visual Quality Gate: queued story must name at least one concrete animal species.")
-    TARGET_STORY_SPECIES = list(dict.fromkeys(_canonical_species(x) for x in targets))[:2]
+    TARGET_STORY_SPECIES = list(dict.fromkeys(_canonical_species(x) for x in targets))[:3]
     if not TARGET_STORY_SPECIES:
         raise RuntimeError("Visual Quality Gate: no supported target species identified.")
     # Build a diversified, species-specific search pool. Avoid "close up" as a
