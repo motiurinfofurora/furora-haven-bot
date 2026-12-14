@@ -861,19 +861,22 @@ def _gemini_visual_score_clip(clip_path: str, story_context: str, work_dir: str,
         _extract_clip_frame_data(clip_path, min(duration * 0.70, duration - 0.1), work_dir, str(clip_index) + "_b")
     ]
     prompt = (
-        "Inspect two sampled frames from one candidate animal video as an independent footage-quality reviewer. "
-        "The original story idea and search phrase are NOT requirements: do not reject a good animal clip merely "
-        "because it shows a different species, a different action, or only one of several animals from the seed idea. "
-        "The final story will be rewritten to fit the footage that survives. Identify only what is visibly supported: "
-        "animal species, visible action or calm behavior, setting, subject consistency, image clarity, natural "
-        "anatomy/behavior, and whether it is genuine live-action rather than CGI/cartoon/toy/illustration. "
-        "Never infer an action that is not visible. Score 85-100 for clear, sharp, usable live-action animal footage "
-        "with a readable action; 70-84 for good-quality, clearly identifiable animal footage including calm/resting "
-        "shots; 60-69 for marginal footage; below 60 reject. Reject unrelated scenery with no animal, unclear or "
-        "unidentifiable subjects, severe blur, unnatural anatomy, CGI/cartoon/toy/illustration, visible text/watermarks, "
-        "or footage unsuitable for a family-friendly channel. Do not score down for not matching the seed story. "
-        "Return ONLY JSON: score integer 0-100, species string, visible_action string, setting string, "
-        "visual_quality string, reason string.\nSEED CONTEXT (inspiration only; NOT a matching requirement):\n" + story_context[:900]
+        "You are a strict visual continuity reviewer for Furora Haven. The approved story below is LOCKED and IMMUTABLE. "
+        "The video must illustrate this story; the story must NEVER be rewritten to fit available footage. "
+        "Inspect the two sampled frames from this candidate clip and compare only visible evidence with the locked story. "
+        "Return story_match=true ONLY if this clip visibly depicts a specific action, interaction, or event that is "
+        "explicitly described in the locked story. Seeing the correct species alone is NOT a match. Generic animal "
+        "footage, unrelated animals, unrelated scenery, or an action not described in the story must be story_match=false. "
+        "Do not infer contact, rescue, emotion, identity, or an action hidden between the sampled frames. "
+        "If the clip cannot be confidently assigned to one story beat, reject it. "
+        "Identify visible species, visible action, setting, visual quality, and live-action authenticity. "
+        "Score 85-100 only for clear live-action footage that directly depicts a locked story beat; 70-84 for a partial "
+        "but clearly relevant beat; below 70 for anything merely species-related or generic. Reject CGI/cartoon/toy/"
+        "illustration, visible text/watermarks, severe blur, unsafe or unsuitable footage. "
+        "Return ONLY JSON with: score integer 0-100, story_match boolean, story_beat integer (0-based sentence/beat "
+        "index from the locked story, or -1 if no match), story_match_reason string, species string, visible_action "
+        "string, setting string, visual_quality string, reason string.\nLOCKED APPROVED STORY (do not rewrite):\n"
+        + story_context[:1400]
     )
     parts = [{"text": prompt}]
     for frame in frames:
@@ -917,8 +920,16 @@ def _gemini_visual_score_clip(clip_path: str, story_context: str, work_dir: str,
     score = int(result.get("score", 0))
     if not 0 <= score <= 100:
         raise ValueError("Gemini Vision returned an invalid visual score.")
+    story_match = result.get("story_match") is True
+    try:
+        story_beat = int(result.get("story_beat", -1))
+    except (TypeError, ValueError):
+        story_beat = -1
     return {
         "score": score,
+        "story_match": story_match,
+        "story_beat": story_beat,
+        "story_match_reason": str(result.get("story_match_reason", ""))[:180],
         "species": str(result.get("species", ""))[:80],
         "visible_action": str(result.get("visible_action", ""))[:160],
         "setting": str(result.get("setting", ""))[:100],
@@ -943,7 +954,7 @@ def rank_story_clips_by_visual_match(clips: List[str], story_context: str, work_
             print("Visual AI review: " + os.path.basename(clip) + " score=" + str(verdict["score"]) +
                   " species=" + verdict["species"] + " action=" + verdict["visible_action"] +
                   " reason=" + verdict["reason"])
-            if verdict["score"] >= minimum_score and verdict["species"].strip() and verdict["visible_action"].strip():
+            if verdict["score"] >= minimum_score and verdict["story_match"] and verdict["story_beat"] >= 0 and verdict["species"].strip() and verdict["visible_action"].strip():
                 VERIFIED_CLIP_METADATA[os.path.abspath(clip)] = verdict
                 scored.append((verdict["score"], clip))
             else:
@@ -1459,6 +1470,13 @@ def order_clips_for_retention(clips: List[str], scene_prompts: str = "") -> List
         return {x for x in re.findall(r"[a-z]{3,}", str(value).lower()) if x not in stop}
     beat_tokens = [tokens(x) for x in beats]
     def beat_index(path):
+        verified_beat = meta(path).get("story_beat", -1)
+        try:
+            verified_beat = int(verified_beat)
+        except (TypeError, ValueError):
+            verified_beat = -1
+        if verified_beat >= 0:
+            return verified_beat
         action = tokens(meta(path).get("visible_action", ""))
         if not beat_tokens or not action: return len(beat_tokens)
         scores = [len(action & target) / max(1, len(action | target)) for target in beat_tokens]
