@@ -38,6 +38,7 @@ GITHUB_REPO = os.environ.get("GITHUB_REPOSITORY", "motiurinfofurora/furora-haven
 BUFFER_API_KEY = os.environ.get("BUFFER_API_KEY")
 BUFFER_TIKTOK_CHANNEL_ID = os.environ.get("BUFFER_TIKTOK_CHANNEL_ID", "6b1d74555ead0a865dab79e9")
 BUFFER_API_URL = "https://api.buffer.com"
+META_GRAPH_API_VERSION = os.environ.get("META_GRAPH_API_VERSION", "v27.0").strip() or "v27.0"
 BUFFER_TIKTOK_DAILY_LIMIT = 3
 FORCE_ROW = os.environ.get("FORCE_ROW", "").strip()
 
@@ -84,6 +85,12 @@ def ensure_metadata_columns(ws):
         "Facebook Submitted At (Asia/Dhaka)",
         "Instagram Submitted At (Asia/Dhaka)",
         "TikTok Submitted At (Asia/Dhaka)",
+        "YouTube Video ID",
+        "Facebook Video ID",
+        "Instagram Container ID",
+        "YouTube Publish Started At (UTC)",
+        "Facebook Publish Started At (UTC)",
+        "Instagram Publish Started At (UTC)",
     )
     missing = [name for name in required if name not in headers]
 
@@ -264,7 +271,12 @@ def create_unique_platform_variant(master_mp4: str, platform_tag: str, out_mp4: 
     )
 
 
-def publish_youtube(video_path: str, meta: dict, disclose_ai: bool) -> str:
+def platform_needs_manual_review(status: str) -> bool:
+    """True when a remote publish may have been accepted and must never be blindly retried."""
+    return (status or "").strip().upper() in {"SUBMITTING", "REVIEW", "UNKNOWN", "ERROR", "NEEDS_REVIEW"}
+
+
+def publish_youtube(video_path: str, meta: dict, disclose_ai: bool, on_video_created=None) -> str:
     if not YOUTUBE_OAUTH_TOKEN:
         raise ValueError("YOUTUBE_OAUTH_TOKEN missing.")
     creds = UserCredentials.from_authorized_user_info(json.loads(YOUTUBE_OAUTH_TOKEN))
@@ -290,38 +302,79 @@ def publish_youtube(video_path: str, meta: dict, disclose_ai: bool) -> str:
     resp = None
     while resp is None:
         _, resp = req.next_chunk()
-    return f"https://youtube.com/shorts/{resp['id']}"
+    video_id = str(resp.get("id", "")).strip()
+    if not video_id:
+        raise RuntimeError("YouTube upload returned no video ID; publishing state requires manual review.")
+    if on_video_created:
+        on_video_created(video_id)
+    return f"https://youtube.com/shorts/{video_id}"
 
 
-def publish_facebook(video_path: str, meta: dict) -> str:
+def publish_facebook(video_path: str, meta: dict, disclose_ai: bool = False, on_video_created=None) -> str:
     if not FB_PAGE_ID or not FB_PAGE_ACCESS_TOKEN:
         raise ValueError("FB_PAGE_ID or FB_PAGE_ACCESS_TOKEN missing.")
-    base = f"https://graph.facebook.com/v21.0/{FB_PAGE_ID}/video_reels"
-    init_response = requests.post(base, data={"upload_phase": "start", "access_token": FB_PAGE_ACCESS_TOKEN}, timeout=30)
+    base = f"https://graph.facebook.com/{META_GRAPH_API_VERSION}/{FB_PAGE_ID}/video_reels"
+    init_response = requests.post(
+        base,
+        data={
+            "upload_phase": "start",
+            "is_ai_generated": str(bool(disclose_ai)).lower(),
+            "access_token": FB_PAGE_ACCESS_TOKEN,
+        },
+        timeout=30,
+    )
     init_response.raise_for_status()
     init = init_response.json()
-    vid_id = init.get("video_id")
-    if not vid_id or not init.get("upload_url"):
-        raise RuntimeError(f"FB reel init error: {init}")
+    if init.get("error"):
+        raise RuntimeError(f"Facebook Reel initialization failed: {init.get('error')}")
+    vid_id = str(init.get("video_id", "")).strip()
+    upload_url = init.get("upload_url")
+    if not vid_id or not upload_url:
+        raise RuntimeError("Facebook Reel initialization returned no video_id/upload_url.")
+    # Persist the remote ID immediately: if a later request times out, never create
+    # another Reel automatically for the same queue row.
+    if on_video_created:
+        on_video_created(vid_id)
     with open(video_path, "rb") as f:
-        requests.post(
-            init["upload_url"],
-            headers={"Authorization": f"OAuth {FB_PAGE_ACCESS_TOKEN}", "offset": "0", "file_size": str(os.path.getsize(video_path))},
-            data=f, timeout=180
-        ).raise_for_status()
-    requests.post(
+        upload_response = requests.post(
+            upload_url,
+            headers={
+                "Authorization": f"OAuth {FB_PAGE_ACCESS_TOKEN}",
+                "offset": "0",
+                "file_size": str(os.path.getsize(video_path)),
+                "Content-Type": "application/octet-stream",
+            },
+            data=f,
+            timeout=180,
+        )
+    upload_response.raise_for_status()
+    upload_data = upload_response.json()
+    if upload_data.get("error") or upload_data.get("success") is False:
+        raise RuntimeError(f"Facebook Reel binary upload failed: {upload_data.get('error') or upload_data}")
+    finish_response = requests.post(
         base,
-        data={"upload_phase": "finish", "video_id": vid_id, "video_state": "PUBLISHED", "description": meta["fb_caption"], "access_token": FB_PAGE_ACCESS_TOKEN},
-        timeout=60
-    ).raise_for_status()
+        data={
+            "upload_phase": "finish",
+            "video_id": vid_id,
+            "video_state": "PUBLISHED",
+            "description": meta["fb_caption"],
+            "is_ai_generated": str(bool(disclose_ai)).lower(),
+            "access_token": FB_PAGE_ACCESS_TOKEN,
+        },
+        timeout=60,
+    )
+    finish_response.raise_for_status()
+    finish_data = finish_response.json()
+    if finish_data.get("error") or finish_data.get("success") is False:
+        raise RuntimeError(f"Facebook Reel publish failed: {finish_data.get('error') or finish_data}")
     return f"https://www.facebook.com/reel/{vid_id}"
 
 
-def publish_instagram(public_video_url: str, meta: dict) -> str:
+def publish_instagram(public_video_url: str, meta: dict, on_container_created=None) -> str:
     if not IG_USER_ID or not IG_ACCESS_TOKEN:
         raise ValueError("IG_USER_ID or IG_ACCESS_TOKEN missing; Instagram is configured as a required platform.")
     create_res = requests.post(
-        f"https://graph.facebook.com/v21.0/{IG_USER_ID}/media",
+        f"https://graph.facebook.com/{META_GRAPH_API_VERSION}/{IG_USER_ID}/media",
         data={
             "media_type": "REELS",
             "video_url": public_video_url,
@@ -335,14 +388,16 @@ def publish_instagram(public_video_url: str, meta: dict) -> str:
     create_data = create_res.json()
     if create_data.get("error"):
         raise RuntimeError(f"IG container creation error: {create_data}")
-    creation_id = create_data.get("id")
+    creation_id = str(create_data.get("id", "")).strip()
     if not creation_id:
-        raise RuntimeError(f"IG container error: {create_res}")
+        raise RuntimeError("Instagram container creation returned no container ID.")
+    if on_container_created:
+        on_container_created(creation_id)
 
     for _ in range(15):
         time.sleep(5)
         st = requests.get(
-            f"https://graph.facebook.com/v21.0/{creation_id}",
+            f"https://graph.facebook.com/{META_GRAPH_API_VERSION}/{creation_id}",
             params={"fields": "status_code", "access_token": IG_ACCESS_TOKEN},
             timeout=20
         )
@@ -359,7 +414,7 @@ def publish_instagram(public_video_url: str, meta: dict) -> str:
         raise TimeoutError("Instagram Reel processing did not reach FINISHED within the polling window.")
 
     pub = requests.post(
-        f"https://graph.facebook.com/v21.0/{IG_USER_ID}/media_publish",
+        f"https://graph.facebook.com/{META_GRAPH_API_VERSION}/{IG_USER_ID}/media_publish",
         data={"creation_id": creation_id, "access_token": IG_ACCESS_TOKEN},
         timeout=45
     )
@@ -574,6 +629,18 @@ def main():
             )
             continue
 
+        preflight_states = [
+            ("YouTube", get_val(r, hmap, "YouTube Status")),
+            ("Facebook", get_val(r, hmap, "Facebook Status")),
+            ("Instagram", get_val(r, hmap, "Instagram Status")),
+        ]
+        review_platforms = [name for name, value in preflight_states if platform_needs_manual_review(value)]
+        if review_platforms:
+            detail = "Manual review required before retry: " + ", ".join(review_platforms)
+            update_cells(ws, row_num, hmap, {"Status": "NEEDS_REVIEW", "Last Error": detail})
+            print(f"Row {row_num}: {detail}; no automatic re-upload will be attempted.")
+            continue
+
         video_url = get_val(r, hmap, "Video URL")
         if not video_url.startswith("https://"):
             update_cells(ws, row_num, hmap, {"Last Error": "Video URL is missing or is not HTTPS."})
@@ -588,6 +655,7 @@ def main():
         disclose_ai = should_disclose_ai(disclosure_flag, topic_text, mood_text)
 
         master_file = f"master_fh_{row_num}.mp4"
+        remote_submission_started = set()
 
         try:
             # Reuse metadata only when both its schema version and source fingerprint match.
@@ -634,7 +702,15 @@ def main():
                 variant = f"yt_var_{row_num}.mp4"
                 try:
                     create_unique_platform_variant(master_file, "yt", variant)
-                    platform_url = publish_youtube(variant, meta, disclose_ai)
+                    update_cells(ws, row_num, hmap, {
+                        "YouTube Status": "SUBMITTING",
+                        "YouTube Publish Started At (UTC)": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+                    })
+                    remote_submission_started.add("YouTube")
+                    platform_url = publish_youtube(
+                        variant, meta, disclose_ai,
+                        on_video_created=lambda video_id: update_cells(ws, row_num, hmap, {"YouTube Video ID": video_id}),
+                    )
                 finally:
                     if os.path.exists(variant):
                         os.remove(variant)
@@ -646,6 +722,7 @@ def main():
                     "Last Platform Publish At (UTC)": now_utc.strftime("%Y-%m-%d %H:%M UTC"),
                     "Last Error": "",
                 })
+                remote_submission_started.discard("YouTube")
                 notify_telegram(f"▶️ <b>YouTube published (Row {row_num})</b>\n{platform_url}")
                 published_any = True
                 if not is_forced:
@@ -655,7 +732,15 @@ def main():
                 variant = f"fb_var_{row_num}.mp4"
                 try:
                     create_unique_platform_variant(master_file, "fb", variant)
-                    platform_url = publish_facebook(variant, meta)
+                    update_cells(ws, row_num, hmap, {
+                        "Facebook Status": "SUBMITTING",
+                        "Facebook Publish Started At (UTC)": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+                    })
+                    remote_submission_started.add("Facebook")
+                    platform_url = publish_facebook(
+                        variant, meta, disclose_ai,
+                        on_video_created=lambda video_id: update_cells(ws, row_num, hmap, {"Facebook Video ID": video_id}),
+                    )
                 finally:
                     if os.path.exists(variant):
                         os.remove(variant)
@@ -667,13 +752,22 @@ def main():
                     "Last Platform Publish At (UTC)": now_utc.strftime("%Y-%m-%d %H:%M UTC"),
                     "Last Error": "",
                 })
+                remote_submission_started.discard("Facebook")
                 notify_telegram(f"📘 <b>Facebook Reels published (Row {row_num})</b>\n{platform_url}")
                 published_any = True
                 if not is_forced:
                     return
 
             if ig_st != "PUBLISHED":
-                platform_url = publish_instagram(video_url, meta)
+                update_cells(ws, row_num, hmap, {
+                    "Instagram Status": "SUBMITTING",
+                    "Instagram Publish Started At (UTC)": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+                })
+                remote_submission_started.add("Instagram")
+                platform_url = publish_instagram(
+                    video_url, meta,
+                    on_container_created=lambda container_id: update_cells(ws, row_num, hmap, {"Instagram Container ID": container_id}),
+                )
                 update_cells(ws, row_num, hmap, {
                     "Instagram Status": "PUBLISHED", "Instagram URL": platform_url,
                     "Instagram Submitted At (Asia/Dhaka)": dhaka_timestamp(),
@@ -682,6 +776,7 @@ def main():
                     "Last Platform Publish At (UTC)": now_utc.strftime("%Y-%m-%d %H:%M UTC"),
                     "Last Error": "",
                 })
+                remote_submission_started.discard("Instagram")
                 notify_telegram(f"📸 <b>Instagram Reels published (Row {row_num})</b>\n{platform_url}")
                 published_any = True
                 if not is_forced:
@@ -792,17 +887,45 @@ def main():
             return
 
         except Exception as exc:
-            retry_slot = (datetime.now(timezone.utc) + timedelta(minutes=15)).strftime("%Y-%m-%d %H:%M UTC")
-            update_cells(ws, row_num, hmap, {
-                "Status": "FORCE_PUBLISH" if is_forced else "SCHEDULED",
-                "Target Publish Slot (UTC)": retry_slot,
-                "Last Error": f"{type(exc).__name__}: {str(exc)[:850]}",
+            error_text = f"{type(exc).__name__}: {str(exc)[:850]}"
+            try:
+                latest_rows = ws.get_all_values()
+                latest_row = latest_rows[row_num - 1] if row_num - 1 < len(latest_rows) else r
+            except Exception:
+                latest_row = r
+            uncertain_platforms = sorted(remote_submission_started | {
+                name for name, col in (
+                    ("YouTube", "YouTube Status"),
+                    ("Facebook", "Facebook Status"),
+                    ("Instagram", "Instagram Status"),
+                )
+                if platform_needs_manual_review(get_val(latest_row, hmap, col))
             })
-            notify_telegram(
-                f"⚠️ <b>Publishing attempt needs retry (Row {row_num})</b>\n"
-                f"{type(exc).__name__}: {str(exc)[:600]}\n"
-                "Already-published platform statuses were preserved; the failed step will be retried."
-            )
+            if uncertain_platforms:
+                detail = (
+                    "REMOTE_PUBLISH_OUTCOME_UNCERTAIN; manual verification required for "
+                    + ", ".join(uncertain_platforms)
+                    + ". Automatic retry blocked to prevent duplicate publishing. "
+                    + error_text
+                )
+                update_cells(ws, row_num, hmap, {"Status": "NEEDS_REVIEW", "Last Error": detail[:900]})
+                notify_telegram(
+                    f"🛑 <b>Furora Haven needs manual publish review (Row {row_num})</b>\n"
+                    f"{html.escape(', '.join(uncertain_platforms))}\n"
+                    "A platform request may already have been accepted. No automatic retry was scheduled; check the saved platform ID/status before resetting the row."
+                )
+            else:
+                retry_slot = (datetime.now(timezone.utc) + timedelta(minutes=15)).strftime("%Y-%m-%d %H:%M UTC")
+                update_cells(ws, row_num, hmap, {
+                    "Status": "FORCE_PUBLISH" if is_forced else "SCHEDULED",
+                    "Target Publish Slot (UTC)": retry_slot,
+                    "Last Error": error_text,
+                })
+                notify_telegram(
+                    f"⚠️ <b>Publishing attempt needs retry (Row {row_num})</b>\n"
+                    f"{html.escape(error_text[:600])}\n"
+                    "No remote platform submission was left in an uncertain state; already-published statuses were preserved."
+                )
             # Isolate row failures: the next scheduled run retries this row,
             # while later eligible rows can still publish in this run.
             continue
