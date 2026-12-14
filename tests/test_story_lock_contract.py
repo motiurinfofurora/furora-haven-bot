@@ -45,6 +45,40 @@ class StoryLockContractTests(unittest.TestCase):
         script = "A tiny fox taps the glass, then the puppy runs closer."
         self.assertLess(len(namespace["recover_story_quality_structure"](script)), 3)
 
+    def test_species_discovery_supports_a_wide_range_and_three_animals(self):
+        nodes = [
+            item for item in self.tree.body
+            if isinstance(item, ast.FunctionDef)
+            and item.name == "extract_story_animal_keywords"
+        ]
+        namespace = {"re": re, "List": List}
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PYTHON_SOURCE), "exec"), namespace)
+        found = namespace["extract_story_animal_keywords"](
+            "A tiny otter nudges a turtle, while a fox watches nearby.",
+            "Three unlikely animal friends"
+        )
+        self.assertEqual(found, ["otter", "turtle", "fox"])
+
+    def test_story_visual_search_uses_the_animal_named_in_each_beat(self):
+        nodes = [
+            item for item in self.tree.body
+            if isinstance(item, ast.FunctionDef)
+            and item.name in {"extract_story_animal_keywords", "simplify_query_keyword", "extract_story_beat_queries"}
+        ]
+        namespace = {"re": re, "List": List, "STRICT_BANNED_WORDS": set(), "SOFT_SANITIZE_MAP": {}}
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PYTHON_SOURCE), "exec"), namespace)
+        queries = namespace["extract_story_beat_queries"](
+            "An otter splashes into the pond. The turtle carries a leaf. The fox runs beside them.",
+            "otter, turtle, fox"
+        )
+        self.assertTrue(any(q.startswith("turtle ") for q in queries))
+        self.assertTrue(any(q.startswith("fox ") for q in queries))
+
+    def test_multi_species_edit_is_sorted_by_story_beats_not_species_alternation(self):
+        self.assertIn("do not alternate species mechanically", self.python_text)
+        self.assertIn("chosen.sort(key=lambda p: (beat_index(p), -action_score(p)))", self.python_text)
+        self.assertIn("needed=6", self.python_text)
+
     def test_main_does_not_regenerate_story_from_footage(self):
         main = next(node for node in self.tree.body if isinstance(node, ast.FunctionDef) and node.name == "main")
         called = {node.func.id for node in ast.walk(main) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
