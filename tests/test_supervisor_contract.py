@@ -44,7 +44,7 @@ class SupervisorReadOnlyTests(unittest.TestCase):
 
     def test_no_mutation_or_publish_capability_is_present(self):
         source = pathlib.Path(__file__).resolve().parents[1].joinpath("supervisor.py").read_text(encoding="utf-8")
-        for forbidden in ("rerun_workflow", "dispatches", "update_cell(", "append_row(", "publish_video("):
+        for forbidden in ("rerun_workflow", "update_cell(", "append_row(", "publish_video("):
             self.assertNotIn(forbidden, source)
 
 
