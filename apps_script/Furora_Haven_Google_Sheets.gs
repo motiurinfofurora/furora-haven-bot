@@ -1153,7 +1153,7 @@ function enqueueFuroraStory_(topicOrIdea, isAutoIdea) {
 }
 
 // Core function: caller must already hold the ScriptLock, or use enqueueFuroraStory_ wrapper.
-function enqueueFuroraStoryCore_(topicOrIdea, isAutoIdea) {
+function enqueueFuroraStoryCore_(topicOrIdea, isAutoIdea, replaceRowNum) {
     const sheet = getQueueSheet_();
     const map = getQueueHeaderMap_(sheet);
     const history = getExistingTopicsAndTitles_(sheet, map);
@@ -1185,7 +1185,7 @@ function enqueueFuroraStoryCore_(topicOrIdea, isAutoIdea) {
     const storyKeywords = (story.keywords || []).join(", ");
     const storyStyle = String(story.creative_style || "");
     const storyLock = furoraStoryLockHash_([storyId, storyTopic, storyTitle, storyVoiceover, storyScenes, storyKeywords, storyStyle]);
-    const rowNum = appendStoryRow_(sheet, {
+    const record = {
       "Story ID": storyId,
       "Date Added": new Date(),
       "Story Topic": storyTopic,
@@ -1208,9 +1208,23 @@ function enqueueFuroraStoryCore_(topicOrIdea, isAutoIdea) {
       "Copyright Check": compliance.copyright,
       "Metadata Check": compliance.metadata,
       "Platform Preflight": compliance.platformPreflight,
-      "Compliance Issues": compliance.issues,
-      "Last Compliance Check (UTC)": compliance.checkedAt
-    });
+      "Compliance Issues": compliance.issues
+    };
+    let rowNum;
+    if (replaceRowNum !== undefined && replaceRowNum !== null && replaceRowNum !== "") {
+      rowNum = Number(replaceRowNum);
+      const statusCol = map["Status"];
+      if (!Number.isInteger(rowNum) || rowNum < 2 || rowNum > sheet.getLastRow() || !statusCol ||
+          String(sheet.getRange(rowNum, statusCol).getValue()).trim().toUpperCase() !== "ERROR") {
+        throw new Error("Retry overwrite blocked: target Queue row is invalid or no longer ERROR.");
+      }
+      // Replace the failed Queue record in place. The old story remains in Story History.
+      const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(h => String(h).trim());
+      const values = headers.map(header => Object.prototype.hasOwnProperty.call(record, header) ? record[header] : "");
+      sheet.getRange(rowNum, 1, 1, headers.length).setValues([values]);
+    } else {
+      rowNum = appendStoryRow_(sheet, record);
+    }
 
     saveFuroraStoryHistory_(rowNum, story, finalAudit);
 
@@ -1806,11 +1820,10 @@ function handleFuroraCallback_(cb) {
         return;
       }
 
-      // The failed Story Lock stays immutable. Retry creates a fresh
-      // originality-checked story in a new row instead of repeating the same
-      // unsearchable premise and wasting another Pixabay/Gemini run.
+      // Generate and originality-check a fresh story first, then replace this
+      // ERROR row in place. The old story remains preserved in Story History.
       try {
-        const result = enqueueFuroraStoryCore_("", true); // ScriptLock is already held here.
+        const result = enqueueFuroraStoryCore_("", true, rowNum); // Reuse the failed row while holding ScriptLock.
         if (!result || result.busy || !result.rowNum) {
           throw new Error("নতুন story Queue-তে তৈরি করা যায়নি।");
         }
@@ -1819,7 +1832,7 @@ function handleFuroraCallback_(cb) {
           ? "ভিডিও জেনারেশন শুরু হয়েছে 🚀"
           : "নতুন গল্প Queue-তে তৈরি হয়েছে, তবে workflow dispatch নিশ্চিত হয়নি।";
         editFuroraMarkup_(chatId, msg.message_id, { inline_keyboard: [[{
-          text: "✅ New Story Row " + result.rowNum + " Created",
+          text: "✅ Row " + result.rowNum + " Updated",
           callback_data: "NOOP"
         }]] });
         sendFuroraMsg_(chatId,
@@ -1831,7 +1844,7 @@ function handleFuroraCallback_(cb) {
           "নতুন ভিডিও প্রস্তুত হলে Telegram preview আসবে।");
       } catch (retryErr) {
         sendFuroraErrorAlert_("Telegram new-story retry", retryErr, "Failed row " + rowNum);
-        sendFuroraMsg_(chatId, "❌ নতুন গল্প তৈরি/dispatch করা যায়নি। পুরোনো ERROR row অপরিবর্তিত আছে। Details: <code>" +
+        sendFuroraMsg_(chatId, "❌ নতুন গল্প তৈরি/dispatch করা যায়নি। Queue row-এর আগের ডেটা অপরিবর্তিত আছে। Details: <code>" +
           escHtml_(String(retryErr.message || retryErr).substring(0, 500)) + "</code>");
       }
       return;
