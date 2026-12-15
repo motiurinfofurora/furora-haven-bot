@@ -2136,28 +2136,34 @@ def main():
         )
         token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
         chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
-        if retryable_clip_error and token and chat_id:
-            try:
-                message = (
-                    "⚠️ <b>Furora Haven: matching video clips পাওয়া যায়নি</b>\\n\\n"
-                    f"📌 Row: <b>{target_row}</b>\\n"
-                    "আগের ব্যর্থ story lock অপরিবর্তিত থাকবে; Retry চাপলে নতুন, footage-feasible ও originality-checked story তৈরি করে নতুন Shorts বানানো হবে।\\n"
-                    "সর্বোচ্চ ৫টি manual retry অনুমোদিত।"
-                )
-                markup = json.dumps({"inline_keyboard": [[
-                    {"text": "🔁 Retry & Find Better Clips", "callback_data": f"RETRY_{target_row}"},
-                    {"text": "🛑 Stop", "callback_data": f"STOPRETRY_{target_row}"}
-                ]]})
-                response = requests.post(
-                    f"https://api.telegram.org/bot{token}/sendMessage",
-                    data={"chat_id": chat_id, "text": message, "parse_mode": "HTML", "reply_markup": markup},
-                    timeout=20
-                )
-                response.raise_for_status()
-                if not response.json().get("ok"):
-                    raise RuntimeError("Telegram did not accept the retry notification.")
-            except Exception as notify_error:
-                print("Retry notification failed: " + str(notify_error)[:240])
+        if retryable_clip_error:
+            if token and chat_id:
+                try:
+                    message = (
+                        "⚠️ <b>Furora Haven: matching video clips পাওয়া যায়নি</b>\\n\\n"
+                        f"📌 Row: <b>{target_row}</b>\\n"
+                        "আগের ব্যর্থ story lock অপরিবর্তিত থাকবে; Retry চাপলে নতুন, footage-feasible ও originality-checked story তৈরি করে নতুন Shorts বানানো হবে।\\n"
+                        "সর্বোচ্চ ৫টি manual retry অনুমোদিত।"
+                    )
+                    markup = json.dumps({"inline_keyboard": [[
+                        {"text": "🔁 Retry & Find Better Clips", "callback_data": f"RETRY_{target_row}"},
+                        {"text": "🛑 Stop", "callback_data": f"STOPRETRY_{target_row}"}
+                    ]]})
+                    response = requests.post(
+                        f"https://api.telegram.org/bot{token}/sendMessage",
+                        data={"chat_id": chat_id, "text": message, "parse_mode": "HTML", "reply_markup": markup},
+                        timeout=20
+                    )
+                    response.raise_for_status()
+                    if not response.json().get("ok"):
+                        raise RuntimeError("Telegram did not accept the retry notification.")
+                except Exception as notify_error:
+                    print("Retry notification failed: " + str(notify_error)[:240])
+            # A strict visual-gate rejection is an expected safe stop, not a broken
+            # runner. Keep the Queue row ERROR and expose a distinct outcome marker;
+            # the workflow summary must still say no video was generated.
+            print(f"FURORA_VISUAL_RETRY_REQUIRED row={target_row}")
+            return
         raise
 
 
