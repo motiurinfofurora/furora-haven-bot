@@ -110,6 +110,17 @@ class StoryLockContractTests(unittest.TestCase):
             self.python_text.index("per_species = []")
         )
 
+    def test_telegram_retry_creates_new_story_instead_of_reusing_failed_story(self):
+        retry_block = self.apps_text[
+            self.apps_text.index('if (action === "RETRY")'):
+            self.apps_text.index('const isApprove = action === "APPROVE"')
+        ]
+        self.assertIn('enqueueFuroraStoryCore_("", true)', retry_block)
+        self.assertIn("new, footage-feasible", self.python_text)
+        self.assertNotIn('setQueueCells_(sheet, rowNum, {"Status":"SCRIPT_READY"', retry_block)
+        self.assertIn("failed Story Lock stays immutable", retry_block)
+        self.assertIn("result.rowNum", retry_block)
+
     def test_pixabay_search_includes_common_stock_actions_and_maps_foraging(self):
         self.assertIn('"grooming"', self.python_text)
         self.assertIn('"playing park"', self.python_text)
