@@ -120,6 +120,7 @@ class StoryLockContractTests(unittest.TestCase):
         self.assertNotIn('setQueueCells_(sheet, rowNum, {"Status":"SCRIPT_READY"', retry_block)
         self.assertIn("failed Story Lock stays immutable", retry_block)
         self.assertIn("result.rowNum", retry_block)
+        self.assertIn('{ row_number: String(rowNum) }', self.apps_text)
 
     def test_pixabay_search_includes_common_stock_actions_and_maps_foraging(self):
         self.assertIn('"grooming"', self.python_text)
