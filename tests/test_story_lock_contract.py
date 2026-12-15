@@ -119,7 +119,7 @@ class StoryLockContractTests(unittest.TestCase):
         self.assertIn("function enqueueFuroraStoryCore_(topicOrIdea, isAutoIdea, replaceRowNum)", self.apps_text)
         self.assertIn('String(sheet.getRange(rowNum, statusCol).getValue()).trim().toUpperCase() !== "ERROR"', self.apps_text)
         self.assertIn('sheet.getRange(rowNum, 1, 1, retryHeaders.length).setValues([values])', self.apps_text)
-        self.assertIn("old story remains preserved in Story History", self.apps_text)
+        self.assertIn("Keep the old story in the archive/avoid-list", self.apps_text)
         self.assertIn("result.rowNum", retry_block)
         self.assertIn('{ row_number: String(rowNum) }', self.apps_text)
         self.assertNotIn("appendStoryRow_(sheet, record)", retry_block)
