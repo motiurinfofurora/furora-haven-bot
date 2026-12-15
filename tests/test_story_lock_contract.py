@@ -177,6 +177,22 @@ class StoryLockContractTests(unittest.TestCase):
         self.assertIn("stored_lock != lock_hash", self.python_text)
         self.assertIn("refusing to render altered content", self.python_text)
 
+    def test_shot_allocator_prioritizes_hook_and_payoff_without_exceeding_sources(self):
+        nodes = [
+            item for item in self.tree.body
+            if isinstance(item, ast.FunctionDef) and item.name == "allocate_story_shot_durations"
+        ]
+        namespace = {}
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PYTHON_SOURCE), "exec"), namespace)
+        allocate = namespace["allocate_story_shot_durations"]
+        result = allocate([3.0, 3.0, 3.0], [1.5, 1.0, 1.4], 6.0)
+        self.assertAlmostEqual(sum(result), 6.0, places=6)
+        self.assertGreater(result[0], result[1])
+        self.assertGreater(result[2], result[1])
+        self.assertTrue(all(0.8 <= value <= 3.0 for value in result))
+        with self.assertRaises(ValueError):
+            allocate([0.7, 2.0], [1.0, 1.0], 2.0)
+
     def test_video_editor_uses_locked_story_beat_order(self):
         self.assertIn("def order_clips_for_retention(clips: List[str], scene_prompts: str", self.python_text)
         self.assertIn("Story-beat edit order", self.python_text)
