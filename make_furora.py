@@ -927,13 +927,17 @@ def _gemini_visual_score_clip(clip_path: str, story_context: str, work_dir: str,
     payload = None
     for model_name in visual_models:
         try:
+            remaining = (VISUAL_SEARCH_DEADLINE - time.monotonic()) if VISUAL_SEARCH_DEADLINE else 12
+            if remaining <= 2:
+                raise RuntimeError("Visual search time budget exhausted before Gemini review.")
+            request_timeout = max(3, min(12, int(remaining)))
             response = requests.post(
                 "https://generativelanguage.googleapis.com/v1beta/models/" +
                 model_name + ":generateContent",
                 params={"key": api_key},
                 json={"contents": [{"parts": parts}],
                       "generationConfig": {"responseMimeType": "application/json"}},
-                timeout=35
+                timeout=request_timeout
             )
             response.raise_for_status()
             payload = response.json()
@@ -985,6 +989,13 @@ def rank_story_clips_by_visual_match(clips: List[str], story_context: str, work_
     scored = []
     for index, clip in enumerate(clips):
         try:
+            if VISUAL_SEARCH_DEADLINE and time.monotonic() >= VISUAL_SEARCH_DEADLINE:
+                print("Visual search budget exhausted; rejecting unreviewed footage rather than bypassing the visual gate.")
+                try:
+                    os.remove(clip)
+                except OSError:
+                    pass
+                continue
             verdict = _gemini_visual_score_clip(clip, story_context, work_dir, index)
             print("Visual AI review: " + os.path.basename(clip) + " score=" + str(verdict["score"]) +
                   " species=" + verdict["species"] + " action=" + verdict["visible_action"] +
@@ -1009,6 +1020,7 @@ def rank_story_clips_by_visual_match(clips: List[str], story_context: str, work_
 
 
 TARGET_STORY_SPECIES: List[str] = []
+VISUAL_SEARCH_DEADLINE = None
 
 
 def _canonical_species(species_name: str) -> str:
@@ -1069,7 +1081,10 @@ def _frame_dhash(video_path: str, second: float) -> str:
     )
     from io import BytesIO
     with Image.open(BytesIO(proc.stdout)) as im:
-        pixels = list(im.convert("L").getdata())
+        gray = im.convert("L")
+        # Pillow 12+ deprecates getdata(); retain compatibility with older runners.
+        flat = gray.get_flattened_data() if hasattr(gray, "get_flattened_data") else gray.getdata()
+        pixels = list(flat)
     bits = 0
     for y in range(8):
         for x in range(8):
@@ -1137,7 +1152,9 @@ def save_video_fingerprints(ws, story_id: str, clips: List[str], rendered_video:
 
 def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, script_context: str = "") -> List[str]:
     """Search bounded, story-specific queries and fail closed on species mismatch."""
-    global TARGET_STORY_SPECIES
+    global TARGET_STORY_SPECIES, VISUAL_SEARCH_DEADLINE
+    # Reserve time for narration, rendering, fingerprints, and upload within the 20-minute job.
+    VISUAL_SEARCH_DEADLINE = time.monotonic() + (12 * 60)
     api_key = os.environ.get("PIXABAY_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("PIXABAY_API_KEY missing; refusing generic footage.")
@@ -1222,28 +1239,37 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
             queries.append(q)
     queries = list(dict.fromkeys(q[:90] for q in queries if q.strip()))[:48]
     accepted, seen_ids = [], set()
-    candidate_count, max_candidates, batch_size = 0, 80, 8
+    candidate_count, max_candidates, batch_size = 0, 24, 6
     excluded_terms = tuple(STRICT_BANNED_WORDS) + tuple(VISUAL_EXCLUDE_TERMS)
     durations = ["5.5", "5.8", "5.6", "5.7", "5.5", "5.8"]
     fingerprint_sheet = ensure_visual_fingerprint_sheet(get_google_sheet().spreadsheet)
     historical_fingerprints = load_visual_fingerprints(fingerprint_sheet)
     run_fingerprints = []
     for round_no in range(8):
+        if time.monotonic() >= VISUAL_SEARCH_DEADLINE:
+            print("Visual search time budget reached; stopping candidate discovery.")
+            break
         batch, round_queries = [], queries[round_no * 6:(round_no + 1) * 6]
         print("Pixabay story-specific round " + str(round_no + 1) + ": " + str(len(round_queries)) + " queries; targets=" + ", ".join(TARGET_STORY_SPECIES))
         for query in round_queries:
+            if time.monotonic() >= VISUAL_SEARCH_DEADLINE:
+                print("Visual search time budget reached while querying Pixabay.")
+                break
             if len(batch) >= batch_size or candidate_count + len(batch) >= max_candidates:
                 break
             try:
                 url = ("https://pixabay.com/api/videos/?key=" + api_key +
                        "&q=" + requests.utils.quote(query) +
                        "&category=animals&order=popular&per_page=30&safesearch=true")
-                response = requests.get(url, timeout=18)
+                response = requests.get(url, timeout=10)
                 response.raise_for_status()
                 hits = response.json().get("hits", [])
                 hits.sort(key=lambda hit: max((v.get("width", 0) * v.get("height", 0)
                     for v in hit.get("videos", {}).values() if isinstance(v, dict)), default=0), reverse=True)
                 for hit in hits:
+                    if time.monotonic() >= VISUAL_SEARCH_DEADLINE:
+                        print("Visual search time budget reached while processing Pixabay results.")
+                        break
                     if len(batch) >= batch_size or candidate_count + len(batch) >= max_candidates: break
                     vid = hit.get("id")
                     if vid is None or str(vid) in seen_ids: continue
@@ -1257,7 +1283,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
                     raw = os.path.join(work_dir, "raw_clip_" + str(candidate_index) + ".mp4")
                     out = os.path.join(work_dir, "clip_" + str(candidate_index) + ".mp4")
                     try:
-                        with requests.get(info["url"], timeout=40, stream=True) as media:
+                        with requests.get(info["url"], timeout=(8, 18), stream=True) as media:
                             media.raise_for_status()
                             total_bytes = 0
                             with open(raw, "wb") as handle:
@@ -1275,6 +1301,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
                             check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                         if not os.path.exists(out) or os.path.getsize(out) < 20 * 1024:
                             raise RuntimeError("processed clip failed output check")
+                        print("Fingerprinting candidate " + str(vid) + " before visual review.")
                         fingerprint = fingerprint_video_clip(out)
                         if is_duplicate_fingerprint(fingerprint, historical_fingerprints + run_fingerprints):
                             raise RuntimeError("near-duplicate scene already exists in Furora visual archive")
@@ -1295,6 +1322,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
                 print("Pixabay query skipped: " + query + " | " + str(exc)[:150])
         candidate_count += len(batch)
         if batch:
+            print("Submitting " + str(len(batch)) + " candidate clips to strict Gemini Vision review.")
             reviewed = rank_story_clips_by_visual_match(
                 batch, script_context[:900], work_dir, minimum_score=70
             )
@@ -1949,7 +1977,8 @@ def main():
                 break
 
     if not target_row:
-        print("No SCRIPT_READY row found.")
+        print("FURORA_NO_WORK_PENDING")
+        print("No SCRIPT_READY row found; no video was generated.")
         return
 
     def cell_val(name: str, default: str = "") -> str:
@@ -2032,6 +2061,7 @@ def main():
             set_val("Video Status", "COMPLETED")
             set_val("Status", "PENDING_APPROVAL")
             set_val("Last Error", "")
+            print(f"FURORA_VIDEO_GENERATED row={target_row} release_id={rel_id}")
             print(f"Row {target_row} generated successfully.")
     except Exception as e:
         set_val("Status", "ERROR")
