@@ -139,7 +139,7 @@ class StoryLockContractTests(unittest.TestCase):
             "A golden retriever spots a ripe tomato. The dog picks tomatoes in the garden.",
             "golden retriever, tomato"
         )
-        self.assertTrue(any("foraging" in query for query in queries))\n        plural_queries = namespace["extract_story_beat_queries"](\n            "A golden retriever spots a ripe tomato. The dog picks tomatoes in the garden.",\n            "golden retriever, tomato"\n        )\n        self.assertTrue(any("foraging" in query for query in plural_queries))
+        self.assertTrue(any("foraging" in query for query in queries))
 
     def test_retry_uses_failed_story_as_seed_but_keeps_it_in_originality_archive(self):
         retry_block = self.apps_text[
