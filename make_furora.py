@@ -916,8 +916,8 @@ def _gemini_visual_score_clip(clip_path: str, story_context: str, work_dir: str,
     parts = [{"text": prompt}]
     for frame in frames:
         parts.append({"inline_data": frame})
-    # Low-resource, sequential model fallback: one request at a time, no parallel fan-out.
-    # Keep this order aligned with FURORA_CONFIG in the Apps Script.
+    # Low-resource, sequential model fallback. Pace requests to stay below common
+    # free-tier RPM limits; never fan out parallel calls for one clip.
     visual_models = (
         "gemini-3.5-flash-lite",  # primary
         "gemini-3.8-flash",       # fallback 1
@@ -925,33 +925,64 @@ def _gemini_visual_score_clip(clip_path: str, story_context: str, work_dir: str,
     )
     model_errors = []
     payload = None
+    global _GEMINI_VISION_LAST_REQUEST_AT
     for model_name in visual_models:
-        try:
-            remaining = (VISUAL_SEARCH_DEADLINE - time.monotonic()) if VISUAL_SEARCH_DEADLINE else 12
-            if remaining <= 2:
-                raise RuntimeError("Visual search time budget exhausted before Gemini review.")
-            request_timeout = max(3, min(12, int(remaining)))
-            response = requests.post(
-                "https://generativelanguage.googleapis.com/v1beta/models/" +
-                model_name + ":generateContent",
-                params={"key": api_key},
-                json={"contents": [{"parts": parts}],
-                      "generationConfig": {"responseMimeType": "application/json"}},
-                timeout=request_timeout
-            )
-            response.raise_for_status()
-            payload = response.json()
+        for attempt in range(2):
+            try:
+                remaining = (VISUAL_SEARCH_DEADLINE - time.monotonic()) if VISUAL_SEARCH_DEADLINE else 30
+                if remaining <= 3:
+                    raise RuntimeError("Visual search time budget exhausted before Gemini review.")
+                # A six-second minimum gap caps this worker at roughly 10 requests/minute.
+                gap = 6.0 - (time.monotonic() - _GEMINI_VISION_LAST_REQUEST_AT)
+                if gap > 0:
+                    if remaining <= gap + 3:
+                        raise RuntimeError("Visual search time budget exhausted while pacing Gemini requests.")
+                    time.sleep(gap)
+                remaining = (VISUAL_SEARCH_DEADLINE - time.monotonic()) if VISUAL_SEARCH_DEADLINE else 30
+                if remaining <= 3:
+                    raise RuntimeError("Visual search time budget exhausted before Gemini request.")
+                request_timeout = max(3, min(12, int(remaining)))
+                _GEMINI_VISION_LAST_REQUEST_AT = time.monotonic()
+                response = requests.post(
+                    "https://generativelanguage.googleapis.com/v1beta/models/" +
+                    model_name + ":generateContent",
+                    params={"key": api_key},
+                    json={"contents": [{"parts": parts}],
+                          "generationConfig": {"responseMimeType": "application/json"}},
+                    timeout=request_timeout
+                )
+                response.raise_for_status()
+                payload = response.json()
+                if not isinstance(payload, dict) or not payload.get("candidates"):
+                    raise ValueError("Gemini returned no candidates.")
+                break
+            except (requests.Timeout, requests.ConnectionError) as exc:
+                model_errors.append(model_name + ": " + str(exc)[:160])
+                break
+            except requests.HTTPError as exc:
+                response = exc.response
+                status = response.status_code if response is not None else 0
+                model_errors.append(model_name + " HTTP " + str(status) + ": " + str(exc)[:160])
+                # Retry a rate-limited model once only when the server supplies a short
+                # Retry-After value and the bounded visual-search budget can accommodate it.
+                if status == 429 and attempt == 0 and response is not None:
+                    try:
+                        retry_after = float(response.headers.get("Retry-After", ""))
+                    except (TypeError, ValueError):
+                        retry_after = 0
+                    remaining = (VISUAL_SEARCH_DEADLINE - time.monotonic()) if VISUAL_SEARCH_DEADLINE else 30
+                    if 0 < retry_after <= 6 and remaining > retry_after + 4:
+                        time.sleep(retry_after)
+                        continue
+                # Try the next configured model for quota or transient server errors.
+                if status not in (400, 401, 403, 404, 408, 429, 500, 502, 503, 504):
+                    raise
+                break
+            except (ValueError, KeyError, IndexError, TypeError) as exc:
+                model_errors.append(model_name + " invalid response: " + str(exc)[:160])
+                break
+        if payload is not None:
             break
-        except (requests.Timeout, requests.ConnectionError) as exc:
-            model_errors.append(model_name + ": " + str(exc)[:160])
-        except requests.HTTPError as exc:
-            status = exc.response.status_code if exc.response is not None else 0
-            model_errors.append(model_name + " HTTP " + str(status) + ": " + str(exc)[:160])
-            # Try the next configured model for unavailable, quota, or transient server errors.
-            if status not in (400, 401, 403, 404, 408, 429, 500, 502, 503, 504):
-                raise
-        except (ValueError, KeyError, IndexError, TypeError) as exc:
-            model_errors.append(model_name + " invalid response: " + str(exc)[:160])
     if payload is None:
         raise RuntimeError("All configured Gemini Vision models failed sequentially: " +
                            " | ".join(model_errors)[:900])
@@ -975,6 +1006,9 @@ def _gemini_visual_score_clip(clip_path: str, story_context: str, work_dir: str,
         "visual_quality": str(result.get("visual_quality", ""))[:120],
         "reason": str(result.get("reason", ""))[:180]
     }
+
+
+_GEMINI_VISION_LAST_REQUEST_AT = 0.0
 
 
 VERIFIED_CLIP_METADATA: Dict[str, Dict] = {}
@@ -2102,28 +2136,34 @@ def main():
         )
         token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
         chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
-        if retryable_clip_error and token and chat_id:
-            try:
-                message = (
-                    "⚠️ <b>Furora Haven: matching video clips পাওয়া যায়নি</b>\\n\\n"
-                    f"📌 Row: <b>{target_row}</b>\\n"
-                    "আগের ব্যর্থ story lock অপরিবর্তিত থাকবে; Retry চাপলে নতুন, footage-feasible ও originality-checked story তৈরি করে নতুন Shorts বানানো হবে।\\n"
-                    "সর্বোচ্চ ৫টি manual retry অনুমোদিত।"
-                )
-                markup = json.dumps({"inline_keyboard": [[
-                    {"text": "🔁 Retry & Find Better Clips", "callback_data": f"RETRY_{target_row}"},
-                    {"text": "🛑 Stop", "callback_data": f"STOPRETRY_{target_row}"}
-                ]]})
-                response = requests.post(
-                    f"https://api.telegram.org/bot{token}/sendMessage",
-                    data={"chat_id": chat_id, "text": message, "parse_mode": "HTML", "reply_markup": markup},
-                    timeout=20
-                )
-                response.raise_for_status()
-                if not response.json().get("ok"):
-                    raise RuntimeError("Telegram did not accept the retry notification.")
-            except Exception as notify_error:
-                print("Retry notification failed: " + str(notify_error)[:240])
+        if retryable_clip_error:
+            if token and chat_id:
+                try:
+                    message = (
+                        "⚠️ <b>Furora Haven: matching video clips পাওয়া যায়নি</b>\\n\\n"
+                        f"📌 Row: <b>{target_row}</b>\\n"
+                        "আগের ব্যর্থ story lock অপরিবর্তিত থাকবে; Retry চাপলে নতুন, footage-feasible ও originality-checked story তৈরি করে নতুন Shorts বানানো হবে।\\n"
+                        "সর্বোচ্চ ৫টি manual retry অনুমোদিত।"
+                    )
+                    markup = json.dumps({"inline_keyboard": [[
+                        {"text": "🔁 Retry & Find Better Clips", "callback_data": f"RETRY_{target_row}"},
+                        {"text": "🛑 Stop", "callback_data": f"STOPRETRY_{target_row}"}
+                    ]]})
+                    response = requests.post(
+                        f"https://api.telegram.org/bot{token}/sendMessage",
+                        data={"chat_id": chat_id, "text": message, "parse_mode": "HTML", "reply_markup": markup},
+                        timeout=20
+                    )
+                    response.raise_for_status()
+                    if not response.json().get("ok"):
+                        raise RuntimeError("Telegram did not accept the retry notification.")
+                except Exception as notify_error:
+                    print("Retry notification failed: " + str(notify_error)[:240])
+            # A strict visual-gate rejection is an expected safe stop, not a broken
+            # runner. Keep the Queue row ERROR and expose a distinct outcome marker;
+            # the workflow summary must still say no video was generated.
+            print(f"FURORA_VISUAL_RETRY_REQUIRED row={target_row}")
+            return
         raise
 
 
