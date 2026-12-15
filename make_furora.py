@@ -2011,7 +2011,7 @@ def main():
                 message = (
                     "⚠️ <b>Furora Haven: matching video clips পাওয়া যায়নি</b>\\n\\n"
                     f"📌 Row: <b>{target_row}</b>\\n"
-                    "একই approved story অপরিবর্তিত রেখে নতুন footage search ও Gemini review করতে Retry চাপুন।\\n"
+                    "আগের ব্যর্থ story lock অপরিবর্তিত থাকবে; Retry চাপলে নতুন, footage-feasible ও originality-checked story তৈরি করে নতুন Shorts বানানো হবে।\\n"
                     "সর্বোচ্চ ৫টি manual retry অনুমোদিত।"
                 )
                 markup = json.dumps({"inline_keyboard": [[
