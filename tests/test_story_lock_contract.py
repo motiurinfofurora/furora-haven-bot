@@ -110,17 +110,19 @@ class StoryLockContractTests(unittest.TestCase):
             self.python_text.index("per_species = []")
         )
 
-    def test_telegram_retry_creates_new_story_instead_of_reusing_failed_story(self):
+    def test_telegram_retry_replaces_failed_queue_row_with_a_new_story(self):
         retry_block = self.apps_text[
             self.apps_text.index('if (action === "RETRY")'):
             self.apps_text.index('const isApprove = action === "APPROVE"')
         ]
-        self.assertIn('enqueueFuroraStoryCore_("", true)', retry_block)
-        self.assertIn("new, footage-feasible", self.python_text)
-        self.assertNotIn('setQueueCells_(sheet, rowNum, {"Status":"SCRIPT_READY"', retry_block)
-        self.assertIn("failed Story Lock stays immutable", retry_block)
+        self.assertIn('enqueueFuroraStoryCore_("", true, rowNum)', retry_block)
+        self.assertIn("function enqueueFuroraStoryCore_(topicOrIdea, isAutoIdea, replaceRowNum)", self.apps_text)
+        self.assertIn('String(sheet.getRange(rowNum, statusCol).getValue()).trim().toUpperCase() !== "ERROR"', self.apps_text)
+        self.assertIn('sheet.getRange(rowNum, 1, 1, headers.length).setValues([values])', self.apps_text)
+        self.assertIn("old story remains preserved in Story History", self.apps_text)
         self.assertIn("result.rowNum", retry_block)
         self.assertIn('{ row_number: String(rowNum) }', self.apps_text)
+        self.assertNotIn("appendStoryRow_(sheet, record)", retry_block)
 
     def test_pixabay_search_includes_common_stock_actions_and_maps_foraging(self):
         self.assertIn('"grooming"', self.python_text)
