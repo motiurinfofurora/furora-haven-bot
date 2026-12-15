@@ -218,6 +218,23 @@ class StoryLockContractTests(unittest.TestCase):
         self.assertIn("lock_values = [cell_val(\"Story ID\")", self.python_text)
         self.assertIn("separators=(\",\", \":\")", self.python_text)
 
+
+    def test_renderer_enforces_the_same_20_to_24_second_story_runtime(self):
+        constants = {
+            node.targets[0].id: node.value.value
+            for node in self.tree.body
+            if isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and node.targets[0].id in {"MIN_SHORT_DURATION", "MAX_SHORT_DURATION"}
+            and isinstance(node.value, ast.Constant)
+        }
+        self.assertEqual(constants.get("MIN_SHORT_DURATION"), 20.0)
+        self.assertEqual(constants.get("MAX_SHORT_DURATION"), 24.0)
+        self.assertIn("if voice_dur > MAX_SHORT_DURATION - 3.0:", self.python_text)
+        self.assertIn("at least three seconds of visual payoff within the 24-second maximum.", self.python_text)
+        self.assertIn("at least 20 seconds are required.", self.python_text)
+
     def test_near_duplicate_requires_multiple_frame_matches(self):
         self.assertIn("matches >= 2", self.python_text)
         self.assertIn("same source clip", self.python_text)

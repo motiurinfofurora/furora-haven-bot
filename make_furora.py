@@ -52,8 +52,8 @@ OPENVERSE_AUDIO_API = "https://api.openverse.org/v1/audio/"
 VIDEO_WIDTH = 1080
 VIDEO_HEIGHT = 1920
 FPS = 30
-MIN_SHORT_DURATION = 16.0
-MAX_SHORT_DURATION = 50.0
+MIN_SHORT_DURATION = 20.0
+MAX_SHORT_DURATION = 24.0
 OUTRO_DURATION = 1.05  # brand mark overlays the moving final shot; no extra end-card duration
 
 # Strictly dangerous / policy-violating terms that must still block execution
@@ -1659,7 +1659,7 @@ def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) ->
     usable_capacity = capacity_total - transition * (len(clips) - 1)
     if usable_capacity < MIN_SHORT_DURATION - 0.01:
         raise RuntimeError(
-            "Visual Edit Quality Gate: verified footage capacity is below the 16-second minimum "
+            "Visual Edit Quality Gate: verified footage capacity is below the 20-second minimum "
             f"({usable_capacity:.2f}s). Fetch more verified footage; do not loop or stretch."
         )
     if target_shot_total > capacity_total:
@@ -1729,18 +1729,18 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
         capture_output=True, text=True, check=True
     )
     voice_dur = max(1.0, float(probe.stdout.strip()))
-    if voice_dur > MAX_SHORT_DURATION - 1.0:
+    if voice_dur > MAX_SHORT_DURATION - 3.0:
         raise RuntimeError(
-            f"Duration Quality Gate: narration alone is {voice_dur:.2f}s; narration must leave at least one second of visual payoff within the 50-second maximum."
+            f"Duration Quality Gate: narration alone is {voice_dur:.2f}s; narration must leave at least three seconds of visual payoff within the 24-second maximum."
         )
-    # Aim for a natural narration-led runtime, bounded to 16–50 seconds and the
+    # Aim for a natural narration-led runtime, bounded to 20–24 seconds and the
     # actual verified source capacity. Never loop, freeze, or stretch source footage.
     desired_dur = min(MAX_SHORT_DURATION, max(MIN_SHORT_DURATION, voice_dur + 3.0))
     footage_capacity = usable_footage_capacity(clips)
     if footage_capacity < MIN_SHORT_DURATION:
         raise RuntimeError(
             f"Duration Quality Gate: only {footage_capacity:.2f}s of verified footage is available; "
-            "at least 16 seconds are required. Search for more verified clips."
+            "at least 20 seconds are required. Search for more verified clips."
         )
     total_dur = min(desired_dur, footage_capacity)
     if voice_dur > total_dur:

@@ -3,8 +3,8 @@
 Prioritize finished-video quality over generation volume. Automated checks cannot guarantee views or monetization eligibility.
 
 ## Runtime and story
-- Target final runtime: 20–24 seconds, vertical 9:16.
-- Narration should be concise and normally no longer than 21 seconds, leaving a short visual payoff.
+- Target final runtime: 20–24 seconds, vertical 9:16. The renderer enforces this exact range and requires narration to finish by 21 seconds, preserving at least three seconds for a visual-only payoff.
+- Narration must finish within 21 seconds, leaving at least three seconds for a visual-only payoff; do not shorten or cut off the locked narration during rendering.
 - First frame must show the main story animal already performing a clear action; no logo intro or slow landscape opening.
 - Story must have a visible hook, development, and payoff. Title, script, and visual keywords must describe the same episode.
 - Never pad runtime with generic footage, unrelated scenery, or repeated clips.
