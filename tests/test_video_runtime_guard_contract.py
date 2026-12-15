@@ -1,0 +1,33 @@
+import pathlib
+import unittest
+
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+class VideoGenerationRuntimeGuardTests(unittest.TestCase):
+    def test_visual_search_has_bounded_runtime_and_candidate_budget(self):
+        source = (ROOT / "make_furora.py").read_text(encoding="utf-8")
+        self.assertIn("VISUAL_SEARCH_DEADLINE = time.monotonic() + (12 * 60)", source)
+        self.assertIn("candidate_count, max_candidates, batch_size = 0, 24, 6", source)
+        self.assertIn("timeout=request_timeout", source)
+        self.assertIn("get_flattened_data", source)
+
+    def test_unreviewed_footage_is_rejected_when_budget_expires(self):
+        source = (ROOT / "make_furora.py").read_text(encoding="utf-8")
+        self.assertIn("rejecting unreviewed footage rather than bypassing the visual gate", source)
+        self.assertIn("Visual Quality Gate: fewer than six distinct verified clips", source)
+        self.assertIn("each locked-story species needs at least three verified clips", source)
+
+    def test_generator_exposes_explicit_outcome_markers(self):
+        source = (ROOT / "make_furora.py").read_text(encoding="utf-8")
+        workflow = (ROOT / ".github/workflows/generate_furora.yml").read_text(encoding="utf-8")
+        self.assertIn("FURORA_NO_WORK_PENDING", source)
+        self.assertIn("FURORA_VIDEO_GENERATED row=", source)
+        self.assertIn("python -u make_furora.py", workflow)
+        self.assertIn("Verify generation outcome", workflow)
+        self.assertIn("No video was generated in this run.", workflow)
+
+
+if __name__ == "__main__":
+    unittest.main()
