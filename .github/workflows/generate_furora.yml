@@ -44,15 +44,15 @@ jobs:
 
       - name: Run Furora Generator
         env:
-          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
-          SHEET_ID: ${{ secrets.SHEET_ID }}
-          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          FURORA_TARGET_ROW: ${{ inputs.row_number }}
+          GOOGLE_CREDENTIALS: \${{ secrets.GOOGLE_CREDENTIALS }}
+          SHEET_ID: \${{ secrets.SHEET_ID }}
+          PIXABAY_API_KEY: \${{ secrets.PIXABAY_API_KEY }}
+          GEMINI_API_KEY: \${{ secrets.GEMINI_API_KEY }}
+          TELEGRAM_BOT_TOKEN: \${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: \${{ secrets.TELEGRAM_CHAT_ID }}
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: \${{ github.repository }}
+          FURORA_TARGET_ROW: \${{ inputs.row_number }}
         run: |
           set -o pipefail
           python -u make_furora.py 2>&1 | tee "$RUNNER_TEMP/furora-generator.log"
@@ -66,23 +66,7 @@ jobs:
             echo "## Furora Haven video generation" >> "$GITHUB_STEP_SUMMARY"
             grep '^FURORA_VIDEO_GENERATED ' "$LOG" | tail -n 1 >> "$GITHUB_STEP_SUMMARY"
             echo "A new video was rendered, validated, uploaded, and sent for approval." >> "$GITHUB_STEP_SUMMARY"
-          elif grep -q '^FURORA_NO_WORK_PENDING        if: failure()
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
-            echo "Telegram failure notification skipped: bot token/chat ID secret missing."
-            exit 0
-          fi
-          MESSAGE="🚨 Furora Haven: Video generation workflow failed. Open the GitHub Actions run for the failed step and full error log: $RUN_URL"
-          curl --fail --silent --show-error --max-time 20 --request POST \
-            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
-            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
-            --data-urlencode "text=$MESSAGE"
-
- "$LOG"; then
+          elif grep -q '^FURORA_NO_WORK_PENDING$' "$LOG"; then
             echo "## Furora Haven video generation" >> "$GITHUB_STEP_SUMMARY"
             echo "No SCRIPT_READY queue row was available. No video was generated in this run." >> "$GITHUB_STEP_SUMMARY"
           else
@@ -93,9 +77,9 @@ jobs:
       - name: Notify Telegram on workflow failure
         if: failure()
         env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TELEGRAM_BOT_TOKEN: \${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: \${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_URL: \${{ github.server_url }}/\${{ github.repository }}/actions/runs/\${{ github.run_id }}
         run: |
           if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
             echo "Telegram failure notification skipped: bot token/chat ID secret missing."
@@ -103,7 +87,6 @@ jobs:
           fi
           MESSAGE="🚨 Furora Haven: Video generation workflow failed. Open the GitHub Actions run for the failed step and full error log: $RUN_URL"
           curl --fail --silent --show-error --max-time 20 --request POST \
-            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
-            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            "https://api.telegram.org/bot\${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=\${TELEGRAM_CHAT_ID}" \
             --data-urlencode "text=$MESSAGE"
-
