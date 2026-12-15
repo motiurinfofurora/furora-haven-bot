@@ -182,7 +182,7 @@ class StoryLockContractTests(unittest.TestCase):
             item for item in self.tree.body
             if isinstance(item, ast.FunctionDef) and item.name == "allocate_story_shot_durations"
         ]
-        namespace = {}
+        namespace = {"List": List}
         exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PYTHON_SOURCE), "exec"), namespace)
         allocate = namespace["allocate_story_shot_durations"]
         result = allocate([3.0, 3.0, 3.0], [1.5, 1.0, 1.4], 6.0)
