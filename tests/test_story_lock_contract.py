@@ -115,10 +115,10 @@ class StoryLockContractTests(unittest.TestCase):
             self.apps_text.index('if (action === "RETRY")'):
             self.apps_text.index('const isApprove = action === "APPROVE"')
         ]
-        self.assertIn('enqueueFuroraStoryCore_("", true, rowNum)', retry_block)
+        self.assertIn('enqueueFuroraStoryCore_(retrySeed, false, rowNum)', retry_block)
         self.assertIn("function enqueueFuroraStoryCore_(topicOrIdea, isAutoIdea, replaceRowNum)", self.apps_text)
         self.assertIn('String(sheet.getRange(rowNum, statusCol).getValue()).trim().toUpperCase() !== "ERROR"', self.apps_text)
-        self.assertIn('sheet.getRange(rowNum, 1, 1, headers.length).setValues([values])', self.apps_text)
+        self.assertIn('sheet.getRange(rowNum, 1, 1, retryHeaders.length).setValues([values])', self.apps_text)
         self.assertIn("old story remains preserved in Story History", self.apps_text)
         self.assertIn("result.rowNum", retry_block)
         self.assertIn('{ row_number: String(rowNum) }', self.apps_text)
