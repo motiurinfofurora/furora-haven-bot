@@ -1211,6 +1211,8 @@ function enqueueFuroraStoryCore_(topicOrIdea, isAutoIdea, replaceRowNum) {
       "Compliance Issues": compliance.issues
     };
     let rowNum;
+    let retryBackup = null;
+    let retryHeaders = null;
     if (replaceRowNum !== undefined && replaceRowNum !== null && replaceRowNum !== "") {
       rowNum = Number(replaceRowNum);
       const statusCol = map["Status"];
@@ -1218,15 +1220,30 @@ function enqueueFuroraStoryCore_(topicOrIdea, isAutoIdea, replaceRowNum) {
           String(sheet.getRange(rowNum, statusCol).getValue()).trim().toUpperCase() !== "ERROR") {
         throw new Error("Retry overwrite blocked: target Queue row is invalid or no longer ERROR.");
       }
-      // Replace the failed Queue record in place. The old story remains in Story History.
-      const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(h => String(h).trim());
-      const values = headers.map(header => Object.prototype.hasOwnProperty.call(record, header) ? record[header] : "");
-      sheet.getRange(rowNum, 1, 1, headers.length).setValues([values]);
+      retryHeaders = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(h => String(h).trim());
+      retryBackup = sheet.getRange(rowNum, 1, 1, retryHeaders.length).getValues()[0];
+      const values = retryHeaders.map(header => Object.prototype.hasOwnProperty.call(record, header) ? record[header] : "");
+      try {
+        sheet.getRange(rowNum, 1, 1, retryHeaders.length).setValues([values]);
+        saveFuroraStoryHistory_(rowNum, story, finalAudit);
+      } catch (writeErr) {
+        // Keep the final Queue clean: if history persistence fails, restore the
+        // exact failed row rather than leaving a half-committed replacement.
+        try {
+          sheet.getRange(rowNum, 1, 1, retryHeaders.length).setValues([retryBackup]);
+          SpreadsheetApp.flush();
+        } catch (rollbackErr) {
+          throw new Error("Retry save failed and automatic rollback also failed. Original error: " +
+            String(writeErr.message || writeErr) + "; rollback error: " +
+            String(rollbackErr.message || rollbackErr));
+        }
+        throw new Error("Retry save failed; the original Queue row was restored. " +
+          String(writeErr.message || writeErr));
+      }
     } else {
       rowNum = appendStoryRow_(sheet, record);
+      saveFuroraStoryHistory_(rowNum, story, finalAudit);
     }
-
-    saveFuroraStoryHistory_(rowNum, story, finalAudit);
 
     let dispatched = false;
     let dispatchErr = "";
@@ -1823,7 +1840,21 @@ function handleFuroraCallback_(cb) {
       // Generate and originality-check a fresh story first, then replace this
       // ERROR row in place. The old story remains preserved in Story History.
       try {
-        const result = enqueueFuroraStoryCore_("", true, rowNum); // Reuse the failed row while holding ScriptLock.
+        const oldTopic = String(map["Story Topic"] ? sheet.getRange(rowNum, map["Story Topic"]).getValue() : "").trim();
+        const oldTitle = String(map["Shorts Title"] ? sheet.getRange(rowNum, map["Shorts Title"]).getValue() : "").trim();
+        const oldVoiceover = String(map["Voiceover Script"] ? sheet.getRange(rowNum, map["Voiceover Script"]).getValue() : "").trim();
+        if (!oldTopic && !oldTitle && !oldVoiceover) {
+          throw new Error("Failed story details are missing; safe retry cannot build a related fresh concept.");
+        }
+        const retrySeed = [
+          "RETRY REMAKE REQUEST: Create a new, footage-feasible Furora Haven story inspired only by the broad emotional intent of this failed episode. Do not reuse its exact plot, hook, action sequence, animal roles, props, reveal, or ending. Use common, searchable real animal behaviors and ordinary settings; make the new story materially distinct from every story in the Queue and Story History, including this failed story.",
+          "FAILED STORY TOPIC: " + oldTopic,
+          "FAILED STORY TITLE: " + oldTitle,
+          "FAILED STORY NARRATION: " + oldVoiceover
+        ].join("\\n");
+        // Keep the old story in the archive/avoid-list while replacing this same
+        // ERROR row only after a new candidate passes originality and compliance.
+        const result = enqueueFuroraStoryCore_(retrySeed, false, rowNum);
         if (!result || result.busy || !result.rowNum) {
           throw new Error("নতুন story Queue-তে তৈরি করা যায়নি।");
         }
@@ -1836,8 +1867,8 @@ function handleFuroraCallback_(cb) {
           callback_data: "NOOP"
         }]] });
         sendFuroraMsg_(chatId,
-          "🔁 <b>Retry: একই Queue Row-তে নতুন গল্প সেভ হয়েছে</b>\n\n" +
-          "ব্যর্থ Queue Row <b>" + rowNum + "</b> নতুন গল্প দিয়ে আপডেট হয়েছে। পুরোনো গল্প Story History-তে সংরক্ষিত।\n" +
+          "🔁 <b>Retry: একই Queue Row-তে নতুন ইউনিক গল্প সেভ হয়েছে</b>\n\n" +
+          "ব্যর্থ Queue Row <b>" + rowNum + "</b> একই আইডিয়া থেকে নতুনভাবে তৈরি, ফুটেজ-উপযোগী ইউনিক গল্প দিয়ে আপডেট হয়েছে। পুরোনো গল্প Story History-তে সংরক্ষিত।\n" +
           "নতুন, originality-checked গল্প: <b>Row " + result.rowNum + "</b>\n" +
           "Title: <b>" + escHtml_(result.title || "Furora Haven story") + "</b>\n" +
           dispatchText + "\n\n" +
