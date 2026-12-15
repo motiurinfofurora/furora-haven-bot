@@ -1315,7 +1315,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
         if counts[TARGET_STORY_SPECIES[0]] < 6:
             raise RuntimeError("Visual Quality Gate: fewer than six distinct verified clips for " + TARGET_STORY_SPECIES[0] + "; more footage is required.")
     elif any(counts[s] < 3 for s in TARGET_STORY_SPECIES) or len(accepted) < 3 * len(TARGET_STORY_SPECIES):
-        raise RuntimeError("Visual Quality Gate: each locked-story species needs at least two verified clips.")
+        raise RuntimeError("Visual Quality Gate: each locked-story species needs at least three verified clips.")
     return accepted[:18]
 
 
@@ -1678,7 +1678,7 @@ def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) ->
         metadata = VERIFIED_CLIP_METADATA.get(os.path.abspath(clip), {})
         action = str(metadata.get("visible_action", "")).lower()
         action_bonus = sum(value for word, value in action_weights.items()
-                           if re.search(r"\b" + re.escape(word) + r"s?\\b", action))
+                           if re.search(r"\b" + re.escape(word) + r"s?\b", action))
         priority = 1.0 + min(0.65, action_bonus)
         if index == 0:
             priority += 0.30  # immediate visual hook
