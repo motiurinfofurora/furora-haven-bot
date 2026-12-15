@@ -32,6 +32,9 @@ class VideoGenerationRuntimeGuardTests(unittest.TestCase):
         self.assertIn("python -u make_furora.py", workflow)
         self.assertIn("Verify generation outcome", workflow)
         self.assertIn("No video was generated in this run.", workflow)
+        self.assertIn("FURORA_VISUAL_RETRY_REQUIRED", source)
+        self.assertIn("FURORA_VISUAL_RETRY_REQUIRED", workflow)
+        self.assertIn("safe content stop, not a runner crash", workflow)
 
     def test_stale_processing_rows_are_recovered_without_duplicate_release(self):
         source = (ROOT / "make_furora.py").read_text(encoding="utf-8")
