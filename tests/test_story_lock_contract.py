@@ -79,6 +79,37 @@ class StoryLockContractTests(unittest.TestCase):
         self.assertIn("chosen.sort(key=lambda p: (beat_index(p), -action_score(p)))", self.python_text)
         self.assertIn("needed=6", self.python_text)
 
+
+    def test_story_beat_search_builds_compact_pair_and_action_queries(self):
+        nodes = [
+            item for item in self.tree.body
+            if isinstance(item, ast.FunctionDef)
+            and item.name in {
+                "extract_story_animal_keywords", "simplify_query_keyword",
+                "extract_story_beat_queries"
+            }
+        ]
+        namespace = {
+            "re": re, "List": List, "STRICT_BANNED_WORDS": set(),
+            "SOFT_SANITIZE_MAP": {}
+        }
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PYTHON_SOURCE), "exec"), namespace)
+        queries = namespace["extract_story_beat_queries"](
+            "A golden retriever spots a kitten. The dog gently guides the kitten up the porch stairs. They cuddle beside the door.",
+            "golden retriever, kitten"
+        )
+        self.assertTrue(any("dog kitten" in q and "helping" in q for q in queries))
+        self.assertTrue(any("dog kitten" in q and "stairs" in q for q in queries))
+        self.assertTrue(any("dog kitten" in q and "cuddling" in q for q in queries))
+
+    def test_multi_species_search_prioritizes_pair_interactions(self):
+        self.assertIn("dog kitten friendship", self.python_text)
+        self.assertIn("pair_text + \" gentle interaction\"", self.python_text)
+        self.assertLess(
+            self.python_text.index("queries.extend(extract_story_beat_queries"),
+            self.python_text.index("per_species = []")
+        )
+
     def test_visual_review_requires_direct_match_to_immutable_locked_story(self):
         self.assertIn("approved story below is LOCKED and IMMUTABLE", self.python_text)
         self.assertIn("story_match", self.python_text)

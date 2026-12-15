@@ -798,36 +798,67 @@ def extract_hook_visual_queries(script_context: str, keywords: str) -> List[str]
 
 
 def extract_story_beat_queries(script_context: str, keywords: str) -> List[str]:
-    """Build animal-specific visual searches from the story's later sentences."""
+    """Build short, searchable animal/action phrases from each locked story beat.
+
+    Pixabay indexes tags rather than narrative prose. Keep the story immutable,
+    but translate its visible actions into compact search phrases and include
+    both animals when a beat explicitly describes an interaction.
+    """
     sentences = [x.strip() for x in re.split(r"(?<=[.!?])\s+", script_context or "") if x.strip()]
-    animals = extract_story_animal_keywords(script_context, keywords)
-    animal = animals[0] if animals else "cute animal"
-    patterns = [
-        (r"\b(jump|jumping|leap|leaping|hop|hopping)\b", "jumping"),
-        (r"\b(run|running|dash|dashing|chase|chasing)\b", "running"),
-        (r"\b(splash|splashing|swim|swimming|puddle)\b", "splashing in water"),
-        (r"\b(carry|carrying|deliver|delivering|fetch|fetching)\b", "carrying an object"),
-        (r"\b(spin|spinning|twirl|twirling|dance|dancing)\b", "spinning"),
-        (r"\b(slide|sliding|roll|rolling)\b", "sliding and rolling"),
-        (r"\b(peek|peeking|hide|hiding|emerge|emerging)\b", "peeking out"),
-        (r"\b(nudge|nudging|paw|pawing|push|pushing|tap|tapping)\b", "pawing and nudging"),
-        (r"\b(catch|catching|toss|tossing)\b", "catching an object"),
-        (r"\b(flap|flapping|flutter|fluttering|fly|flying)\b", "flapping wings"),
-        (r"\b(cuddle|cuddling|snuggle|snuggling|rest|resting|sleep|sleeping)\b", "cuddling together"),
-    ]
     queries = []
+    previous_animals = []
+    patterns = [
+        (r"\b(help|helps|helping|rescue|rescues|rescuing|guide|guides|guiding|lead|leads|leading)\b", "helping"),
+        (r"\b(climb|climbs|climbing|stairs|staircase|steps)\b", "climbing stairs"),
+        (r"\b(nudge|nudges|nudging|paw|pawing|push|pushing|tap|tapping)\b", "nudging"),
+        (r"\b(cuddle|cuddling|snuggle|snuggling|hug|hugging)\b", "cuddling"),
+        (r"\b(play|plays|playing|chase|chasing|follow|following)\b", "playing together"),
+        (r"\b(jump|jumping|leap|leaping|hop|hopping)\b", "jumping"),
+        (r"\b(run|running|dash|dashing)\b", "running"),
+        (r"\b(splash|splashing|swim|swimming|puddle)\b", "splashing water"),
+        (r"\b(carry|carrying|deliver|delivering|fetch|fetching)\b", "carrying"),
+        (r"\b(peek|peeking|hide|hiding|emerge|emerging)\b", "peeking"),
+        (r"\b(flap|flapping|flutter|fluttering|fly|flying)\b", "flying"),
+        (r"\b(rest|resting|sleep|sleeping|lie|lying)\b", "resting together"),
+    ]
     for sentence in sentences[1:]:
         lower = sentence.lower()
         action = next((label for pattern, label in patterns if re.search(pattern, lower)), "")
-        sentence_animals = extract_story_animal_keywords(sentence, "")
-        sentence_animal = sentence_animals[0] if sentence_animals else animal
-        detail = simplify_query_keyword(sentence)
-        query = f"{sentence_animal} {action or detail}".strip()
-        if query not in queries:
-            queries.append(query[:90])
-        if len(queries) >= 5:
+        animals = extract_story_animal_keywords(sentence, "")
+        if animals:
+            previous_animals = animals[:2]
+        elif re.search(r"\b(they|them|both|the pair|the two)\b", lower) and previous_animals:
+            # Resolve simple plural references to the animals introduced in the
+            # immediately preceding beat; do not invent a new story subject.
+            animals = previous_animals
+        else:
+            animals = extract_story_animal_keywords(script_context, keywords)[:1]
+        if not animals:
+            continue
+        # Interaction beats search the animal pair first; single-animal beats
+        # retain their own subject instead of being assigned to the first animal.
+        subject = " ".join(animals[:2])
+        if len(animals) >= 2:
+            queries.append(f"{subject} {action or 'together'}".strip())
+            queries.append(f"{subject} interaction")
+            queries.append(f"{subject} friendship")
+        else:
+            queries.append(f"{subject} {action or simplify_query_keyword(sentence)}".strip())
+        # Add a compact location/object phrase only when it is explicit in the beat.
+        context_terms = []
+        for pattern, label in [
+            (r"\b(stairs|staircase|steps|porch)\b", "stairs"),
+            (r"\b(door|doorway|gate)\b", "door"),
+            (r"\b(pond|lake|river|water)\b", "water"),
+            (r"\b(ball|toy|stick|leaf|flower)\b", "toy"),
+        ]:
+            if re.search(pattern, lower):
+                context_terms.append(label)
+        if context_terms:
+            queries.append(f"{subject} {' '.join(context_terms)}")
+        if len(queries) >= 12:
             break
-    return queries
+    return list(dict.fromkeys(q[:90] for q in queries if q.strip()))[:12]
 
 
 
@@ -1146,8 +1177,27 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 7, sc
     # Put the actual hook and later story beats first. Then interleave species searches
     # so a multi-animal episode does not spend its entire search budget on species one.
     queries = []
+    # First search for the exact multi-animal interaction beats in the locked story.
+    # Pixabay works best with short tag-like phrases, not full narration sentences.
     queries.extend(extract_hook_visual_queries(script_context, keywords))
     queries.extend(extract_story_beat_queries(script_context, keywords))
+    if len(TARGET_STORY_SPECIES) >= 2:
+        pair = TARGET_STORY_SPECIES[:2]
+        pair_text = " ".join(pair)
+        queries.extend([
+            pair_text + " together",
+            pair_text + " friendship",
+            pair_text + " playing together",
+            pair_text + " cuddling",
+            pair_text + " gentle interaction",
+        ])
+        # Common Pixabay tags for familiar companion-animal combinations.
+        if set(pair) == {"dog", "cat"}:
+            queries.extend([
+                "dog kitten friendship", "golden retriever kitten",
+                "dog cat together", "puppy kitten playing",
+                "dog kitten cuddling", "dog cat gentle interaction",
+            ])
     per_species = []
     for target in TARGET_STORY_SPECIES:
         aliases = species_aliases.get(target, [target])
@@ -1239,9 +1289,9 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 7, sc
                 print("Pixabay query skipped: " + query + " | " + str(exc)[:150])
         candidate_count += len(batch)
         if batch:
-            reviewed = rank_story_clips_by_visual_match(batch,
-                "Target species: " + ", ".join(TARGET_STORY_SPECIES) + ". Story: " + script_context[:700],
-                work_dir, minimum_score=70)
+            reviewed = rank_story_clips_by_visual_match(
+                batch, script_context[:900], work_dir, minimum_score=70
+            )
             for path in reviewed:
                 species = _canonical_species(VERIFIED_CLIP_METADATA.get(os.path.abspath(path), {}).get("species", ""))
                 if species in TARGET_STORY_SPECIES:
