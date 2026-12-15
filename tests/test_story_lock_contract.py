@@ -111,8 +111,8 @@ class StoryLockContractTests(unittest.TestCase):
         )
 
     def test_pixabay_search_includes_common_stock_actions_and_maps_foraging(self):
-        self.assertIn("\\\"grooming\\\"", self.python_text)
-        self.assertIn("\\\"playing park\\\"", self.python_text)
+        self.assertIn('"grooming"', self.python_text)
+        self.assertIn('"playing park"', self.python_text)
         self.assertIn("harvest|harvesting|pick|picking|collect|collecting", self.python_text)
         nodes = [
             item for item in self.tree.body
