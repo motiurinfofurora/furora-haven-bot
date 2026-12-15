@@ -1592,7 +1592,7 @@ def usable_footage_capacity(clips: List[str]) -> float:
 
 def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) -> str:
     """Build an action-first edit; shorten to verified footage capacity without looping or stretching."""
-    if len(clips) < 4:
+    if len(clips) < 6:
         raise RuntimeError("Visual Edit Quality Gate: at least 4 unique relevant clips are required.")
 
     transition = 0.08
