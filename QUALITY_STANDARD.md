@@ -36,6 +36,8 @@ Prioritize finished-video quality over generation volume. Automated checks canno
 - Do not auto-publish merely because rendering succeeded. Passing code checks is not a guarantee of views or monetization.
 
 ## Mandatory AI visual inspection and story lock
+- Pixabay discovery must translate each locked beat into short species/action queries and prioritize explicitly named multi-animal pairs before broad per-species fallback searches. This improves candidate relevance without rewriting the story or weakening Gemini visual verification.
+
 - Gemini Vision is required by the current video-generation code. The GitHub Actions secret `GEMINI_API_KEY` (or supported `GOOGLE_AI_API_KEY`) must be configured; if it is missing or the Vision service cannot review a candidate, that candidate is rejected and generation fails closed when sufficient verified footage is unavailable.
 - Sample two frames from each candidate clip and compare them with the immutable approved story. A correct species alone is NOT enough: the clip must visibly depict a specific action, interaction, or event explicitly described in the locked story.
 - The Vision response must explicitly return `story_match=true` and a non-negative story beat index, as well as a recognized species and visible action. Missing, malformed, ambiguous, or negative match results are rejected.
