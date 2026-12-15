@@ -1217,7 +1217,7 @@ function enqueueFuroraStoryCore_(topicOrIdea, isAutoIdea) {
     let dispatched = false;
     let dispatchErr = "";
     try {
-      dispatched = triggerFuroraWorkflow_(FURORA_CONFIG.GITHUB_GENERATE_WORKFLOW);
+      dispatched = triggerFuroraWorkflow_(FURORA_CONFIG.GITHUB_GENERATE_WORKFLOW, { row_number: String(rowNum) });
       if (dispatched) markScheduledWorkflowDispatch_("generate");
     } catch (e) {
       dispatchErr = String(e.message).substring(0, 400);
