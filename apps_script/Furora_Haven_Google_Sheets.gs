@@ -1801,25 +1801,38 @@ function handleFuroraCallback_(cb) {
         return;
       }
       if (attempts >= 5) {
-        sendFuroraMsg_(chatId, "⛔ Row " + rowNum + " এর সর্বোচ্চ ৫টি retry শেষ।");
+        sendFuroraMsg_(chatId, "⛔ Row " + rowNum + " এর সর্বোচ্চ ৫টি নতুন-story retry শেষ।");
         editFuroraMarkup_(chatId, msg.message_id, { inline_keyboard: [] });
         return;
       }
-      props.setProperty(retryKey, String(attempts + 1));
+
+      // The failed Story Lock stays immutable. Retry creates a fresh
+      // originality-checked story in a new row instead of repeating the same
+      // unsearchable premise and wasting another Pixabay/Gemini run.
       try {
-        setQueueCells_(sheet, rowNum, {"Status":"SCRIPT_READY","Video Status":"PENDING","Last Error":""});
-        triggerFuroraWorkflow_(FURORA_CONFIG.GITHUB_GENERATE_WORKFLOW, {row_number:String(rowNum)});
-        markScheduledWorkflowDispatch_("generate");
-        editFuroraMarkup_(chatId, msg.message_id, {inline_keyboard:[[{
-          text:"⏳ Retry " + (attempts + 1) + "/5 running...", callback_data:"NOOP"
-        }]]});
-      } catch (dispatchErr) {
-        props.setProperty(retryKey, String(attempts));
-        setQueueCells_(sheet, rowNum, {
-          "Status":"ERROR","Video Status":"FAILED",
-          "Last Error":"Retry dispatch failed: " + String(dispatchErr.message || dispatchErr).substring(0,700)
-        });
-        sendFuroraErrorAlert_("Telegram clip retry dispatch", dispatchErr, "Row " + rowNum);
+        const result = enqueueFuroraStoryCore_("", true); // ScriptLock is already held here.
+        if (!result || result.busy || !result.rowNum) {
+          throw new Error("নতুন story Queue-তে তৈরি করা যায়নি।");
+        }
+        props.setProperty(retryKey, String(attempts + 1));
+        const dispatchText = result.dispatched
+          ? "ভিডিও জেনারেশন শুরু হয়েছে 🚀"
+          : "নতুন গল্প Queue-তে তৈরি হয়েছে, তবে workflow dispatch নিশ্চিত হয়নি।";
+        editFuroraMarkup_(chatId, msg.message_id, { inline_keyboard: [[{
+          text: "✅ New Story Row " + result.rowNum + " Created",
+          callback_data: "NOOP"
+        }]] });
+        sendFuroraMsg_(chatId,
+          "🔁 <b>Retry: নতুন গল্প তৈরি হয়েছে</b>\n\n" +
+          "পুরোনো ব্যর্থ গল্পটি অপরিবর্তিত রাখা হয়েছে (Row " + rowNum + ")।\n" +
+          "নতুন, originality-checked গল্প: <b>Row " + result.rowNum + "</b>\n" +
+          "Title: <b>" + escHtml_(result.title || "Furora Haven story") + "</b>\n" +
+          dispatchText + "\n\n" +
+          "নতুন ভিডিও প্রস্তুত হলে Telegram preview আসবে।");
+      } catch (retryErr) {
+        sendFuroraErrorAlert_("Telegram new-story retry", retryErr, "Failed row " + rowNum);
+        sendFuroraMsg_(chatId, "❌ নতুন গল্প তৈরি/dispatch করা যায়নি। পুরোনো ERROR row অপরিবর্তিত আছে। Details: <code>" +
+          escHtml_(String(retryErr.message || retryErr).substring(0, 500)) + "</code>");
       }
       return;
     }
