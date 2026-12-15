@@ -98,9 +98,9 @@ class StoryLockContractTests(unittest.TestCase):
             "A golden retriever spots a kitten. The dog gently guides the kitten up the porch stairs. They cuddle beside the door.",
             "golden retriever, kitten"
         )
-        self.assertTrue(any("dog cat" in q and "helping" in q for q in queries))
-        self.assertTrue(any("dog cat" in q and "stairs" in q for q in queries))
-        self.assertTrue(any("dog cat" in q and "cuddling" in q for q in queries))
+        self.assertTrue(any("dog kitten" in q and "helping" in q for q in queries))
+        self.assertTrue(any("dog kitten" in q and "stairs" in q for q in queries))
+        self.assertTrue(any("dog kitten" in q and "cuddling" in q for q in queries))
 
     def test_multi_species_search_prioritizes_pair_interactions(self):
         self.assertIn("dog kitten friendship", self.python_text)
