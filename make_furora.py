@@ -1966,8 +1966,34 @@ def main():
         if requested_row_num < 2 or requested_row_num > len(rows):
             raise RuntimeError(f"Requested retry row {requested_row_num} does not exist.")
         candidate = rows[requested_row_num - 1]
-        if len(candidate) < status_idx or candidate[status_idx - 1].strip() != "SCRIPT_READY":
-            raise RuntimeError(f"Requested retry row {requested_row_num} is not SCRIPT_READY; refusing to process another row.")
+        current_status = candidate[status_idx - 1].strip().upper() if len(candidate) >= status_idx else ""
+        if current_status == "PROCESSING":
+            # GitHub may time out/cancel a runner before Python can execute its
+            # exception handler, leaving this exact row stuck in PROCESSING.
+            # Workflow concurrency serializes generator runs, so a new run can
+            # safely recover it only when no release was already created.
+            release_id_col = col.get("Release ID")
+            video_url_col = col.get("Video URL")
+            release_id = str(candidate[release_id_col - 1]).strip() if release_id_col and len(candidate) >= release_id_col else ""
+            video_url = str(candidate[video_url_col - 1]).strip() if video_url_col and len(candidate) >= video_url_col else ""
+            if release_id or video_url:
+                print(f"FURORA_ROW_NOT_READY row={requested_row_num} status=PROCESSING reason=existing_release")
+                print("A release already exists for this interrupted row; refusing to create a duplicate video.")
+                return
+            sheet.update_cell(requested_row_num, status_idx, "SCRIPT_READY")
+            candidate[status_idx - 1] = "SCRIPT_READY"
+            video_status_col = col.get("Video Status")
+            if video_status_col:
+                sheet.update_cell(requested_row_num, video_status_col, "PENDING")
+            last_error_col = col.get("Last Error")
+            if last_error_col:
+                sheet.update_cell(requested_row_num, last_error_col, "Recovered after an interrupted GitHub Actions run; same locked story will be retried.")
+            print(f"FURORA_RECOVERED_STALE_PROCESSING row={requested_row_num}")
+            current_status = "SCRIPT_READY"
+        if current_status != "SCRIPT_READY":
+            print(f"FURORA_ROW_NOT_READY row={requested_row_num} status={current_status or 'BLANK'}")
+            print("No video was generated. Use the Telegram Retry button to create a fresh, originality-checked story for ERROR rows.")
+            return
         target_row, row_data = requested_row_num, candidate
     else:
         for idx in range(2, len(rows) + 1):
@@ -2052,10 +2078,12 @@ def main():
             save_video_fingerprints(fingerprint_sheet, cell_val("Story ID"), clips, mp4_out)
 
             rel_id, rel_url = upload_release(mp4_out, jpg_out, target_row, title)
-            tg_vid, tg_msg = send_telegram_preview(mp4_out, jpg_out, target_row, title, mood)
-
+            # Persist the release identity immediately. If the runner is killed
+            # while Telegram is uploading, a rerun must not create a duplicate release.
             set_val("Release ID", rel_id)
             set_val("Video URL", rel_url)
+            tg_vid, tg_msg = send_telegram_preview(mp4_out, jpg_out, target_row, title, mood)
+
             set_val("Telegram Video File ID", tg_vid)
             set_val("Telegram Message ID", tg_msg)
             set_val("Video Status", "COMPLETED")
