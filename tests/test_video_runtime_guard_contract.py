@@ -12,6 +12,10 @@ class VideoGenerationRuntimeGuardTests(unittest.TestCase):
         self.assertIn("candidate_count, max_candidates, batch_size = 0, 24, 6", source)
         self.assertIn("timeout=request_timeout", source)
         self.assertIn("get_flattened_data", source)
+        self.assertIn("_GEMINI_VISION_LAST_REQUEST_AT", source)
+        self.assertIn("six-second minimum gap", source)
+        self.assertIn('status == 429 and attempt == 0', source)
+        self.assertIn('response.headers.get("Retry-After"', source)
 
     def test_unreviewed_footage_is_rejected_when_budget_expires(self):
         source = (ROOT / "make_furora.py").read_text(encoding="utf-8")
