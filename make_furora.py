@@ -806,6 +806,7 @@ def extract_story_beat_queries(script_context: str, keywords: str) -> List[str]:
     """
     sentences = [x.strip() for x in re.split(r"(?<=[.!?])\\s+", script_context or "") if x.strip()]
     queries = []
+    previous_animals = []
     patterns = [
         (r"\\b(help|helps|helping|rescue|rescues|rescuing|guide|guides|guiding|lead|leads|leading)\\b", "helping"),
         (r"\\b(climb|climbs|climbing|stairs|staircase|steps)\\b", "climbing stairs"),
@@ -824,7 +825,13 @@ def extract_story_beat_queries(script_context: str, keywords: str) -> List[str]:
         lower = sentence.lower()
         action = next((label for pattern, label in patterns if re.search(pattern, lower)), "")
         animals = extract_story_animal_keywords(sentence, "")
-        if not animals:
+        if animals:
+            previous_animals = animals[:2]
+        elif re.search(r"\\b(they|them|both|the pair|the two)\\b", lower) and previous_animals:
+            # Resolve simple plural references to the animals introduced in the
+            # immediately preceding beat; do not invent a new story subject.
+            animals = previous_animals
+        else:
             animals = extract_story_animal_keywords(script_context, keywords)[:1]
         if not animals:
             continue
