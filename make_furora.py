@@ -1545,7 +1545,7 @@ def order_clips_for_retention(clips: List[str], scene_prompts: str = "") -> List
         if species in targets: groups.setdefault(species, []).append(path)
     if not groups or any(not groups.get(s) for s in targets): raise RuntimeError("Selected footage does not cover every target species.")
     if len(targets) > 1 and any(len(groups[s]) < 3 for s in targets): raise RuntimeError("Multi-species story needs at least three verified clips per species.")
-    if len(targets) == 1 and len(groups[targets[0]]) < 4: raise RuntimeError("Fewer than four verified clips for target species.")
+    if len(targets) == 1 and len(groups[targets[0]]) < 6: raise RuntimeError("Fewer than six verified clips for target species.")
     ranked = {s: sorted(groups[s], key=lambda p: (beat_index(p), -action_score(p))) for s in targets}
     # Guarantee representation of each story animal, then fill only a compact edit
     # from the strongest remaining clips. Sort the final selection by narrative beat;
@@ -1563,7 +1563,7 @@ def order_clips_for_retention(clips: List[str], scene_prompts: str = "") -> List
             break
         chosen.append(path)
     chosen.sort(key=lambda p: (beat_index(p), -action_score(p)))
-    if len(chosen) < 4: raise RuntimeError("Insufficient coherent footage; unrelated montage prohibited.")
+    if len(chosen) < 6: raise RuntimeError("Insufficient coherent footage; at least six verified shots are required; unrelated montage prohibited.")
     print("Selected story species: " + ", ".join(targets))
     print("Story-beat edit order: " + " | ".join(meta(p).get("species", "animal") + ": " + meta(p).get("visible_action", "moment") for p in chosen))
     return chosen
@@ -1590,10 +1590,46 @@ def usable_footage_capacity(clips: List[str]) -> float:
     return max(0.0, source_total - transition * (len(clips) - 1))
 
 
+def allocate_story_shot_durations(source_limits: List[float], priorities: List[float], target_total: float, minimum: float = 0.80) -> List[float]:
+    """Allocate screen time by story importance while respecting every source clip's real duration."""
+    if not source_limits or len(source_limits) != len(priorities):
+        raise ValueError("Shot allocation requires matching non-empty source and priority lists.")
+    if any(limit < minimum for limit in source_limits):
+        raise ValueError("A source clip is shorter than the minimum usable shot duration.")
+    if any(weight <= 0 for weight in priorities):
+        raise ValueError("Shot priorities must be positive.")
+    capacity = sum(source_limits)
+    floor_total = minimum * len(source_limits)
+    if target_total < floor_total - 1e-6 or target_total > capacity + 1e-6:
+        raise ValueError("Requested edit duration is outside verified shot capacity.")
+    durations = [minimum] * len(source_limits)
+    remaining = target_total - floor_total
+    active = set(range(len(source_limits)))
+    while active and remaining > 1e-7:
+        weight_sum = sum(priorities[i] for i in active)
+        saturated = [
+            i for i in active
+            if source_limits[i] - durations[i] <= remaining * priorities[i] / weight_sum + 1e-9
+        ]
+        if not saturated:
+            for i in active:
+                durations[i] += remaining * priorities[i] / weight_sum
+            remaining = 0.0
+            break
+        for i in saturated:
+            extra = max(0.0, source_limits[i] - durations[i])
+            durations[i] += extra
+            remaining -= extra
+            active.remove(i)
+    if remaining > 1e-5:
+        raise RuntimeError("Could not distribute the requested timeline across verified clips.")
+    return durations
+
+
 def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) -> str:
     """Build an action-first edit; shorten to verified footage capacity without looping or stretching."""
     if len(clips) < 6:
-        raise RuntimeError("Visual Edit Quality Gate: at least 4 unique relevant clips are required.")
+        raise RuntimeError("Visual Edit Quality Gate: at least 6 unique relevant clips are required.")
 
     transition = 0.08
     source_limits = []
@@ -1631,25 +1667,27 @@ def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) ->
         target_shot_total = total_dur + transition * (len(clips) - 1)
         print(f"Adaptive duration: reducing edit to {total_dur:.2f}s to match verified footage capacity.")
 
-    shot_durations = [0.0] * len(clips)
-    active = set(range(len(clips)))
-    remaining = target_shot_total
-    while active and remaining > 0.001:
-        share = remaining / len(active)
-        saturated = [i for i in active if source_limits[i] - shot_durations[i] <= share]
-        if not saturated:
-            for i in active:
-                shot_durations[i] += share
-            remaining = 0.0
-            break
-        for i in saturated:
-            addition = max(0.0, source_limits[i] - shot_durations[i])
-            shot_durations[i] += addition
-            remaining -= addition
-            active.remove(i)
-
-    if remaining > 0.01 or any(d < 0.80 for d in shot_durations):
-        raise RuntimeError("Visual Edit Quality Gate: could not allocate a safe timeline across verified source clips.")
+    # Give the opening hook, high-motion actions, and final payoff more screen time.
+    # Every allocation remains bounded by the verified source clip's actual duration.
+    priorities = []
+    action_weights = {"jump": 0.30, "leap": 0.30, "run": 0.25, "chase": 0.30,
+                      "splash": 0.30, "swim": 0.20, "play": 0.18, "catch": 0.28,
+                      "pounce": 0.28, "fetch": 0.20, "climb": 0.18, "fly": 0.18,
+                      "flap": 0.12, "roll": 0.12, "spin": 0.12, "nudge": 0.10}
+    for index, clip in enumerate(clips):
+        metadata = VERIFIED_CLIP_METADATA.get(os.path.abspath(clip), {})
+        action = str(metadata.get("visible_action", "")).lower()
+        action_bonus = sum(value for word, value in action_weights.items()
+                           if re.search(r"\\b" + re.escape(word) + r"s?\\b", action))
+        priority = 1.0 + min(0.65, action_bonus)
+        if index == 0:
+            priority += 0.30  # immediate visual hook
+        if index == len(clips) - 1:
+            priority += 0.25  # closing payoff / emotional resolution
+        priorities.append(priority)
+    shot_durations = allocate_story_shot_durations(
+        source_limits, priorities, target_shot_total, minimum=0.80
+    )
 
     inputs, filters = [], []
     for i, (clip, shot_duration) in enumerate(zip(clips, shot_durations)):
