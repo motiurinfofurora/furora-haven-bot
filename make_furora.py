@@ -817,7 +817,7 @@ def extract_story_beat_queries(script_context: str, keywords: str) -> List[str]:
         (r"\b(run|running|dash|dashing)\b", "running"),
         (r"\b(splash|splashing|swim|swimming|puddle)\b", "splashing water"),
         (r"\b(carry|carrying|deliver|delivering|fetch|fetching)\b", "carrying"),
-        (r"\b(harvest|harvesting|pick|picking|collect|collecting)\b", "foraging"),
+        (r"\b(harvest|harvests|harvesting|pick|picks|picked|picking|collect|collects|collected|collecting)\b", "foraging"),
         (r"\b(eat|eats|eating|feed|feeds|feeding)\b", "eating"),
         (r"\b(groom|grooms|grooming|lick|licking|clean)\b", "grooming"),
         (r"\b(look|looks|looking|watch|watches|watching|stare|staring)\b", "looking around"),
