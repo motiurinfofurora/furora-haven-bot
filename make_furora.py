@@ -1678,7 +1678,7 @@ def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) ->
         metadata = VERIFIED_CLIP_METADATA.get(os.path.abspath(clip), {})
         action = str(metadata.get("visible_action", "")).lower()
         action_bonus = sum(value for word, value in action_weights.items()
-                           if re.search(r"\\b" + re.escape(word) + r"s?\\b", action))
+                           if re.search(r"\b" + re.escape(word) + r"s?\\b", action))
         priority = 1.0 + min(0.65, action_bonus)
         if index == 0:
             priority += 0.30  # immediate visual hook
