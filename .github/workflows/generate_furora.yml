@@ -73,6 +73,10 @@ jobs:
             echo "## Furora Haven video generation" >> "$GITHUB_STEP_SUMMARY"
             grep '^FURORA_ROW_NOT_READY ' "$LOG" | tail -n 1 >> "$GITHUB_STEP_SUMMARY"
             echo "No video was generated. Existing release rows are protected from duplicate generation; ERROR rows require the Telegram fresh-story Retry action." >> "$GITHUB_STEP_SUMMARY"
+          elif grep -q '^FURORA_VISUAL_RETRY_REQUIRED ' "$LOG"; then
+            echo "## Furora Haven video generation" >> "$GITHUB_STEP_SUMMARY"
+            grep '^FURORA_VISUAL_RETRY_REQUIRED ' "$LOG" | tail -n 1 >> "$GITHUB_STEP_SUMMARY"
+            echo "No video was generated: strict visual verification found insufficient matching footage. The Queue row remains ERROR and Telegram offers a fresh-story Retry. This is a safe content stop, not a runner crash." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Generator exited without a verified video-generated or no-work result marker." >> "$GITHUB_STEP_SUMMARY"
             exit 1
