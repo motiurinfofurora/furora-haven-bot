@@ -4,7 +4,6 @@ This module never edits Sheets, queue/history/locks, repository files, workflows
 """
 import html, json, os, sys
 from datetime import datetime, timedelta, timezone
-import requests
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "motiurinfofurora/furora-haven-bot").strip()
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
@@ -90,6 +89,7 @@ def read_queue_summary():
 
 
 def fetch_recent_runs():
+    import requests
     if not GITHUB_TOKEN:
         raise RuntimeError("GITHUB_TOKEN is missing; Actions monitoring is unavailable.")
     response = requests.get(
@@ -106,6 +106,7 @@ def fetch_recent_runs():
 
 
 def gemini_assessment(report):
+    import requests
     """Gemini is advisory only; malformed or unavailable output is ignored."""
     if not GEMINI_API_KEY:
         return {"available": False, "summary": "Gemini unavailable; deterministic monitoring only.", "recommendations": []}
@@ -147,6 +148,7 @@ def gemini_assessment(report):
 
 
 def send_telegram_report(report):
+    import requests
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
         return False
     ai = report.get("ai_assessment", {})
