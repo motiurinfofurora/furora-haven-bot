@@ -1735,7 +1735,7 @@ function handleFuroraCallback_(cb) {
   const chatId = String(msg.chat.id);
   if (chatId !== getFuroraProp_("TELEGRAM_CHAT_ID")) return;
 
-  const m = data.match(/^(APPROVE|FORCE|SCHEDULE|REGEN|REJECT)_(\d+)$/);
+  const m = data.match(/^(APPROVE|FORCE|SCHEDULE|REGEN|REJECT|RETRY|STOPRETRY)_(\d+)$/);
   if (!m) {
     try { answerFuroraCb_(cbId, "OK"); } catch (ignored) {}
     return;
@@ -1780,6 +1780,46 @@ function handleFuroraCallback_(cb) {
       editFuroraMarkup_(chatId, msg.message_id, {
         inline_keyboard: [[{ text: "🔄 Regenerating...", callback_data: "NOOP" }]]
       });
+      return;
+    }
+
+    if (action === "STOPRETRY") {
+      editFuroraMarkup_(chatId, msg.message_id, { inline_keyboard: [] });
+      sendFuroraMsg_(chatId, "🛑 Row " + rowNum + " এর video retry বন্ধ রাখা হয়েছে। Queue row অপরিবর্তিত আছে।");
+      return;
+    }
+
+    if (action === "RETRY") {
+      const props = PropertiesService.getScriptProperties();
+      const retryKey = "FURORA_CLIP_RETRY_" + rowNum;
+      const attempts = Number(props.getProperty(retryKey) || "0");
+      const map = getQueueHeaderMap_(sheet);
+      const currentStatus = map["Status"] ? String(sheet.getRange(rowNum, map["Status"]).getValue()).trim().toUpperCase() : "";
+      if (currentStatus !== "ERROR") {
+        sendFuroraMsg_(chatId, "⚠️ Row " + rowNum + " এখন ERROR অবস্থায় নেই; duplicate retry চালানো হয়নি।");
+        return;
+      }
+      if (attempts >= 5) {
+        sendFuroraMsg_(chatId, "⛔ Row " + rowNum + " এর সর্বোচ্চ ৫টি retry শেষ।");
+        editFuroraMarkup_(chatId, msg.message_id, { inline_keyboard: [] });
+        return;
+      }
+      props.setProperty(retryKey, String(attempts + 1));
+      try {
+        setQueueCells_(sheet, rowNum, {"Status":"SCRIPT_READY","Video Status":"PENDING","Last Error":""});
+        triggerFuroraWorkflow_(FURORA_CONFIG.GITHUB_GENERATE_WORKFLOW, {row_number:String(rowNum)});
+        markScheduledWorkflowDispatch_("generate");
+        editFuroraMarkup_(chatId, msg.message_id, {inline_keyboard:[[{
+          text:"⏳ Retry " + (attempts + 1) + "/5 running...", callback_data:"NOOP"
+        }]]});
+      } catch (dispatchErr) {
+        props.setProperty(retryKey, String(attempts));
+        setQueueCells_(sheet, rowNum, {
+          "Status":"ERROR","Video Status":"FAILED",
+          "Last Error":"Retry dispatch failed: " + String(dispatchErr.message || dispatchErr).substring(0,700)
+        });
+        sendFuroraErrorAlert_("Telegram clip retry dispatch", dispatchErr, "Row " + rowNum);
+      }
       return;
     }
 

@@ -2,6 +2,12 @@ name: Generate Furora Haven Video
 
 on:
   workflow_dispatch:
+    inputs:
+      row_number:
+        description: 'Optional exact Furora_Queue row to retry'
+        required: false
+        type: string
+        default: ''
   schedule:
     - cron: "*/30 * * * *"
 
@@ -46,6 +52,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          FURORA_TARGET_ROW: ${{ inputs.row_number }}
         run: python make_furora.py
       - name: Notify Telegram on workflow failure
         if: failure()

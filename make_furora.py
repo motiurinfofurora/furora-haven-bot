@@ -1885,12 +1885,24 @@ def main():
 
     target_row = None
     row_data = None
-    for idx in range(2, len(rows) + 1):
-        r = rows[idx - 1]
-        if len(r) >= status_idx and r[status_idx - 1].strip() == "SCRIPT_READY":
-            target_row = idx
-            row_data = r
-            break
+    requested_row = os.environ.get("FURORA_TARGET_ROW", "").strip()
+    if requested_row:
+        try:
+            requested_row_num = int(requested_row)
+        except ValueError:
+            raise RuntimeError("FURORA_TARGET_ROW must be a positive queue row number.")
+        if requested_row_num < 2 or requested_row_num > len(rows):
+            raise RuntimeError(f"Requested retry row {requested_row_num} does not exist.")
+        candidate = rows[requested_row_num - 1]
+        if len(candidate) < status_idx or candidate[status_idx - 1].strip() != "SCRIPT_READY":
+            raise RuntimeError(f"Requested retry row {requested_row_num} is not SCRIPT_READY; refusing to process another row.")
+        target_row, row_data = requested_row_num, candidate
+    else:
+        for idx in range(2, len(rows) + 1):
+            r = rows[idx - 1]
+            if len(r) >= status_idx and r[status_idx - 1].strip() == "SCRIPT_READY":
+                target_row, row_data = idx, r
+                break
 
     if not target_row:
         print("No SCRIPT_READY row found.")
@@ -1981,6 +1993,35 @@ def main():
         set_val("Status", "ERROR")
         set_val("Video Status", "FAILED")
         set_val("Last Error", str(e)[:900])
+        error_text = str(e)
+        retryable_clip_error = (
+            "Visual Quality Gate" in error_text and
+            any(term in error_text.lower() for term in ("verified clips", "verified clip", "matching footage", "insufficient"))
+        )
+        token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+        chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+        if retryable_clip_error and token and chat_id:
+            try:
+                message = (
+                    "⚠️ <b>Furora Haven: matching video clips পাওয়া যায়নি</b>\\n\\n"
+                    f"📌 Row: <b>{target_row}</b>\\n"
+                    "একই approved story অপরিবর্তিত রেখে নতুন footage search ও Gemini review করতে Retry চাপুন।\\n"
+                    "সর্বোচ্চ ৫টি manual retry অনুমোদিত।"
+                )
+                markup = json.dumps({"inline_keyboard": [[
+                    {"text": "🔁 Retry & Find Better Clips", "callback_data": f"RETRY_{target_row}"},
+                    {"text": "🛑 Stop", "callback_data": f"STOPRETRY_{target_row}"}
+                ]]})
+                response = requests.post(
+                    f"https://api.telegram.org/bot{token}/sendMessage",
+                    data={"chat_id": chat_id, "text": message, "parse_mode": "HTML", "reply_markup": markup},
+                    timeout=20
+                )
+                response.raise_for_status()
+                if not response.json().get("ok"):
+                    raise RuntimeError("Telegram did not accept the retry notification.")
+            except Exception as notify_error:
+                print("Retry notification failed: " + str(notify_error)[:240])
         raise
 
 
