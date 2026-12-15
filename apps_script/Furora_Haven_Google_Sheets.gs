@@ -1836,8 +1836,8 @@ function handleFuroraCallback_(cb) {
           callback_data: "NOOP"
         }]] });
         sendFuroraMsg_(chatId,
-          "🔁 <b>Retry: নতুন গল্প তৈরি হয়েছে</b>\n\n" +
-          "পুরোনো ব্যর্থ গল্পটি অপরিবর্তিত রাখা হয়েছে (Row " + rowNum + ")।\n" +
+          "🔁 <b>Retry: একই Queue Row-তে নতুন গল্প সেভ হয়েছে</b>\n\n" +
+          "ব্যর্থ Queue Row <b>" + rowNum + "</b> নতুন গল্প দিয়ে আপডেট হয়েছে। পুরোনো গল্প Story History-তে সংরক্ষিত।\n" +
           "নতুন, originality-checked গল্প: <b>Row " + result.rowNum + "</b>\n" +
           "Title: <b>" + escHtml_(result.title || "Furora Haven story") + "</b>\n" +
           dispatchText + "\n\n" +
