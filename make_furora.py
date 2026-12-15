@@ -804,22 +804,22 @@ def extract_story_beat_queries(script_context: str, keywords: str) -> List[str]:
     but translate its visible actions into compact search phrases and include
     both animals when a beat explicitly describes an interaction.
     """
-    sentences = [x.strip() for x in re.split(r"(?<=[.!?])\\s+", script_context or "") if x.strip()]
+    sentences = [x.strip() for x in re.split(r"(?<=[.!?])\s+", script_context or "") if x.strip()]
     queries = []
     previous_animals = []
     patterns = [
-        (r"\\b(help|helps|helping|rescue|rescues|rescuing|guide|guides|guiding|lead|leads|leading)\\b", "helping"),
-        (r"\\b(climb|climbs|climbing|stairs|staircase|steps)\\b", "climbing stairs"),
-        (r"\\b(nudge|nudges|nudging|paw|pawing|push|pushing|tap|tapping)\\b", "nudging"),
-        (r"\\b(cuddle|cuddling|snuggle|snuggling|hug|hugging)\\b", "cuddling"),
-        (r"\\b(play|plays|playing|chase|chasing|follow|following)\\b", "playing together"),
-        (r"\\b(jump|jumping|leap|leaping|hop|hopping)\\b", "jumping"),
-        (r"\\b(run|running|dash|dashing)\\b", "running"),
-        (r"\\b(splash|splashing|swim|swimming|puddle)\\b", "splashing water"),
-        (r"\\b(carry|carrying|deliver|delivering|fetch|fetching)\\b", "carrying"),
-        (r"\\b(peek|peeking|hide|hiding|emerge|emerging)\\b", "peeking"),
-        (r"\\b(flap|flapping|flutter|fluttering|fly|flying)\\b", "flying"),
-        (r"\\b(rest|resting|sleep|sleeping|lie|lying)\\b", "resting together"),
+        (r"\b(help|helps|helping|rescue|rescues|rescuing|guide|guides|guiding|lead|leads|leading)\b", "helping"),
+        (r"\b(climb|climbs|climbing|stairs|staircase|steps)\b", "climbing stairs"),
+        (r"\b(nudge|nudges|nudging|paw|pawing|push|pushing|tap|tapping)\b", "nudging"),
+        (r"\b(cuddle|cuddling|snuggle|snuggling|hug|hugging)\b", "cuddling"),
+        (r"\b(play|plays|playing|chase|chasing|follow|following)\b", "playing together"),
+        (r"\b(jump|jumping|leap|leaping|hop|hopping)\b", "jumping"),
+        (r"\b(run|running|dash|dashing)\b", "running"),
+        (r"\b(splash|splashing|swim|swimming|puddle)\b", "splashing water"),
+        (r"\b(carry|carrying|deliver|delivering|fetch|fetching)\b", "carrying"),
+        (r"\b(peek|peeking|hide|hiding|emerge|emerging)\b", "peeking"),
+        (r"\b(flap|flapping|flutter|fluttering|fly|flying)\b", "flying"),
+        (r"\b(rest|resting|sleep|sleeping|lie|lying)\b", "resting together"),
     ]
     for sentence in sentences[1:]:
         lower = sentence.lower()
@@ -827,7 +827,7 @@ def extract_story_beat_queries(script_context: str, keywords: str) -> List[str]:
         animals = extract_story_animal_keywords(sentence, "")
         if animals:
             previous_animals = animals[:2]
-        elif re.search(r"\\b(they|them|both|the pair|the two)\\b", lower) and previous_animals:
+        elif re.search(r"\b(they|them|both|the pair|the two)\b", lower) and previous_animals:
             # Resolve simple plural references to the animals introduced in the
             # immediately preceding beat; do not invent a new story subject.
             animals = previous_animals
@@ -847,10 +847,10 @@ def extract_story_beat_queries(script_context: str, keywords: str) -> List[str]:
         # Add a compact location/object phrase only when it is explicit in the beat.
         context_terms = []
         for pattern, label in [
-            (r"\\b(stairs|staircase|steps|porch)\\b", "stairs"),
-            (r"\\b(door|doorway|gate)\\b", "door"),
-            (r"\\b(pond|lake|river|water)\\b", "water"),
-            (r"\\b(ball|toy|stick|leaf|flower)\\b", "toy"),
+            (r"\b(stairs|staircase|steps|porch)\b", "stairs"),
+            (r"\b(door|doorway|gate)\b", "door"),
+            (r"\b(pond|lake|river|water)\b", "water"),
+            (r"\b(ball|toy|stick|leaf|flower)\b", "toy"),
         ]:
             if re.search(pattern, lower):
                 context_terms.append(label)
