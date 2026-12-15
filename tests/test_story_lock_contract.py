@@ -127,7 +127,7 @@ class StoryLockContractTests(unittest.TestCase):
     def test_pixabay_search_includes_common_stock_actions_and_maps_foraging(self):
         self.assertIn('"grooming"', self.python_text)
         self.assertIn('"playing park"', self.python_text)
-        self.assertIn("harvest|harvesting|pick|picking|collect|collecting", self.python_text)
+        self.assertIn("harvest|harvests|harvesting|pick|picks|picked|picking|collect|collects|collected|collecting", self.python_text)
         nodes = [
             item for item in self.tree.body
             if isinstance(item, ast.FunctionDef)
@@ -139,7 +139,25 @@ class StoryLockContractTests(unittest.TestCase):
             "A golden retriever spots a ripe tomato. The dog picks tomatoes in the garden.",
             "golden retriever, tomato"
         )
-        self.assertTrue(any("foraging" in query for query in queries))
+        self.assertTrue(any("foraging" in query for query in queries))\n        plural_queries = namespace["extract_story_beat_queries"](\n            "A golden retriever spots a ripe tomato. The dog picks tomatoes in the garden.",\n            "golden retriever, tomato"\n        )\n        self.assertTrue(any("foraging" in query for query in plural_queries))
+
+    def test_retry_uses_failed_story_as_seed_but_keeps_it_in_originality_archive(self):
+        retry_block = self.apps_text[
+            self.apps_text.index('if (action === "RETRY")'):
+            self.apps_text.index('const isApprove = action === "APPROVE"')
+        ]
+        self.assertIn('const oldTopic = String(map["Story Topic"]', retry_block)
+        self.assertIn('const oldTitle = String(map["Shorts Title"]', retry_block)
+        self.assertIn('const oldVoiceover = String(map["Voiceover Script"]', retry_block)
+        self.assertIn('enqueueFuroraStoryCore_(retrySeed, false, rowNum)', retry_block)
+        self.assertIn("getExistingTopicsAndTitles_(sheet, map)", self.apps_text)
+        self.assertIn("RETRY REMAKE REQUEST", retry_block)
+
+    def test_retry_rolls_back_queue_row_if_story_history_save_fails(self):
+        self.assertIn("retryBackup = sheet.getRange(rowNum, 1, 1, retryHeaders.length).getValues()[0]", self.apps_text)
+        self.assertIn("saveFuroraStoryHistory_(rowNum, story, finalAudit)", self.apps_text)
+        self.assertIn("sheet.getRange(rowNum, 1, 1, retryHeaders.length).setValues([retryBackup])", self.apps_text)
+        self.assertIn("the original Queue row was restored", self.apps_text)
 
     def test_visual_review_requires_direct_match_to_immutable_locked_story(self):
         self.assertIn("approved story below is LOCKED and IMMUTABLE", self.python_text)
