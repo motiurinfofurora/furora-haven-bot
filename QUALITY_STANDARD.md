@@ -14,8 +14,8 @@ Prioritize finished-video quality over generation volume. Automated checks canno
 - Each accepted clip must identify a story species in its stock-video tags; species-specific searches must match that species.
 - Reject cartoon, animation, illustration, 3D/CGI, toy, plush, game, mascot, and other synthetic-looking footage.
 - Never rewrite one animal species into another. Never use generic fallbacks such as cute puppy, cute kitten, cute rabbit, or cute animal.
-- Select a compact edit of 4–6 unique relevant clips for the normal 20–24 second target. For multi-species stories, require at least two verified clips per named species; if that coverage is unavailable, fail the row for review rather than inventing continuity.
-- Search using the opening hook and later story beats, including the species named in each beat. Interleave search coverage across species so one animal does not consume the full search budget.
+- Select a compact edit of 6–10 unique relevant clips for the normal 20–24 second target. For single-species stories, require at least six verified clips; for multi-species stories, require at least three verified clips per named species; if that coverage is unavailable, fail the row for review rather than inventing continuity.
+- Search using the opening hook and later story beats, including the species named in each beat. Interleave search coverage across species so one animal does not consume the full search budget. After beat-led queries, include broader common-action stock searches (running, walking, playing, jumping, swimming, grooming, eating) for the exact named species; Gemini Vision must still verify every clip against a visible locked-story beat.
 - Choose the strongest usable shots, then order the selected shots by the approved story-beat sequence. Do not mechanically alternate species or create an unrelated montage. Use each unique shot once; never loop clips to fill runtime.
 - Use restrained short dissolves; avoid repetitive wipes and artificial zooms.
 - Normalize shots to 1080x1920, square pixels, 30 FPS, and compatible pixel format. Preserve natural fur, eyes, and colors.

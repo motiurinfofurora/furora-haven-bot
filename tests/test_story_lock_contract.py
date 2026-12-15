@@ -110,6 +110,55 @@ class StoryLockContractTests(unittest.TestCase):
             self.python_text.index("per_species = []")
         )
 
+    def test_telegram_retry_replaces_failed_queue_row_with_a_new_story(self):
+        retry_block = self.apps_text[
+            self.apps_text.index('if (action === "RETRY")'):
+            self.apps_text.index('const isApprove = action === "APPROVE"')
+        ]
+        self.assertIn('enqueueFuroraStoryCore_(retrySeed, false, rowNum)', retry_block)
+        self.assertIn("function enqueueFuroraStoryCore_(topicOrIdea, isAutoIdea, replaceRowNum)", self.apps_text)
+        self.assertIn('String(sheet.getRange(rowNum, statusCol).getValue()).trim().toUpperCase() !== "ERROR"', self.apps_text)
+        self.assertIn('sheet.getRange(rowNum, 1, 1, retryHeaders.length).setValues([values])', self.apps_text)
+        self.assertIn("Keep the old story in the archive/avoid-list", self.apps_text)
+        self.assertIn("result.rowNum", retry_block)
+        self.assertIn('{ row_number: String(rowNum) }', self.apps_text)
+        self.assertNotIn("appendStoryRow_(sheet, record)", retry_block)
+
+    def test_pixabay_search_includes_common_stock_actions_and_maps_foraging(self):
+        self.assertIn('"grooming"', self.python_text)
+        self.assertIn('"playing park"', self.python_text)
+        self.assertIn("harvest|harvests|harvesting|pick|picks|picked|picking|collect|collects|collected|collecting", self.python_text)
+        nodes = [
+            item for item in self.tree.body
+            if isinstance(item, ast.FunctionDef)
+            and item.name in {"extract_story_animal_keywords", "simplify_query_keyword", "extract_story_beat_queries"}
+        ]
+        namespace = {"re": re, "List": List, "STRICT_BANNED_WORDS": set(), "SOFT_SANITIZE_MAP": {}}
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PYTHON_SOURCE), "exec"), namespace)
+        queries = namespace["extract_story_beat_queries"](
+            "A golden retriever spots a ripe tomato. The dog picks tomatoes in the garden.",
+            "golden retriever, tomato"
+        )
+        self.assertTrue(any("foraging" in query for query in queries))
+
+    def test_retry_uses_failed_story_as_seed_but_keeps_it_in_originality_archive(self):
+        retry_block = self.apps_text[
+            self.apps_text.index('if (action === "RETRY")'):
+            self.apps_text.index('const isApprove = action === "APPROVE"')
+        ]
+        self.assertIn('const oldTopic = String(map["Story Topic"]', retry_block)
+        self.assertIn('const oldTitle = String(map["Shorts Title"]', retry_block)
+        self.assertIn('const oldVoiceover = String(map["Voiceover Script"]', retry_block)
+        self.assertIn('enqueueFuroraStoryCore_(retrySeed, false, rowNum)', retry_block)
+        self.assertIn("getExistingTopicsAndTitles_(sheet, map)", self.apps_text)
+        self.assertIn("RETRY REMAKE REQUEST", retry_block)
+
+    def test_retry_rolls_back_queue_row_if_story_history_save_fails(self):
+        self.assertIn("retryBackup = sheet.getRange(rowNum, 1, 1, retryHeaders.length).getValues()[0]", self.apps_text)
+        self.assertIn("saveFuroraStoryHistory_(rowNum, story, finalAudit)", self.apps_text)
+        self.assertIn("sheet.getRange(rowNum, 1, 1, retryHeaders.length).setValues([retryBackup])", self.apps_text)
+        self.assertIn("the original Queue row was restored", self.apps_text)
+
     def test_visual_review_requires_direct_match_to_immutable_locked_story(self):
         self.assertIn("approved story below is LOCKED and IMMUTABLE", self.python_text)
         self.assertIn("story_match", self.python_text)
@@ -127,6 +176,22 @@ class StoryLockContractTests(unittest.TestCase):
         self.assertIn("Story Lock SHA256", self.python_text)
         self.assertIn("stored_lock != lock_hash", self.python_text)
         self.assertIn("refusing to render altered content", self.python_text)
+
+    def test_shot_allocator_prioritizes_hook_and_payoff_without_exceeding_sources(self):
+        nodes = [
+            item for item in self.tree.body
+            if isinstance(item, ast.FunctionDef) and item.name == "allocate_story_shot_durations"
+        ]
+        namespace = {"List": List}
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PYTHON_SOURCE), "exec"), namespace)
+        allocate = namespace["allocate_story_shot_durations"]
+        result = allocate([3.0, 3.0, 3.0], [1.5, 1.0, 1.4], 6.0)
+        self.assertAlmostEqual(sum(result), 6.0, places=6)
+        self.assertGreater(result[0], result[1])
+        self.assertGreater(result[2], result[1])
+        self.assertTrue(all(0.8 <= value <= 3.0 for value in result))
+        with self.assertRaises(ValueError):
+            allocate([0.7, 2.0], [1.0, 1.0], 2.0)
 
     def test_video_editor_uses_locked_story_beat_order(self):
         self.assertIn("def order_clips_for_retention(clips: List[str], scene_prompts: str", self.python_text)

@@ -52,7 +52,7 @@ OPENVERSE_AUDIO_API = "https://api.openverse.org/v1/audio/"
 VIDEO_WIDTH = 1080
 VIDEO_HEIGHT = 1920
 FPS = 30
-MIN_SHORT_DURATION = 18.0
+MIN_SHORT_DURATION = 16.0
 MAX_SHORT_DURATION = 50.0
 OUTRO_DURATION = 1.05  # brand mark overlays the moving final shot; no extra end-card duration
 
@@ -817,6 +817,10 @@ def extract_story_beat_queries(script_context: str, keywords: str) -> List[str]:
         (r"\b(run|running|dash|dashing)\b", "running"),
         (r"\b(splash|splashing|swim|swimming|puddle)\b", "splashing water"),
         (r"\b(carry|carrying|deliver|delivering|fetch|fetching)\b", "carrying"),
+        (r"\b(harvest|harvests|harvesting|pick|picks|picked|picking|collect|collects|collected|collecting)\b", "foraging"),
+        (r"\b(eat|eats|eating|feed|feeds|feeding)\b", "eating"),
+        (r"\b(groom|grooms|grooming|lick|licking|clean)\b", "grooming"),
+        (r"\b(look|looks|looking|watch|watches|watching|stare|staring)\b", "looking around"),
         (r"\b(peek|peeking|hide|hiding|emerge|emerging)\b", "peeking"),
         (r"\b(flap|flapping|flutter|fluttering|fly|flying)\b", "flying"),
         (r"\b(rest|resting|sleep|sleeping|lie|lying)\b", "resting together"),
@@ -1131,7 +1135,7 @@ def save_video_fingerprints(ws, story_id: str, clips: List[str], rendered_video:
         ws.append_rows(records, value_input_option="RAW")
 
 
-def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 7, script_context: str = "") -> List[str]:
+def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, script_context: str = "") -> List[str]:
     """Search bounded, story-specific queries and fail closed on species mismatch."""
     global TARGET_STORY_SPECIES
     api_key = os.environ.get("PIXABAY_API_KEY", "").strip()
@@ -1172,7 +1176,9 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 7, sc
     action_terms = [
         "playing outdoors", "running grass", "walking outdoors",
         "playing together", "swimming water", "splashing water",
-        "playing ball", "interacting", "in nature"
+        "playing ball", "interacting", "in nature", "jumping grass",
+        "chasing", "grooming", "stretching", "looking around",
+        "eating", "resting outdoors", "running field", "playing park"
     ]
     # Put the actual hook and later story beats first. Then interleave species searches
     # so a multi-animal episode does not spend its entire search budget on species one.
@@ -1214,15 +1220,15 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 7, sc
     for q in raw_kws:
         if any(_canonical_species(target) in q.lower() for target in TARGET_STORY_SPECIES):
             queries.append(q)
-    queries = list(dict.fromkeys(q[:90] for q in queries if q.strip()))[:36]
+    queries = list(dict.fromkeys(q[:90] for q in queries if q.strip()))[:48]
     accepted, seen_ids = [], set()
-    candidate_count, max_candidates, batch_size = 0, 60, 8
+    candidate_count, max_candidates, batch_size = 0, 80, 8
     excluded_terms = tuple(STRICT_BANNED_WORDS) + tuple(VISUAL_EXCLUDE_TERMS)
     durations = ["5.5", "5.8", "5.6", "5.7", "5.5", "5.8"]
     fingerprint_sheet = ensure_visual_fingerprint_sheet(get_google_sheet().spreadsheet)
     historical_fingerprints = load_visual_fingerprints(fingerprint_sheet)
     run_fingerprints = []
-    for round_no in range(6):
+    for round_no in range(8):
         batch, round_queries = [], queries[round_no * 6:(round_no + 1) * 6]
         print("Pixabay story-specific round " + str(round_no + 1) + ": " + str(len(round_queries)) + " queries; targets=" + ", ".join(TARGET_STORY_SPECIES))
         for query in round_queries:
@@ -1303,14 +1309,14 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 7, sc
         counts = {s: sum(1 for p in accepted if _canonical_species(VERIFIED_CLIP_METADATA.get(os.path.abspath(p), {}).get("species", "")) == s) for s in TARGET_STORY_SPECIES}
         print("Verified target footage counts: " + str(counts))
         if len(TARGET_STORY_SPECIES) == 1 and counts[TARGET_STORY_SPECIES[0]] >= needed: break
-        if len(TARGET_STORY_SPECIES) > 1 and all(counts[s] >= 2 for s in TARGET_STORY_SPECIES) and len(accepted) >= max(needed, 2 * len(TARGET_STORY_SPECIES)): break
+        if len(TARGET_STORY_SPECIES) > 1 and all(counts[s] >= 3 for s in TARGET_STORY_SPECIES) and len(accepted) >= max(needed, 3 * len(TARGET_STORY_SPECIES)): break
     counts = {s: sum(1 for p in accepted if _canonical_species(VERIFIED_CLIP_METADATA.get(os.path.abspath(p), {}).get("species", "")) == s) for s in TARGET_STORY_SPECIES}
     if len(TARGET_STORY_SPECIES) == 1:
-        if counts[TARGET_STORY_SPECIES[0]] < 4:
-            raise RuntimeError("Visual Quality Gate: fewer than four distinct verified clips for " + TARGET_STORY_SPECIES[0] + "; more footage is required.")
-    elif any(counts[s] < 2 for s in TARGET_STORY_SPECIES) or len(accepted) < 2 * len(TARGET_STORY_SPECIES):
-        raise RuntimeError("Visual Quality Gate: each locked-story species needs at least two verified clips.")
-    return accepted[:14]
+        if counts[TARGET_STORY_SPECIES[0]] < 6:
+            raise RuntimeError("Visual Quality Gate: fewer than six distinct verified clips for " + TARGET_STORY_SPECIES[0] + "; more footage is required.")
+    elif any(counts[s] < 3 for s in TARGET_STORY_SPECIES) or len(accepted) < 3 * len(TARGET_STORY_SPECIES):
+        raise RuntimeError("Visual Quality Gate: each locked-story species needs at least three verified clips.")
+    return accepted[:18]
 
 
 def create_subtitle_png(text: str, is_hook: bool, out_png: str):
@@ -1538,33 +1544,33 @@ def order_clips_for_retention(clips: List[str], scene_prompts: str = "") -> List
         species = _canonical_species(meta(path).get("species", ""))
         if species in targets: groups.setdefault(species, []).append(path)
     if not groups or any(not groups.get(s) for s in targets): raise RuntimeError("Selected footage does not cover every target species.")
-    if len(targets) == 2 and any(len(groups[s]) < 2 for s in targets): raise RuntimeError("Two-species story needs two verified clips per species.")
-    if len(targets) == 1 and len(groups[targets[0]]) < 4: raise RuntimeError("Fewer than four verified clips for target species.")
+    if len(targets) > 1 and any(len(groups[s]) < 3 for s in targets): raise RuntimeError("Multi-species story needs at least three verified clips per species.")
+    if len(targets) == 1 and len(groups[targets[0]]) < 6: raise RuntimeError("Fewer than six verified clips for target species.")
     ranked = {s: sorted(groups[s], key=lambda p: (beat_index(p), -action_score(p))) for s in targets}
     # Guarantee representation of each story animal, then fill only a compact edit
     # from the strongest remaining clips. Sort the final selection by narrative beat;
     # do not alternate species mechanically, which created disconnected montages.
     chosen = []
     for species in targets:
-        chosen.extend(ranked[species][:2] if len(targets) > 1 else ranked[species][:4])
+        chosen.extend(ranked[species][:3] if len(targets) > 1 else ranked[species][:6])
     chosen_ids = {os.path.abspath(p) for p in chosen}
     remaining = sorted(
         (p for p in clips if os.path.abspath(p) not in chosen_ids),
         key=lambda p: (beat_index(p), -action_score(p))
     )
     for path in remaining:
-        if len(chosen) >= 6:
+        if len(chosen) >= 10:
             break
         chosen.append(path)
     chosen.sort(key=lambda p: (beat_index(p), -action_score(p)))
-    if len(chosen) < 4: raise RuntimeError("Insufficient coherent footage; unrelated montage prohibited.")
+    if len(chosen) < 6: raise RuntimeError("Insufficient coherent footage; at least six verified shots are required; unrelated montage prohibited.")
     print("Selected story species: " + ", ".join(targets))
     print("Story-beat edit order: " + " | ".join(meta(p).get("species", "animal") + ": " + meta(p).get("visible_action", "moment") for p in chosen))
     return chosen
 def usable_footage_capacity(clips: List[str]) -> float:
     """Return verified source duration available after per-clip safety margins and xfade overlaps."""
-    if len(clips) < 4:
-        raise RuntimeError("Visual Edit Quality Gate: at least 4 unique relevant clips are required.")
+    if len(clips) < 6:
+        raise RuntimeError("Visual Edit Quality Gate: at least 6 unique relevant clips are required.")
     transition = 0.08
     source_total = 0.0
     for clip in clips:
@@ -1584,10 +1590,46 @@ def usable_footage_capacity(clips: List[str]) -> float:
     return max(0.0, source_total - transition * (len(clips) - 1))
 
 
+def allocate_story_shot_durations(source_limits: List[float], priorities: List[float], target_total: float, minimum: float = 0.80) -> List[float]:
+    """Allocate screen time by story importance while respecting every source clip's real duration."""
+    if not source_limits or len(source_limits) != len(priorities):
+        raise ValueError("Shot allocation requires matching non-empty source and priority lists.")
+    if any(limit < minimum for limit in source_limits):
+        raise ValueError("A source clip is shorter than the minimum usable shot duration.")
+    if any(weight <= 0 for weight in priorities):
+        raise ValueError("Shot priorities must be positive.")
+    capacity = sum(source_limits)
+    floor_total = minimum * len(source_limits)
+    if target_total < floor_total - 1e-6 or target_total > capacity + 1e-6:
+        raise ValueError("Requested edit duration is outside verified shot capacity.")
+    durations = [minimum] * len(source_limits)
+    remaining = target_total - floor_total
+    active = set(range(len(source_limits)))
+    while active and remaining > 1e-7:
+        weight_sum = sum(priorities[i] for i in active)
+        saturated = [
+            i for i in active
+            if source_limits[i] - durations[i] <= remaining * priorities[i] / weight_sum + 1e-9
+        ]
+        if not saturated:
+            for i in active:
+                durations[i] += remaining * priorities[i] / weight_sum
+            remaining = 0.0
+            break
+        for i in saturated:
+            extra = max(0.0, source_limits[i] - durations[i])
+            durations[i] += extra
+            remaining -= extra
+            active.remove(i)
+    if remaining > 1e-5:
+        raise RuntimeError("Could not distribute the requested timeline across verified clips.")
+    return durations
+
+
 def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) -> str:
     """Build an action-first edit; shorten to verified footage capacity without looping or stretching."""
-    if len(clips) < 4:
-        raise RuntimeError("Visual Edit Quality Gate: at least 4 unique relevant clips are required.")
+    if len(clips) < 6:
+        raise RuntimeError("Visual Edit Quality Gate: at least 6 unique relevant clips are required.")
 
     transition = 0.08
     source_limits = []
@@ -1617,7 +1659,7 @@ def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) ->
     usable_capacity = capacity_total - transition * (len(clips) - 1)
     if usable_capacity < MIN_SHORT_DURATION - 0.01:
         raise RuntimeError(
-            "Visual Edit Quality Gate: verified footage capacity is below the 18-second minimum "
+            "Visual Edit Quality Gate: verified footage capacity is below the 16-second minimum "
             f"({usable_capacity:.2f}s). Fetch more verified footage; do not loop or stretch."
         )
     if target_shot_total > capacity_total:
@@ -1625,25 +1667,27 @@ def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) ->
         target_shot_total = total_dur + transition * (len(clips) - 1)
         print(f"Adaptive duration: reducing edit to {total_dur:.2f}s to match verified footage capacity.")
 
-    shot_durations = [0.0] * len(clips)
-    active = set(range(len(clips)))
-    remaining = target_shot_total
-    while active and remaining > 0.001:
-        share = remaining / len(active)
-        saturated = [i for i in active if source_limits[i] - shot_durations[i] <= share]
-        if not saturated:
-            for i in active:
-                shot_durations[i] += share
-            remaining = 0.0
-            break
-        for i in saturated:
-            addition = max(0.0, source_limits[i] - shot_durations[i])
-            shot_durations[i] += addition
-            remaining -= addition
-            active.remove(i)
-
-    if remaining > 0.01 or any(d < 0.80 for d in shot_durations):
-        raise RuntimeError("Visual Edit Quality Gate: could not allocate a safe timeline across verified source clips.")
+    # Give the opening hook, high-motion actions, and final payoff more screen time.
+    # Every allocation remains bounded by the verified source clip's actual duration.
+    priorities = []
+    action_weights = {"jump": 0.30, "leap": 0.30, "run": 0.25, "chase": 0.30,
+                      "splash": 0.30, "swim": 0.20, "play": 0.18, "catch": 0.28,
+                      "pounce": 0.28, "fetch": 0.20, "climb": 0.18, "fly": 0.18,
+                      "flap": 0.12, "roll": 0.12, "spin": 0.12, "nudge": 0.10}
+    for index, clip in enumerate(clips):
+        metadata = VERIFIED_CLIP_METADATA.get(os.path.abspath(clip), {})
+        action = str(metadata.get("visible_action", "")).lower()
+        action_bonus = sum(value for word, value in action_weights.items()
+                           if re.search(r"\b" + re.escape(word) + r"s?\b", action))
+        priority = 1.0 + min(0.65, action_bonus)
+        if index == 0:
+            priority += 0.30  # immediate visual hook
+        if index == len(clips) - 1:
+            priority += 0.25  # closing payoff / emotional resolution
+        priorities.append(priority)
+    shot_durations = allocate_story_shot_durations(
+        source_limits, priorities, target_shot_total, minimum=0.80
+    )
 
     inputs, filters = [], []
     for i, (clip, shot_duration) in enumerate(zip(clips, shot_durations)):
@@ -1689,14 +1733,14 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
         raise RuntimeError(
             f"Duration Quality Gate: narration alone is {voice_dur:.2f}s; narration must leave at least one second of visual payoff within the 50-second maximum."
         )
-    # Aim for a natural narration-led runtime, bounded to 18–50 seconds and the
+    # Aim for a natural narration-led runtime, bounded to 16–50 seconds and the
     # actual verified source capacity. Never loop, freeze, or stretch source footage.
     desired_dur = min(MAX_SHORT_DURATION, max(MIN_SHORT_DURATION, voice_dur + 3.0))
     footage_capacity = usable_footage_capacity(clips)
     if footage_capacity < MIN_SHORT_DURATION:
         raise RuntimeError(
             f"Duration Quality Gate: only {footage_capacity:.2f}s of verified footage is available; "
-            "at least 18 seconds are required. Search for more verified clips."
+            "at least 16 seconds are required. Search for more verified clips."
         )
     total_dur = min(desired_dur, footage_capacity)
     if voice_dur > total_dur:
@@ -2005,7 +2049,7 @@ def main():
                 message = (
                     "⚠️ <b>Furora Haven: matching video clips পাওয়া যায়নি</b>\\n\\n"
                     f"📌 Row: <b>{target_row}</b>\\n"
-                    "একই approved story অপরিবর্তিত রেখে নতুন footage search ও Gemini review করতে Retry চাপুন।\\n"
+                    "আগের ব্যর্থ story lock অপরিবর্তিত থাকবে; Retry চাপলে নতুন, footage-feasible ও originality-checked story তৈরি করে নতুন Shorts বানানো হবে।\\n"
                     "সর্বোচ্চ ৫টি manual retry অনুমোদিত।"
                 )
                 markup = json.dumps({"inline_keyboard": [[

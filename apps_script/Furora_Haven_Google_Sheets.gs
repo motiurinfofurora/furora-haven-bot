@@ -436,6 +436,7 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     "These are clearly fictional voice-acted lines, not real animal speech; do not describe lip-sync or human-like animal mouth movement. " +
     "If dialogue adds no value, return an empty array.\n\n" +
     "PIXABAY SEARCH SEED: Supply exactly 3 searchable 2-3 word keywords combining the proposed animal species with a plausible visible action. These are discovery hints only, not evidence that matching footage exists. The Python generator will visually review downloaded clips and must reject unrelated, misleading, or unverified footage. These keywords are search hints only; the approved story remains locked and must never be rewritten to fit footage. If matching footage is insufficient, stop safely without changing the story. " +
+    "FOOTAGE FEASIBILITY GATE — MANDATORY BEFORE YOU INVENT THE PLOT: Design the story for footage realistically discoverable in a free stock-video library such as Pixabay. Prefer commonly filmed, visually clear animal actions: running, walking, jumping, playing, chasing, swimming, splashing, grooming, stretching, looking/peeking, interacting, cuddling, eating naturally, parent-and-young behavior, or simple species-appropriate movement. Use ordinary searchable settings such as grass, park, garden, pond, beach, farm, or home. Do NOT make the plot depend on a rare prop/action combination (for example, an animal harvesting a specific crop, operating a tool, carrying a precise object to a precise destination, opening a latch, or performing a human task). Avoid requiring the same individual animal, exact prop, exact location, or multi-step causal sequence to be proven across unrelated stock clips. Originality should come from the hook, framing, sequence, visual contrast, and emotional payoff—not an unsearchable stunt. Before returning JSON, test whether at least six distinct live-action clips of the named species visibly showing the described common actions could plausibly exist in stock footage. If not, discard the premise and create a simpler footage-feasible story. This must never weaken later visual verification.\n\n" +
     "FOOTAGE TRUTH / EDITABILITY: Never design a story that depends on a rare, impossible-to-find exact action shot. Prefer simple, physically plausible actions that can be covered by real footage of the same species. If an exact action clip is unavailable, the video editor may use a genuinely relevant clip and reshape its presentation through tight cropping, reframing, clip ordering, speed adjustment within natural limits, color matching, sound design, and a clear voiceover. Editing may clarify or emphasize what the footage actually shows; it MUST NOT falsely depict a different action, species, animal identity, rescue, contact, or outcome. Never rely on unrelated species or pretend a generic clip proves a story event. If the required story beats cannot be shown honestly with available footage, fail the generation or request a newly generated scene rather than inserting unrelated clips.\n\n" +
     "CHANNEL INSIGHTS / LEARN WITHOUT COPYING: " + ctx.recentInsights + "\n" +
     "Use performance insights only to understand broad audience response (for example, clear hooks, visual progression, " +
@@ -1152,7 +1153,7 @@ function enqueueFuroraStory_(topicOrIdea, isAutoIdea) {
 }
 
 // Core function: caller must already hold the ScriptLock, or use enqueueFuroraStory_ wrapper.
-function enqueueFuroraStoryCore_(topicOrIdea, isAutoIdea) {
+function enqueueFuroraStoryCore_(topicOrIdea, isAutoIdea, replaceRowNum) {
     const sheet = getQueueSheet_();
     const map = getQueueHeaderMap_(sheet);
     const history = getExistingTopicsAndTitles_(sheet, map);
@@ -1184,7 +1185,7 @@ function enqueueFuroraStoryCore_(topicOrIdea, isAutoIdea) {
     const storyKeywords = (story.keywords || []).join(", ");
     const storyStyle = String(story.creative_style || "");
     const storyLock = furoraStoryLockHash_([storyId, storyTopic, storyTitle, storyVoiceover, storyScenes, storyKeywords, storyStyle]);
-    const rowNum = appendStoryRow_(sheet, {
+    const record = {
       "Story ID": storyId,
       "Date Added": new Date(),
       "Story Topic": storyTopic,
@@ -1207,16 +1208,47 @@ function enqueueFuroraStoryCore_(topicOrIdea, isAutoIdea) {
       "Copyright Check": compliance.copyright,
       "Metadata Check": compliance.metadata,
       "Platform Preflight": compliance.platformPreflight,
-      "Compliance Issues": compliance.issues,
-      "Last Compliance Check (UTC)": compliance.checkedAt
-    });
-
-    saveFuroraStoryHistory_(rowNum, story, finalAudit);
+      "Compliance Issues": compliance.issues
+    };
+    let rowNum;
+    let retryBackup = null;
+    let retryHeaders = null;
+    if (replaceRowNum !== undefined && replaceRowNum !== null && replaceRowNum !== "") {
+      rowNum = Number(replaceRowNum);
+      const statusCol = map["Status"];
+      if (!Number.isInteger(rowNum) || rowNum < 2 || rowNum > sheet.getLastRow() || !statusCol ||
+          String(sheet.getRange(rowNum, statusCol).getValue()).trim().toUpperCase() !== "ERROR") {
+        throw new Error("Retry overwrite blocked: target Queue row is invalid or no longer ERROR.");
+      }
+      retryHeaders = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(h => String(h).trim());
+      retryBackup = sheet.getRange(rowNum, 1, 1, retryHeaders.length).getValues()[0];
+      const values = retryHeaders.map(header => Object.prototype.hasOwnProperty.call(record, header) ? record[header] : "");
+      try {
+        sheet.getRange(rowNum, 1, 1, retryHeaders.length).setValues([values]);
+        saveFuroraStoryHistory_(rowNum, story, finalAudit);
+      } catch (writeErr) {
+        // Keep the final Queue clean: if history persistence fails, restore the
+        // exact failed row rather than leaving a half-committed replacement.
+        try {
+          sheet.getRange(rowNum, 1, 1, retryHeaders.length).setValues([retryBackup]);
+          SpreadsheetApp.flush();
+        } catch (rollbackErr) {
+          throw new Error("Retry save failed and automatic rollback also failed. Original error: " +
+            String(writeErr.message || writeErr) + "; rollback error: " +
+            String(rollbackErr.message || rollbackErr));
+        }
+        throw new Error("Retry save failed; the original Queue row was restored. " +
+          String(writeErr.message || writeErr));
+      }
+    } else {
+      rowNum = appendStoryRow_(sheet, record);
+      saveFuroraStoryHistory_(rowNum, story, finalAudit);
+    }
 
     let dispatched = false;
     let dispatchErr = "";
     try {
-      dispatched = triggerFuroraWorkflow_(FURORA_CONFIG.GITHUB_GENERATE_WORKFLOW);
+      dispatched = triggerFuroraWorkflow_(FURORA_CONFIG.GITHUB_GENERATE_WORKFLOW, { row_number: String(rowNum) });
       if (dispatched) markScheduledWorkflowDispatch_("generate");
     } catch (e) {
       dispatchErr = String(e.message).substring(0, 400);
@@ -1800,25 +1832,51 @@ function handleFuroraCallback_(cb) {
         return;
       }
       if (attempts >= 5) {
-        sendFuroraMsg_(chatId, "⛔ Row " + rowNum + " এর সর্বোচ্চ ৫টি retry শেষ।");
+        sendFuroraMsg_(chatId, "⛔ Row " + rowNum + " এর সর্বোচ্চ ৫টি নতুন-story retry শেষ।");
         editFuroraMarkup_(chatId, msg.message_id, { inline_keyboard: [] });
         return;
       }
-      props.setProperty(retryKey, String(attempts + 1));
+
+      // Generate and originality-check a fresh story first, then replace this
+      // ERROR row in place. The old story remains preserved in Story History.
       try {
-        setQueueCells_(sheet, rowNum, {"Status":"SCRIPT_READY","Video Status":"PENDING","Last Error":""});
-        triggerFuroraWorkflow_(FURORA_CONFIG.GITHUB_GENERATE_WORKFLOW, {row_number:String(rowNum)});
-        markScheduledWorkflowDispatch_("generate");
-        editFuroraMarkup_(chatId, msg.message_id, {inline_keyboard:[[{
-          text:"⏳ Retry " + (attempts + 1) + "/5 running...", callback_data:"NOOP"
-        }]]});
-      } catch (dispatchErr) {
-        props.setProperty(retryKey, String(attempts));
-        setQueueCells_(sheet, rowNum, {
-          "Status":"ERROR","Video Status":"FAILED",
-          "Last Error":"Retry dispatch failed: " + String(dispatchErr.message || dispatchErr).substring(0,700)
-        });
-        sendFuroraErrorAlert_("Telegram clip retry dispatch", dispatchErr, "Row " + rowNum);
+        const oldTopic = String(map["Story Topic"] ? sheet.getRange(rowNum, map["Story Topic"]).getValue() : "").trim();
+        const oldTitle = String(map["Shorts Title"] ? sheet.getRange(rowNum, map["Shorts Title"]).getValue() : "").trim();
+        const oldVoiceover = String(map["Voiceover Script"] ? sheet.getRange(rowNum, map["Voiceover Script"]).getValue() : "").trim();
+        if (!oldTopic && !oldTitle && !oldVoiceover) {
+          throw new Error("Failed story details are missing; safe retry cannot build a related fresh concept.");
+        }
+        const retrySeed = [
+          "RETRY REMAKE REQUEST: Create a new, footage-feasible Furora Haven story inspired only by the broad emotional intent of this failed episode. Do not reuse its exact plot, hook, action sequence, animal roles, props, reveal, or ending. Use common, searchable real animal behaviors and ordinary settings; make the new story materially distinct from every story in the Queue and Story History, including this failed story.",
+          "FAILED STORY TOPIC: " + oldTopic,
+          "FAILED STORY TITLE: " + oldTitle,
+          "FAILED STORY NARRATION: " + oldVoiceover
+        ].join("\\n");
+        // Keep the old story in the archive/avoid-list while replacing this same
+        // ERROR row only after a new candidate passes originality and compliance.
+        const result = enqueueFuroraStoryCore_(retrySeed, false, rowNum);
+        if (!result || result.busy || !result.rowNum) {
+          throw new Error("নতুন story Queue-তে তৈরি করা যায়নি।");
+        }
+        props.setProperty(retryKey, String(attempts + 1));
+        const dispatchText = result.dispatched
+          ? "ভিডিও জেনারেশন শুরু হয়েছে 🚀"
+          : "নতুন গল্প Queue-তে তৈরি হয়েছে, তবে workflow dispatch নিশ্চিত হয়নি।";
+        editFuroraMarkup_(chatId, msg.message_id, { inline_keyboard: [[{
+          text: "✅ Row " + result.rowNum + " Updated",
+          callback_data: "NOOP"
+        }]] });
+        sendFuroraMsg_(chatId,
+          "🔁 <b>Retry: একই Queue Row-তে নতুন ইউনিক গল্প সেভ হয়েছে</b>\n\n" +
+          "ব্যর্থ Queue Row <b>" + rowNum + "</b> একই আইডিয়া থেকে নতুনভাবে তৈরি, ফুটেজ-উপযোগী ইউনিক গল্প দিয়ে আপডেট হয়েছে। পুরোনো গল্প Story History-তে সংরক্ষিত।\n" +
+          "নতুন, originality-checked গল্প: <b>Row " + result.rowNum + "</b>\n" +
+          "Title: <b>" + escHtml_(result.title || "Furora Haven story") + "</b>\n" +
+          dispatchText + "\n\n" +
+          "নতুন ভিডিও প্রস্তুত হলে Telegram preview আসবে।");
+      } catch (retryErr) {
+        sendFuroraErrorAlert_("Telegram new-story retry", retryErr, "Failed row " + rowNum);
+        sendFuroraMsg_(chatId, "❌ নতুন গল্প তৈরি/dispatch করা যায়নি। Queue row-এর আগের ডেটা অপরিবর্তিত আছে। Details: <code>" +
+          escHtml_(String(retryErr.message || retryErr).substring(0, 500)) + "</code>");
       }
       return;
     }
