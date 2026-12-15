@@ -23,10 +23,21 @@ class VideoGenerationRuntimeGuardTests(unittest.TestCase):
         source = (ROOT / "make_furora.py").read_text(encoding="utf-8")
         workflow = (ROOT / ".github/workflows/generate_furora.yml").read_text(encoding="utf-8")
         self.assertIn("FURORA_NO_WORK_PENDING", source)
+        self.assertIn("FURORA_ROW_NOT_READY", source)
         self.assertIn("FURORA_VIDEO_GENERATED row=", source)
         self.assertIn("python -u make_furora.py", workflow)
         self.assertIn("Verify generation outcome", workflow)
         self.assertIn("No video was generated in this run.", workflow)
+
+    def test_stale_processing_rows_are_recovered_without_duplicate_release(self):
+        source = (ROOT / "make_furora.py").read_text(encoding="utf-8")
+        self.assertIn('if current_status == "PROCESSING":', source)
+        self.assertIn("FURORA_RECOVERED_STALE_PROCESSING", source)
+        self.assertIn("reason=existing_release", source)
+        self.assertIn("set_val(" + '"Release ID"' + ", rel_id)", source)
+        self.assertIn("Use the Telegram Retry button to create a fresh", source)
+        workflow = (ROOT / ".github/workflows/generate_furora.yml").read_text(encoding="utf-8")
+        self.assertIn("FURORA_ROW_NOT_READY", workflow)
 
 
 if __name__ == "__main__":
