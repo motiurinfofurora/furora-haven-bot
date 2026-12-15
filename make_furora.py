@@ -817,6 +817,10 @@ def extract_story_beat_queries(script_context: str, keywords: str) -> List[str]:
         (r"\b(run|running|dash|dashing)\b", "running"),
         (r"\b(splash|splashing|swim|swimming|puddle)\b", "splashing water"),
         (r"\b(carry|carrying|deliver|delivering|fetch|fetching)\b", "carrying"),
+        (r"\b(harvest|harvesting|pick|picking|collect|collecting)\b", "foraging"),
+        (r"\b(eat|eats|eating|feed|feeds|feeding)\b", "eating"),
+        (r"\b(groom|grooms|grooming|lick|licking|clean)\b", "grooming"),
+        (r"\b(look|looks|looking|watch|watches|watching|stare|staring)\b", "looking around"),
         (r"\b(peek|peeking|hide|hiding|emerge|emerging)\b", "peeking"),
         (r"\b(flap|flapping|flutter|fluttering|fly|flying)\b", "flying"),
         (r"\b(rest|resting|sleep|sleeping|lie|lying)\b", "resting together"),
@@ -1172,7 +1176,9 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 7, sc
     action_terms = [
         "playing outdoors", "running grass", "walking outdoors",
         "playing together", "swimming water", "splashing water",
-        "playing ball", "interacting", "in nature"
+        "playing ball", "interacting", "in nature", "jumping grass",
+        "chasing", "grooming", "stretching", "looking around",
+        "eating", "resting outdoors", "running field", "playing park"
     ]
     # Put the actual hook and later story beats first. Then interleave species searches
     # so a multi-animal episode does not spend its entire search budget on species one.
