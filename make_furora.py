@@ -52,6 +52,7 @@ OPENVERSE_AUDIO_API = "https://api.openverse.org/v1/audio/"
 VIDEO_WIDTH = 1080
 VIDEO_HEIGHT = 1920
 FPS = 30
+SHOT_TRANSITION_SECONDS = 0.14
 MIN_SHORT_DURATION = 20.0
 MAX_SHORT_DURATION = 24.0
 OUTRO_DURATION = 1.05  # brand mark overlays the moving final shot; no extra end-card duration
@@ -1637,7 +1638,7 @@ def usable_footage_capacity(clips: List[str]) -> float:
     """Return verified source duration available after per-clip safety margins and xfade overlaps."""
     if len(clips) < 6:
         raise RuntimeError("Visual Edit Quality Gate: at least 6 unique relevant clips are required.")
-    transition = 0.08
+    transition = SHOT_TRANSITION_SECONDS
     source_total = 0.0
     for clip in clips:
         probe = subprocess.run(
@@ -1654,6 +1655,29 @@ def usable_footage_capacity(clips: List[str]) -> float:
             raise RuntimeError("Visual Edit Quality Gate: verified source clip is shorter than 0.85 seconds; fetch another usable shot: " + clip)
         source_total += usable
     return max(0.0, source_total - transition * (len(clips) - 1))
+
+
+def build_story_motion_filter(shot_index: int, duration: float, is_hook: bool = False) -> str:
+    """Create restrained, shot-specific camera motion and a moving light-sweep accent.
+
+    Different shots use different pan directions and speeds so reused source footage
+    does not feel like the same static frame repeated. The effect never invents
+    animal movement or covers the verified subject.
+    """
+    zoom_step = 0.00115 if is_hook else (0.00062 + (shot_index % 3) * 0.00008)
+    max_zoom = 1.105 if is_hook else 1.055
+    pan_phase = (shot_index % 4) * 1.570796
+    pan_x = "iw/2-(iw/zoom/2)+sin(on/38+" + format(pan_phase, ".3f") + ")*14"
+    pan_y = "ih/2-(ih/zoom/2)+cos(on/47+" + format(pan_phase, ".3f") + ")*10"
+    sweep_speed = 520 if is_hook else 360 + (shot_index % 3) * 55
+    sweep_alpha = "0.085" if is_hook else "0.045"
+    # The moving translucent sweep is a subtle motion-graphic accent, not a caption/UI.
+    return (
+        "zoompan=z='min(zoom+" + format(zoom_step, ".5f") + "," + format(max_zoom, ".3f") +
+        ")':x='" + pan_x + "':y='" + pan_y + "':d=1:s=1080x1920:fps=30,"
+        "drawbox=x='mod(t*" + str(sweep_speed) + "+" + str((shot_index * 173) % 900) +
+        ",1320)-120':y=0:w=72:h=ih:color=0xF6BE4A@" + sweep_alpha + ":t=fill"
+    )
 
 
 def build_adaptive_visual_shots(clips: List[str], work_dir: str) -> List[str]:
@@ -1682,7 +1706,7 @@ def build_adaptive_visual_shots(clips: List[str], work_dir: str) -> List[str]:
     selected = clips[:3]
     source_durations = {os.path.abspath(path): duration_of(path) for path in selected}
     shot_paths: List[str] = []
-    transition = 0.08
+    transition = SHOT_TRANSITION_SECONDS
     target_source_total = MAX_SHORT_DURATION + transition * 5
     live_durations = [min(2.4, source_durations[os.path.abspath(path)] - 0.10) for path in selected]
     if any(value < 0.80 for value in live_durations):
@@ -1693,9 +1717,10 @@ def build_adaptive_visual_shots(clips: List[str], work_dir: str) -> List[str]:
         start_at = max(0.0, (source_duration - live_duration) * 0.5)
         output = os.path.join(work_dir, "adaptive_live_" + str(index) + ".mp4")
         fade_out_start = max(0.0, live_duration - 0.14)
+        motion_filter = build_story_motion_filter(index, live_duration, is_hook=(index == 0))
         vf = (
-            "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"
-            "eq=contrast=1.05:saturation=1.08:brightness=0.002,"
+            "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920," +
+            motion_filter + ",eq=contrast=1.05:saturation=1.08:brightness=0.002,"
             "fade=t=in:st=0:d=0.12,fade=t=out:st=" + format(fade_out_start, ".3f") +
             ":d=0.12,setsar=1,format=yuv420p"
         )
@@ -1757,10 +1782,10 @@ def build_adaptive_visual_shots(clips: List[str], work_dir: str) -> List[str]:
 
         output = os.path.join(work_dir, "adaptive_motion_" + str(index) + ".mp4")
         frame_count = max(1, int(round(still_duration * FPS)))
-        zoom = "zoompan=z='min(zoom+0.00035,1.045)':d=1:s=1080x1920:fps=30"
+        motion_filter = build_story_motion_filter(index + len(selected), still_duration, is_hook=False)
         subprocess.run(
             ["ffmpeg", "-y", "-threads", "2", "-loop", "1", "-framerate", str(FPS),
-             "-i", still_path, "-vf", zoom + ",format=yuv420p", "-frames:v", str(frame_count),
+             "-i", still_path, "-vf", motion_filter + ",format=yuv420p", "-frames:v", str(frame_count),
              "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
              "-pix_fmt", "yuv420p", "-r", str(FPS), output],
             check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
@@ -1821,7 +1846,7 @@ def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) ->
     if len(clips) < 6:
         raise RuntimeError("Visual Edit Quality Gate: at least 6 unique relevant clips are required.")
 
-    transition = 0.08
+    transition = SHOT_TRANSITION_SECONDS
     source_limits = []
     for clip in clips:
         probe = subprocess.run(
@@ -1892,10 +1917,13 @@ def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) ->
     for i in range(1, len(clips)):
         label = "xf" + str(i)
         offset = max(0.0, elapsed - transition)
+        transition_style = ("fade", "smoothleft", "wipeleft", "dissolve")[(i - 1) % 4]
         filters.append(
-            "[" + previous + "][v" + str(i) + "]xfade=transition=fade:duration=" +
-            format(transition, ".3f") + ":offset=" + format(offset, ".3f") + "[" + label + "]"
+            "[" + previous + "][v" + str(i) + "]xfade=transition=" + transition_style +
+            ":duration=" + format(transition, ".3f") + ":offset=" + format(offset, ".3f") + "[" + label + "]"
         )
+        print("Story-continuity cut " + str(i) + ": " + transition_style +
+              " (" + format(transition, ".2f") + "s)")
         elapsed += shot_durations[i] - transition
         previous = label
     output = os.path.join(work_dir, "stitched.mp4")
