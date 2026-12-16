@@ -1611,7 +1611,7 @@ def order_clips_for_retention(clips: List[str], scene_prompts: str = "") -> List
     for path in clips:
         species = _canonical_species(meta(path).get("species", ""))
         if species in targets: groups.setdefault(species, []).append(path)
-    if not groups or any(not groups.get(s) for s in targets): raise RuntimeError("Selected footage does not cover every target species.")
+    if not groups or any(not groups.get(s) for s in targets): raise RuntimeError("Visual Quality Gate: no verified clip for every required target species.")
     # One independently verified clip per required species is enough to start the
     # adaptive edit. The renderer will create additional cinematic still-shots from
     # distinct frames of these clips; it never substitutes an unverified species.
