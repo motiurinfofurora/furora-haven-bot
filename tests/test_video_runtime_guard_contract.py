@@ -45,6 +45,18 @@ class VideoGenerationRuntimeGuardTests(unittest.TestCase):
         self.assertIn("FURORA_VISUAL_RETRY_REQUIRED", workflow)
         self.assertIn("safe content stop, not a runner crash", workflow)
 
+    def test_pending_telegram_approval_recovery_is_durable_and_release_safe(self):
+        source = (ROOT / "make_furora.py").read_text(encoding="utf-8")
+        self.assertIn("def recover_pending_telegram_approvals", source)
+        self.assertIn("recover_pending_telegram_approvals(sheet, rows, col)", source)
+        self.assertIn("FURORA_TELEGRAM_APPROVAL_RECOVERED row=", source)
+        self.assertIn("FURORA_TELEGRAM_APPROVAL_RETRY_PENDING row=", source)
+        self.assertIn("trusted_prefix = \"https://github.com/\" + GITHUB_REPO + \"/releases/download/\"", source)
+        self.assertIn('sheet.update_cell(row_num, col["Status"], "PENDING_APPROVAL")', source)
+        self.assertIn('sheet.update_cell(row_num, col["Telegram Message ID"], delivered_id)', source)
+        self.assertIn("APPROVE_", source)
+        self.assertIn("SCHEDULE_", source)
+
     def test_telegram_preview_failure_does_not_mark_uploaded_video_failed(self):
         source = (ROOT / "make_furora.py").read_text(encoding="utf-8")
         self.assertIn("Telegram video preview failed after release upload", source)

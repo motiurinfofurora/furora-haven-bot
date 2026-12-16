@@ -2103,6 +2103,142 @@ def send_telegram_preview(video_path: str, thumb_path: str, row_num: int, title:
     return str(msg.get("video", {}).get("file_id", "")), str(msg["message_id"])
 
 
+def recover_pending_telegram_approvals(sheet, rows: List[List[str]], col: Dict[str, int]) -> int:
+    """
+    Retry Telegram approval delivery for rows whose MP4 is already released but
+    whose Telegram message ID was never saved. This runs before new generation,
+    so an old completed release is never regenerated just because Telegram failed.
+    """
+    required = ("Status", "Video Status", "Release ID", "Video URL", "Telegram Message ID")
+    if any(name not in col for name in required):
+        print("FURORA_TELEGRAM_RECOVERY_SKIPPED reason=missing_columns")
+        return 0
+
+    def value(row: List[str], name: str) -> str:
+        index = col[name] - 1
+        return str(row[index] or "").strip() if len(row) > index else ""
+
+    for row_num in range(2, len(rows) + 1):
+        row = rows[row_num - 1]
+        status = value(row, "Status").upper()
+        video_status = value(row, "Video Status").upper()
+        release_id = value(row, "Release ID")
+        video_url = value(row, "Video URL")
+        message_id = value(row, "Telegram Message ID")
+        if status not in ("ERROR", "PENDING_APPROVAL") or video_status not in ("FAILED", "COMPLETED"):
+            continue
+        if not release_id or not video_url or message_id:
+            continue
+        # Only retry trusted HTTPS GitHub Release assets belonging to this repo.
+        trusted_prefix = "https://github.com/" + GITHUB_REPO + "/releases/download/"
+        if not video_url.startswith(trusted_prefix):
+            print(f"FURORA_TELEGRAM_RECOVERY_SKIPPED row={row_num} reason=untrusted_release_url")
+            continue
+
+        title_col = col.get("Shorts Title")
+        mood_col = col.get("Content Mood")
+        title = str(row[title_col - 1] or "").strip() if title_col and len(row) >= title_col else "Furora Haven Animal Story"
+        mood = str(row[mood_col - 1] or "").strip() if mood_col and len(row) >= mood_col else "emotional_bond"
+        delivered_id = ""
+        delivery_method = ""
+
+        try:
+            with tempfile.TemporaryDirectory(prefix=f"furora_telegram_recovery_{row_num}_") as tmp:
+                video_path = os.path.join(tmp, f"furora_row_{row_num}.mp4")
+                last_download_error = None
+                for attempt in range(1, 4):
+                    try:
+                        with requests.get(video_url, stream=True, timeout=(15, 90)) as response:
+                            response.raise_for_status()
+                            with open(video_path, "wb") as output:
+                                for chunk in response.iter_content(chunk_size=1024 * 1024):
+                                    if chunk:
+                                        output.write(chunk)
+                        if os.path.getsize(video_path) < 100_000:
+                            raise RuntimeError("Downloaded release MP4 is unexpectedly small.")
+                        last_download_error = None
+                        break
+                    except Exception as exc:
+                        last_download_error = exc
+                        if os.path.exists(video_path):
+                            os.remove(video_path)
+                        if attempt < 3:
+                            time.sleep(attempt * 3)
+                if last_download_error:
+                    raise RuntimeError("Release MP4 download failed: " + str(last_download_error)[:300])
+
+                try:
+                    _, delivered_id = send_telegram_preview(video_path, "", row_num, title, mood)
+                    delivery_method = "video_preview"
+                except Exception as preview_error:
+                    print(f"FURORA_TELEGRAM_VIDEO_PREVIEW_RETRY_FAILED row={row_num}: {str(preview_error)[:250]}")
+                    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+                    chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+                    markup = json.dumps({
+                        "inline_keyboard": [
+                            [
+                                {"text": "✅ Approve (Queue)", "callback_data": f"APPROVE_{row_num}"},
+                                {"text": "⚡ Force Now", "callback_data": f"FORCE_{row_num}"}
+                            ],
+                            [
+                                {"text": "⏰ Schedule", "callback_data": f"SCHEDULE_{row_num}"},
+                                {"text": "🔄 Regen", "callback_data": f"REGEN_{row_num}"},
+                                {"text": "❌ Reject", "callback_data": f"REJECT_{row_num}"}
+                            ]
+                        ]
+                    })
+                    fallback_error = None
+                    for attempt in range(1, 4):
+                        try:
+                            fallback = requests.post(
+                                f"https://api.telegram.org/bot{token}/sendMessage",
+                                data={
+                                    "chat_id": chat_id,
+                                    "text": (
+                                        f"🐾 <b>Furora Haven Video Ready — Row {row_num}</b>\\n\\n"
+                                        "ভিডিওটি GitHub Release-এ সংরক্ষিত আছে। Telegram video preview পাঠানো যায়নি; নিচের লিংক থেকে দেখুন।\\n"
+                                        f"🎬 <a href=\"{html.escape(video_url, quote=True)}\">ভিডিওটি দেখুন</a>\\n\\n"
+                                        "নিচের বাটন দিয়ে Approve / Schedule করতে পারবেন।"
+                                    ),
+                                    "parse_mode": "HTML",
+                                    "reply_markup": markup
+                                },
+                                timeout=(10, 25)
+                            )
+                            fallback.raise_for_status()
+                            data = fallback.json()
+                            if not data.get("ok"):
+                                raise RuntimeError("Telegram sendMessage returned ok=false.")
+                            delivered_id = str(data["result"]["message_id"])
+                            delivery_method = "release_link"
+                            fallback_error = None
+                            break
+                        except Exception as exc:
+                            fallback_error = exc
+                            if attempt < 3:
+                                time.sleep(attempt * 4)
+                    if fallback_error:
+                        raise RuntimeError("Telegram video preview and approval-link delivery both failed: " + str(fallback_error)[:350])
+
+            # Persist only after Telegram confirms delivery; failed notifications remain retryable.
+            sheet.update_cell(row_num, col["Telegram Message ID"], delivered_id)
+            sheet.update_cell(row_num, col["Video Status"], "COMPLETED")
+            sheet.update_cell(row_num, col["Status"], "PENDING_APPROVAL")
+            last_error_col = col.get("Last Error")
+            if last_error_col:
+                sheet.update_cell(row_num, last_error_col, "")
+            print(f"FURORA_TELEGRAM_APPROVAL_RECOVERED row={row_num} method={delivery_method} message_id={delivered_id}")
+            return 1
+        except Exception as exc:
+            last_error_col = col.get("Last Error")
+            if last_error_col:
+                sheet.update_cell(row_num, last_error_col, "Telegram approval notification pending; will retry automatically: " + str(exc)[:650])
+            print(f"FURORA_TELEGRAM_APPROVAL_RETRY_PENDING row={row_num}: {str(exc)[:400]}")
+            # One pending row per run avoids monopolizing the generator's time budget.
+            return 0
+    return 0
+
+
 def main():
     sheet = get_google_sheet()
     headers = [str(h).strip() for h in sheet.row_values(1)]
@@ -2113,6 +2249,10 @@ def main():
         col["Character Dialogue"] = len(headers) + 1
         sheet.update_cell(1, col["Character Dialogue"], "Character Dialogue")
     rows = sheet.get_all_values()
+
+    # Repair completed releases whose Telegram approval message was not delivered.
+    # This runs before selecting a new SCRIPT_READY story and never regenerates an MP4.
+    recover_pending_telegram_approvals(sheet, rows, col)
 
     status_idx = col.get("Status")
     if not status_idx:
