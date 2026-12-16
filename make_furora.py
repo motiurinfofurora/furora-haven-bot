@@ -1616,7 +1616,7 @@ def order_clips_for_retention(clips: List[str], scene_prompts: str = "") -> List
     # adaptive edit. The renderer will create additional cinematic still-shots from
     # distinct frames of these clips; it never substitutes an unverified species.
     ranked = {s: sorted(groups[s], key=lambda p: (beat_index(p), -action_score(p))) for s in targets}
-    # Do not alternate species mechanically; preserve verified story-beat order in the final edit.
+    # do not alternate species mechanically; preserve verified story-beat order in the final edit.
     chosen = [ranked[s][0] for s in targets]
     chosen_ids = {os.path.abspath(p) for p in chosen}
     remaining = sorted(
