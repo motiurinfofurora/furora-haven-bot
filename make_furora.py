@@ -896,7 +896,7 @@ def _gemini_visual_score_clip(clip_path: str, story_context: str, work_dir: str,
         _extract_clip_frame_data(clip_path, min(duration * 0.70, duration - 0.1), work_dir, str(clip_index) + "_b")
     ]
     prompt = (
-        "You are a strict visual evidence reviewer for Furora Haven. The approved story is LOCKED and IMMUTABLE. "
+        "You are a strict visual evidence reviewer for Furora Haven. The approved story below is LOCKED and IMMUTABLE. "
         "Inspect the two sampled frames and decide whether this live-action clip visibly supports a real visual beat in the story. "
         "A clip may support a beat when the same canonical animal species is clearly visible performing the same broad, "
         "species-plausible action described by that beat. Do not demand an exact breed, coat marking, individual identity, "
@@ -1232,9 +1232,13 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
         "playing", "running", "walking", "jumping", "chasing", "swimming",
         "splashing", "grooming", "stretching", "looking", "eating",
         "resting", "playing outdoors", "running grass", "playing together",
-        "natural behavior", "wildlife"
+        "natural behavior", "wildlife", "playing park"
     ]
     queries = []
+    # Preserve exact pair-interaction searches for multi-species stories; those
+    # beats cannot be represented honestly by unrelated single-species clips.
+    if len(TARGET_STORY_SPECIES) >= 2:
+        queries.extend(extract_story_beat_queries(script_context, keywords))
     per_species = []
     for target in TARGET_STORY_SPECIES:
         aliases = species_aliases.get(target, [target])
@@ -1256,7 +1260,8 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
 
     # Precision searches are a second pass, not the first candidates reviewed.
     queries.extend(extract_hook_visual_queries(script_context, keywords))
-    queries.extend(extract_story_beat_queries(script_context, keywords))
+    if len(TARGET_STORY_SPECIES) == 1:
+        queries.extend(extract_story_beat_queries(script_context, keywords))
     if len(TARGET_STORY_SPECIES) >= 2:
         pair = TARGET_STORY_SPECIES[:2]
         pair_text = " ".join(pair)
