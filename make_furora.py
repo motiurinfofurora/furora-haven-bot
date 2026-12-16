@@ -2246,14 +2246,64 @@ def main():
             # while Telegram is uploading, a rerun must not create a duplicate release.
             set_val("Release ID", rel_id)
             set_val("Video URL", rel_url)
-            tg_vid, tg_msg = send_telegram_preview(mp4_out, jpg_out, target_row, title, mood)
+            preview_warning = ""
+            tg_vid, tg_msg = "", ""
+            try:
+                tg_vid, tg_msg = send_telegram_preview(mp4_out, jpg_out, target_row, title, mood)
+                print(f"Telegram video preview delivered for row {target_row}.")
+            except Exception as preview_error:
+                # The MP4 and release are already safely persisted. A Telegram
+                # transport failure must never turn a completed render into ERROR
+                # or cause a duplicate release on the next scheduled run.
+                preview_warning = "Video generated and released; Telegram video preview failed: " + str(preview_error)[:500]
+                print("Telegram video preview failed after release upload: " + str(preview_error)[:300])
+                try:
+                    fallback_markup = json.dumps({
+                        "inline_keyboard": [
+                            [
+                                {"text": "✅ Approve (Queue)", "callback_data": f"APPROVE_{target_row}"},
+                                {"text": "⚡ Force Now", "callback_data": f"FORCE_{target_row}"}
+                            ],
+                            [
+                                {"text": "⏰ Schedule", "callback_data": f"SCHEDULE_{target_row}"},
+                                {"text": "🔄 Regen", "callback_data": f"REGEN_{target_row}"},
+                                {"text": "❌ Reject", "callback_data": f"REJECT_{target_row}"}
+                            ]
+                        ]
+                    })
+                    fallback = requests.post(
+                        f"https://api.telegram.org/bot{os.environ.get('TELEGRAM_BOT_TOKEN', '').strip()}/sendMessage",
+                        data={
+                            "chat_id": os.environ.get("TELEGRAM_CHAT_ID", "").strip(),
+                            "text": (
+                                f"🐾 <b>Furora Haven Video Ready — Row {target_row}</b>\n\n"
+                                "ভিডিওটি তৈরি ও GitHub Release-এ সংরক্ষিত হয়েছে। Telegram video preview পাঠানো যায়নি।\n"
+                                f"🎬 <a href=\"{html.escape(rel_url, quote=True)}\">ভিডিওটি এখানে দেখুন</a>\n\n"
+                                "নিচের বাটন দিয়ে Approve / Schedule করতে পারবেন।"
+                            ),
+                            "parse_mode": "HTML",
+                            "reply_markup": fallback_markup
+                        },
+                        timeout=25
+                    )
+                    fallback.raise_for_status()
+                    fallback_data = fallback.json()
+                    if not fallback_data.get("ok"):
+                        raise RuntimeError("Telegram did not accept the release-link fallback.")
+                    tg_msg = str(fallback_data["result"]["message_id"])
+                    print(f"Telegram release-link fallback delivered for row {target_row}.")
+                except Exception as fallback_error:
+                    preview_warning += " | Telegram release-link fallback also failed: " + str(fallback_error)[:250]
+                    print("Telegram release-link fallback failed: " + str(fallback_error)[:250])
 
             set_val("Telegram Video File ID", tg_vid)
             set_val("Telegram Message ID", tg_msg)
             set_val("Video Status", "COMPLETED")
             set_val("Status", "PENDING_APPROVAL")
-            set_val("Last Error", "")
+            set_val("Last Error", preview_warning)
             print(f"FURORA_VIDEO_GENERATED row={target_row} release_id={rel_id}")
+            if preview_warning:
+                print(f"FURORA_TELEGRAM_PREVIEW_PENDING row={target_row}")
             print(f"Row {target_row} generated successfully.")
     except Exception as e:
         set_val("Status", "ERROR")

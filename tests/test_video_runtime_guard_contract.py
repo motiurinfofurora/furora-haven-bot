@@ -45,6 +45,15 @@ class VideoGenerationRuntimeGuardTests(unittest.TestCase):
         self.assertIn("FURORA_VISUAL_RETRY_REQUIRED", workflow)
         self.assertIn("safe content stop, not a runner crash", workflow)
 
+    def test_telegram_preview_failure_does_not_mark_uploaded_video_failed(self):
+        source = (ROOT / "make_furora.py").read_text(encoding="utf-8")
+        self.assertIn("Telegram video preview failed after release upload", source)
+        self.assertIn("FURORA_TELEGRAM_PREVIEW_PENDING row=", source)
+        self.assertIn('set_val("Video Status", "COMPLETED")', source)
+        self.assertIn('set_val("Status", "PENDING_APPROVAL")', source)
+        self.assertIn("release-link fallback", source)
+        self.assertIn("FURORA_VIDEO_GENERATED row={target_row} release_id={rel_id}", source)
+
     def test_stale_processing_rows_are_recovered_without_duplicate_release(self):
         source = (ROOT / "make_furora.py").read_text(encoding="utf-8")
         self.assertIn('if current_status == "PROCESSING":', source)
