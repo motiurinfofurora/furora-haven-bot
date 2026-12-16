@@ -418,8 +418,9 @@ function generateFuroraStory_(topicOrIdea, isAutoIdea, existingHistoryList) {
     "Do not repeatedly default to dogs or cats when another species offers a stronger, believable visual story. Animal-to-animal help, cooperation, protection, or reciprocal kindness is welcome when the footage can genuinely support it. " +
     "If using a reciprocal-help reveal, the earlier help must be shown as a real visual flashback using clearly identifiable same individuals; never invent the past event from narration alone. " +
     "If the footage cannot prove the relationship or sequence, tell a different truthful story instead.\n\n" +
-    "VISUAL PROMPTS: Return exactly 3 connected scene prompts for a 20-24 second vertical video. Each prompt MUST show a specific visible story beat that advances the same story; do not write generic animal beauty shots or unrelated stock-footage descriptions. " +
-    "Scene 1 shows the exact hook action; Scene 2 shows the next causal action or complication; Scene 3 shows the truthful payoff. Maintain the same individual animal(s), exact species, coat colors/markings, size, accessories, location, lighting continuity, and relevant props in every scene. " +
+    "VISUAL PROMPTS: Return exactly 3 connected visual beats for a 20-24 second vertical short designed for free stock footage. Each beat must be independently filmable with common searchable footage of the named species. " +
+    "Scene 1: an immediate, truthful visual hook using a common visible action. Scene 2: another clearly visible, species-plausible action or interaction. Scene 3: a warm visual payoff or close-up that does not claim an unshown event. " +
+    "Do NOT require the same identifiable individual, exact coat markings, exact location, exact prop, or continuous lighting across separate stock clips; stock footage may show different individuals of the same species. Do not write a causal sequence that unrelated clips cannot prove. " +
     "Use realistic anatomy, animal behavior, physics, and natural expressions. Keep the animal(s) as the dominant subject. " +
     "No visible human faces; if a human is essential, show only hands or a partial body. No text, subtitles, logos, " +
     "watermarks, UI, or brand marks in the story footage. Furora Haven branding is added only by the video renderer " +
@@ -1848,7 +1849,7 @@ function handleFuroraCallback_(cb) {
           throw new Error("Failed story details are missing; safe retry cannot build a related fresh concept.");
         }
         const retrySeed = [
-          "RETRY REMAKE REQUEST: Create a new, footage-feasible Furora Haven story inspired only by the broad emotional intent of this failed episode. Do not reuse its exact plot, hook, action sequence, animal roles, props, reveal, or ending. Use common, searchable real animal behaviors and ordinary settings; make the new story materially distinct from every story in the Queue and Story History, including this failed story.",
+          "RETRY REMAKE REQUEST: Create a new, footage-feasible Furora Haven story inspired only by the broad emotional intent of this failed episode. Do not reuse its exact plot, hook, action sequence, animal roles, props, reveal, or ending. Prefer ONE primary animal species for the entire short; use a second species only if ordinary footage of that exact interaction is commonly available. Use common searchable behavior (running, playing, walking, swimming, grooming, stretching, looking, parent-young behavior) and ordinary settings. Do not name a precise breed, individual, prop, or location unless it is essential and commonly filmed. Make the story materially distinct from every story in the Queue and Story History, including this failed story.",
           "FAILED STORY TOPIC: " + oldTopic,
           "FAILED STORY TITLE: " + oldTitle,
           "FAILED STORY NARRATION: " + oldVoiceover
