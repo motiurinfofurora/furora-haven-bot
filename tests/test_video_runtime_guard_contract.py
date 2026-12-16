@@ -9,7 +9,10 @@ class VideoGenerationRuntimeGuardTests(unittest.TestCase):
     def test_visual_search_has_bounded_runtime_and_candidate_budget(self):
         source = (ROOT / "make_furora.py").read_text(encoding="utf-8")
         self.assertIn("VISUAL_SEARCH_DEADLINE = time.monotonic() + (12 * 60)", source)
-        self.assertIn("candidate_count, max_candidates, batch_size = 0, 24, 6", source)
+        self.assertIn("candidate_count, max_candidates, batch_size = 0, 36, 6", source)
+        self.assertIn("per_page=50", source)
+        self.assertIn("queries = list(dict.fromkeys(q[:90] for q in queries if q.strip()))[:60]", source)
+        self.assertIn("canonical animal species", source)
         self.assertIn("timeout=request_timeout", source)
         self.assertIn("get_flattened_data", source)
         self.assertIn("_GEMINI_VISION_LAST_REQUEST_AT", source)

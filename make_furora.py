@@ -896,18 +896,19 @@ def _gemini_visual_score_clip(clip_path: str, story_context: str, work_dir: str,
         _extract_clip_frame_data(clip_path, min(duration * 0.70, duration - 0.1), work_dir, str(clip_index) + "_b")
     ]
     prompt = (
-        "You are a strict visual continuity reviewer for Furora Haven. The approved story below is LOCKED and IMMUTABLE. "
-        "The video must illustrate this story; the story must NEVER be rewritten to fit available footage. "
-        "Inspect the two sampled frames from this candidate clip and compare only visible evidence with the locked story. "
-        "Return story_match=true ONLY if this clip visibly depicts a specific action, interaction, or event that is "
-        "explicitly described in the locked story. Seeing the correct species alone is NOT a match. Generic animal "
-        "footage, unrelated animals, unrelated scenery, or an action not described in the story must be story_match=false. "
-        "Do not infer contact, rescue, emotion, identity, or an action hidden between the sampled frames. "
-        "If the clip cannot be confidently assigned to one story beat, reject it. "
-        "Identify visible species, visible action, setting, visual quality, and live-action authenticity. "
-        "Score 85-100 only for clear live-action footage that directly depicts a locked story beat; 70-84 for a partial "
-        "but clearly relevant beat; below 70 for anything merely species-related or generic. Reject CGI/cartoon/toy/"
-        "illustration, visible text/watermarks, severe blur, unsafe or unsuitable footage. "
+        "You are a strict visual evidence reviewer for Furora Haven. The approved story below is LOCKED and IMMUTABLE. "
+        "Inspect the two sampled frames and decide whether this live-action clip visibly supports a real visual beat in the story. "
+        "A clip may support a beat when the same canonical animal species is clearly visible performing the same broad, "
+        "species-plausible action described by that beat. Do not demand an exact breed, coat marking, individual identity, "
+        "camera angle, or incidental background unless the story explicitly makes that detail essential. "
+        "Do NOT accept species-only footage when the story beat requires a distinct action; do NOT invent props, contact, "
+        "rescue, cause-and-effect, emotion, identity, or events hidden between sampled frames. "
+        "For example, a dog visibly running may support a dog-running beat, but cannot support a story beat about carrying "
+        "a ball or rescuing another animal when those actions are not visible. If no explicit beat is supported, reject it. "
+        "Identify canonical species, visible action, setting, visual quality, and live-action authenticity. "
+        "Score 85-100 for clear footage visibly supporting a beat; 70-84 for a partial but genuinely relevant beat; "
+        "below 70 for species-only or unrelated footage. Reject CGI/cartoon/toy/illustration, visible text/watermarks, "
+        "severe blur, unsafe or unsuitable footage. "
         "Return ONLY JSON with: score integer 0-100, story_match boolean, story_beat integer (0-based sentence/beat "
         "index from the locked story, or -1 if no match), story_match_reason string, species string, visible_action "
         "string, setting string, visual_quality string, reason string.\nLOCKED APPROVED STORY (do not rewrite):\n"
@@ -1224,62 +1225,68 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
         "cheetah": ["cheetah"], "moose": ["moose"], "walrus": ["walrus"],
         "crab": ["crab"], "butterfly": ["butterfly"], "bee": ["bee"]
     }
+    # Stock libraries index simple species/action tags much better than story prose.
+    # Search broad, common behavior first; keep exact hook/beat searches as a later
+    # precision pass so rare props and locations cannot consume the entire candidate budget.
     action_terms = [
-        "playing outdoors", "running grass", "walking outdoors",
-        "playing together", "swimming water", "splashing water",
-        "playing ball", "interacting", "in nature", "jumping grass",
-        "chasing", "grooming", "stretching", "looking around",
-        "eating", "resting outdoors", "running field", "playing park"
+        "playing", "running", "walking", "jumping", "chasing", "swimming",
+        "splashing", "grooming", "stretching", "looking", "eating",
+        "resting", "playing outdoors", "running grass", "playing together",
+        "natural behavior", "wildlife", "playing park"
     ]
-    # Put the actual hook and later story beats first. Then interleave species searches
-    # so a multi-animal episode does not spend its entire search budget on species one.
     queries = []
-    # First search for the exact multi-animal interaction beats in the locked story.
-    # Pixabay works best with short tag-like phrases, not full narration sentences.
-    queries.extend(extract_hook_visual_queries(script_context, keywords))
-    queries.extend(extract_story_beat_queries(script_context, keywords))
+    # Preserve exact pair-interaction searches for multi-species stories; those
+    # beats cannot be represented honestly by unrelated single-species clips.
     if len(TARGET_STORY_SPECIES) >= 2:
-        pair = TARGET_STORY_SPECIES[:2]
-        pair_text = " ".join(pair)
-        queries.extend([
-            pair_text + " together",
-            pair_text + " friendship",
-            pair_text + " playing together",
-            pair_text + " cuddling",
-            pair_text + " gentle interaction",
-        ])
-        # Common Pixabay tags for familiar companion-animal combinations.
-        if set(pair) == {"dog", "cat"}:
-            queries.extend([
-                "dog kitten friendship", "golden retriever kitten",
-                "dog cat together", "puppy kitten playing",
-                "dog kitten cuddling", "dog cat gentle interaction",
-            ])
+        queries.extend(extract_story_beat_queries(script_context, keywords))
     per_species = []
     for target in TARGET_STORY_SPECIES:
         aliases = species_aliases.get(target, [target])
-        species_queries = [f"{target} {action}" for action in action_terms]
+        species_queries = []
+        for action in action_terms:
+            species_queries.append(f"{target} {action}")
         for alias in aliases:
             if alias != target:
-                species_queries.extend(f"{alias} {action}" for action in ("playing outdoors", "running", "walking", "swimming"))
+                species_queries.extend(f"{alias} {action}" for action in
+                    ("playing", "running", "walking", "jumping", "outdoors"))
+        species_queries.extend([target, target + " animal", target + " nature"])
         per_species.append(list(dict.fromkeys(species_queries)))
+
+    # Interleave species searches so a multi-species story receives a fair search budget.
     for index in range(max((len(items) for items in per_species), default=0)):
         for items in per_species:
             if index < len(items):
                 queries.append(items[index])
+
+    # Precision searches are a second pass, not the first candidates reviewed.
+    queries.extend(extract_hook_visual_queries(script_context, keywords))
+    if len(TARGET_STORY_SPECIES) == 1:
+        queries.extend(extract_story_beat_queries(script_context, keywords))
+    if len(TARGET_STORY_SPECIES) >= 2:
+        pair = TARGET_STORY_SPECIES[:2]
+        pair_text = " ".join(pair)
+        queries.extend([
+            pair_text + " together", pair_text + " playing together",
+            pair_text + " gentle interaction", pair_text + " friendship"
+        ])
+        if set(pair) == {"dog", "cat"}:
+            queries.extend([
+                "dog kitten friendship", "dog cat together",
+                "puppy kitten playing", "dog kitten cuddling"
+            ])
     raw_kws = [simplify_query_keyword(k) for k in keywords.split(",") if k.strip()]
     for q in raw_kws:
         if any(_canonical_species(target) in q.lower() for target in TARGET_STORY_SPECIES):
             queries.append(q)
-    queries = list(dict.fromkeys(q[:90] for q in queries if q.strip()))[:48]
+    queries = list(dict.fromkeys(q[:90] for q in queries if q.strip()))[:60]
     accepted, seen_ids = [], set()
-    candidate_count, max_candidates, batch_size = 0, 24, 6
+    candidate_count, max_candidates, batch_size = 0, 36, 6
     excluded_terms = tuple(STRICT_BANNED_WORDS) + tuple(VISUAL_EXCLUDE_TERMS)
     durations = ["5.5", "5.8", "5.6", "5.7", "5.5", "5.8"]
     fingerprint_sheet = ensure_visual_fingerprint_sheet(get_google_sheet().spreadsheet)
     historical_fingerprints = load_visual_fingerprints(fingerprint_sheet)
     run_fingerprints = []
-    for round_no in range(8):
+    for round_no in range(10):
         if time.monotonic() >= VISUAL_SEARCH_DEADLINE:
             print("Visual search time budget reached; stopping candidate discovery.")
             break
@@ -1294,7 +1301,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
             try:
                 url = ("https://pixabay.com/api/videos/?key=" + api_key +
                        "&q=" + requests.utils.quote(query) +
-                       "&category=animals&order=popular&per_page=30&safesearch=true")
+                       "&category=animals&order=popular&per_page=50&safesearch=true")
                 response = requests.get(url, timeout=10)
                 response.raise_for_status()
                 hits = response.json().get("hits", [])
