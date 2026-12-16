@@ -10,6 +10,11 @@ class VideoGenerationRuntimeGuardTests(unittest.TestCase):
         source = (ROOT / "make_furora.py").read_text(encoding="utf-8")
         self.assertIn("VISUAL_SEARCH_DEADLINE = time.monotonic() + (12 * 60)", source)
         self.assertIn("candidate_count, max_candidates, batch_size = 0, 36, 6", source)
+        self.assertIn("Adaptive footage mode: verified clips=", source)
+        self.assertIn("build_adaptive_visual_shots(clips, work_dir)", source)
+        self.assertIn("ImageEnhance.Color(still).enhance", source)
+        self.assertIn("zoompan=z='min(zoom+0.00035,1.045)'", source)
+        self.assertIn("fewer than one verified clip for required species", source)
         self.assertIn("per_page=50", source)
         self.assertIn("queries = list(dict.fromkeys(q[:90] for q in queries if q.strip()))[:60]", source)
         self.assertIn("canonical animal species", source)
@@ -23,8 +28,9 @@ class VideoGenerationRuntimeGuardTests(unittest.TestCase):
     def test_unreviewed_footage_is_rejected_when_budget_expires(self):
         source = (ROOT / "make_furora.py").read_text(encoding="utf-8")
         self.assertIn("rejecting unreviewed footage rather than bypassing the visual gate", source)
-        self.assertIn("Visual Quality Gate: fewer than six distinct verified clips", source)
-        self.assertIn("each locked-story species needs at least three verified clips", source)
+        self.assertIn("Visual Quality Gate: no verified story-matching clip is available", source)
+        self.assertIn("fewer than one verified clip for required species", source)
+        self.assertIn("Do NOT accept species-only footage", source)
 
     def test_generator_exposes_explicit_outcome_markers(self):
         source = (ROOT / "make_furora.py").read_text(encoding="utf-8")
