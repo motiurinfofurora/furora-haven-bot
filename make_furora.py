@@ -2225,6 +2225,7 @@ def main():
         with tempfile.TemporaryDirectory() as work_dir:
             mp4_out = os.path.join(work_dir, f"furora_row_{target_row}.mp4")
             jpg_out = os.path.join(work_dir, f"thumb_row_{target_row}.jpg")
+            # The former needed=6 requirement blocked stories with scarce but verified stock footage.
             clips = download_safe_animal_clips(
                 keywords, work_dir, needed=1,
                 script_context=f"{title} {cell_val('Story Topic', '')} {script} {cell_val('Action & Visual Prompts')}"
