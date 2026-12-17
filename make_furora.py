@@ -1186,6 +1186,56 @@ def save_video_fingerprints(ws, story_id: str, clips: List[str], rendered_video:
         ws.append_rows(records, value_input_option="RAW")
 
 
+def _probe_video_duration(video_path: str) -> float:
+    """Read source duration without loading video bytes into memory."""
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "default=noprint_wrappers=1:nokey=1", video_path],
+        capture_output=True, text=True, timeout=30, check=True
+    )
+    try:
+        duration = float(probe.stdout.strip())
+    except (TypeError, ValueError):
+        raise RuntimeError("source video duration could not be read")
+    if not math.isfinite(duration) or duration < 1.0:
+        raise RuntimeError("source video duration is invalid or too short")
+    return duration
+
+
+def _plan_source_segments(duration: float, max_segments: int = 3) -> List[Tuple[float, float]]:
+    """Plan bounded, non-overlapping cuts; short sources remain usable as one shot."""
+    if not math.isfinite(duration) or duration < 1.0:
+        raise ValueError("source duration must be at least one second")
+    if not isinstance(max_segments, int) or max_segments < 1:
+        raise ValueError("max_segments must be a positive integer")
+    count = min(max_segments, max(1, int(duration // 3.5)))
+    segment_duration = min(5.8, duration / count)
+    return [(index * (duration / count), segment_duration) for index in range(count)]
+
+
+def _extract_vertical_segments(raw_path: str, output_prefix: str,
+                               max_segments: int = 3) -> List[str]:
+    """Create up to three non-overlapping vertical shots from one downloaded source."""
+    duration = _probe_video_duration(raw_path)
+    plan = _plan_source_segments(duration, max_segments)
+    outputs = []
+    vf = "scale=1188:2112:force_original_aspect_ratio=increase,crop=1080:1920,eq=contrast=1.03:saturation=1.04:brightness=0.002"
+    for index, (start, segment_duration) in enumerate(plan):
+        out = f"{output_prefix}_part_{index + 1}.mp4"
+        subprocess.run(
+            ["ffmpeg", "-y", "-threads", "2", "-ss", f"{start:.3f}",
+             "-i", raw_path, "-t", f"{segment_duration:.3f}", "-vf", vf,
+             "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+             "-pix_fmt", "yuv420p", "-r", str(FPS), out],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=180
+        )
+        if not os.path.exists(out) or os.path.getsize(out) < 20 * 1024:
+            raise RuntimeError("processed segment failed output check")
+        outputs.append(out)
+    return outputs
+
+
 def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, script_context: str = "") -> List[str]:
     """Search bounded, story-specific queries and fail closed on species mismatch."""
     global TARGET_STORY_SPECIES, VISUAL_SEARCH_DEADLINE
@@ -1323,42 +1373,58 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
                     if not info: continue
                     candidate_index = candidate_count + len(batch)
                     raw = os.path.join(work_dir, "raw_clip_" + str(candidate_index) + ".mp4")
-                    out = os.path.join(work_dir, "clip_" + str(candidate_index) + ".mp4")
+                    output_prefix = os.path.join(work_dir, "clip_" + str(candidate_index))
+                    generated = []
                     try:
-                        with requests.get(info["url"], timeout=(8, 18), stream=True) as media:
+                        # Stream to disk; never load the source into memory.
+                        # 250 MB is a bounded ceiling, replacing the old 80 MB stop.
+                        with requests.get(info["url"], timeout=(8, 30), stream=True) as media:
                             media.raise_for_status()
                             total_bytes = 0
+                            content_length = int(media.headers.get("Content-Length") or 0)
+                            if content_length > 250 * 1024 * 1024:
+                                raise RuntimeError("source clip exceeds 250 MB safety ceiling")
                             with open(raw, "wb") as handle:
                                 for chunk in media.iter_content(chunk_size=1024 * 1024):
-                                    if not chunk: continue
+                                    if not chunk:
+                                        continue
                                     total_bytes += len(chunk)
-                                    if total_bytes > 80 * 1024 * 1024:
-                                        raise RuntimeError("source clip exceeded 80 MB safety limit")
+                                    if total_bytes > 250 * 1024 * 1024:
+                                        raise RuntimeError("source clip exceeds 250 MB safety ceiling")
                                     handle.write(chunk)
-                        if total_bytes < 32 * 1024: raise RuntimeError("source clip is too small")
-                        vf = "scale=1188:2112:force_original_aspect_ratio=increase,crop=1080:1920,eq=contrast=1.03:saturation=1.04:brightness=0.002"
-                        subprocess.run(["ffmpeg", "-y", "-threads", "2", "-i", raw, "-vf", vf,
-                            "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-                            "-pix_fmt", "yuv420p", "-r", str(FPS), "-t", durations[candidate_index % 6], out],
-                            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                        if not os.path.exists(out) or os.path.getsize(out) < 20 * 1024:
-                            raise RuntimeError("processed clip failed output check")
-                        print("Fingerprinting candidate " + str(vid) + " before visual review.")
-                        fingerprint = fingerprint_video_clip(out)
-                        if is_duplicate_fingerprint(fingerprint, historical_fingerprints + run_fingerprints):
-                            raise RuntimeError("near-duplicate scene already exists in Furora visual archive")
-                        run_fingerprints.extend({"sha256": fingerprint["sha256"], "dhash": frame["dhash"]} for frame in fingerprint["frames"])
-                        batch.append(out); seen_ids.add(str(vid))
+                        if total_bytes < 32 * 1024:
+                            raise RuntimeError("source clip is too small")
+                        generated = _extract_vertical_segments(raw, output_prefix, max_segments=3)
+                        for part_index, out in enumerate(generated):
+                            if len(batch) >= batch_size or candidate_count + len(batch) >= max_candidates:
+                                break
+                            print("Fingerprinting source " + str(vid) + " segment " + str(part_index + 1) + " before visual review.")
+                            fingerprint = fingerprint_video_clip(out)
+                            if is_duplicate_fingerprint(fingerprint, historical_fingerprints + run_fingerprints):
+                                raise RuntimeError("near-duplicate scene already exists in Furora visual archive")
+                            run_fingerprints.extend(
+                                {"sha256": fingerprint["sha256"], "dhash": frame["dhash"]}
+                                for frame in fingerprint["frames"]
+                            )
+                            batch.append(out)
+                        if generated and any(path in batch for path in generated):
+                            seen_ids.add(str(vid))
                     except Exception as exc:
                         print("Pixabay candidate skipped: " + str(vid) + " | " + str(exc)[:140])
-                        for p in (raw, out):
+                        for p in generated:
                             try:
-                                if os.path.exists(p): os.remove(p)
-                            except OSError: pass
+                                if os.path.exists(p):
+                                    if p in batch:
+                                        batch.remove(p)
+                                    os.remove(p)
+                            except OSError:
+                                pass
                     finally:
                         if os.path.exists(raw):
-                            try: os.remove(raw)
-                            except OSError: pass
+                            try:
+                                os.remove(raw)
+                            except OSError:
+                                pass
                         gc.collect()
             except Exception as exc:
                 print("Pixabay query skipped: " + query + " | " + str(exc)[:150])
