@@ -1835,8 +1835,8 @@ function handleFuroraCallback_(cb) {
           FURORA_CONFIG.GITHUB_GENERATE_WORKFLOW,
           { row_number: String(rowNum) }
         );
-        // triggerFuroraWorkflow_ throws on any non-204 response; success is
-        // represented by no exception (the helper intentionally returns void).
+        // triggerFuroraWorkflow_ throws on any non-204 response and returns
+        // true on HTTP 204; treat the non-throwing dispatch as accepted.
         markScheduledWorkflowDispatch_("generate");
       } catch (dispatchErr) {
         // Leave SCRIPT_READY for the normal scheduler to safely dispatch later.
