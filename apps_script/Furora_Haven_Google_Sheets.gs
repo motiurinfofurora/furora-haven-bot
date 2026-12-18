@@ -1831,11 +1831,12 @@ function handleFuroraCallback_(cb) {
       // Always dispatch the exact selected row; never let the runner pick
       // another SCRIPT_READY row from the queue.
       try {
-        const dispatched = triggerFuroraWorkflow_(
+        triggerFuroraWorkflow_(
           FURORA_CONFIG.GITHUB_GENERATE_WORKFLOW,
           { row_number: String(rowNum) }
         );
-        if (!dispatched) throw new Error("GitHub workflow dispatch was not confirmed.");
+        // triggerFuroraWorkflow_ throws on any non-204 response; success is
+        // represented by no exception (the helper intentionally returns void).
         markScheduledWorkflowDispatch_("generate");
       } catch (dispatchErr) {
         // Leave SCRIPT_READY for the normal scheduler to safely dispatch later.
