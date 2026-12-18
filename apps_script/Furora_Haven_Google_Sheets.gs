@@ -1804,16 +1804,50 @@ function handleFuroraCallback_(cb) {
     }
 
     if (action === "REGEN") {
+      // Regeneration is allowed only for a failed row with no published/released
+      // asset. Never reset an approved/published row or create a duplicate release.
+      const regenMap = getQueueHeaderMap_(sheet);
+      const regenStatus = regenMap["Status"]
+        ? String(sheet.getRange(rowNum, regenMap["Status"]).getValue()).trim().toUpperCase()
+        : "";
+      const releaseId = regenMap["Release ID"]
+        ? String(sheet.getRange(rowNum, regenMap["Release ID"]).getValue()).trim()
+        : "";
+      const videoUrl = regenMap["Video URL"]
+        ? String(sheet.getRange(rowNum, regenMap["Video URL"]).getValue()).trim()
+        : "";
+      if (regenStatus !== "ERROR" || releaseId || videoUrl) {
+        sendFuroraMsg_(chatId,
+          "⚠️ Row " + rowNum + " পুনরায় Generate করা হয়নি। শুধু ERROR এবং কোনো Release/Video URL নেই—এমন Row নিরাপদে regenerate করা যাবে।");
+        editFuroraMarkup_(chatId, msg.message_id, { inline_keyboard: [] });
+        return;
+      }
       setQueueCells_(sheet, rowNum, {
         "Status": "SCRIPT_READY",
         "Video Status": "PENDING",
         "Approval Status": "PENDING",
         "Last Error": ""
       });
-      triggerFuroraWorkflow_(FURORA_CONFIG.GITHUB_GENERATE_WORKFLOW);
-      markScheduledWorkflowDispatch_("generate");
+      // Always dispatch the exact selected row; never let the runner pick
+      // another SCRIPT_READY row from the queue.
+      try {
+        triggerFuroraWorkflow_(
+          FURORA_CONFIG.GITHUB_GENERATE_WORKFLOW,
+          { row_number: String(rowNum) }
+        );
+        // triggerFuroraWorkflow_ throws on any non-204 response and returns
+        // true on HTTP 204; treat the non-throwing dispatch as accepted.
+        markScheduledWorkflowDispatch_("generate");
+      } catch (dispatchErr) {
+        // Leave SCRIPT_READY for the normal scheduler to safely dispatch later.
+        setQueueCells_(sheet, rowNum, {
+          "Last Error": "REGEN dispatch pending scheduler retry: " +
+            String(dispatchErr.message || dispatchErr).substring(0, 500)
+        });
+        sendFuroraErrorAlert_("Telegram regenerate dispatch", dispatchErr, "Queue row " + rowNum);
+      }
       editFuroraMarkup_(chatId, msg.message_id, {
-        inline_keyboard: [[{ text: "🔄 Regenerating...", callback_data: "NOOP" }]]
+        inline_keyboard: [[{ text: "🔄 Regeneration queued for Row " + rowNum, callback_data: "NOOP" }]]
       });
       return;
     }
