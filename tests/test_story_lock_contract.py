@@ -304,5 +304,34 @@ class StoryLockContractTests(unittest.TestCase):
         self.assertIn("break", block)
 
 
+    def test_adaptive_edit_uses_only_verified_live_action_not_repeated_stills(self):
+        start = self.python_text.index("def build_adaptive_visual_shots(")
+        end = self.python_text.index("\ndef allocate_story_shot_durations(", start)
+        block = self.python_text[start:end]
+        self.assertIn("if len(clips) < 6", block)
+        self.assertIn("selected = clips[:8]", block)
+        self.assertIn("LIVE-ACTION shots", block)
+        self.assertNotIn("adaptive_still_", block)
+        self.assertNotIn("adaptive_motion_", block)
+        self.assertNotIn('"-loop", "1"', block)
+        self.assertIn("no still-image padding", block)
+
+    def test_story_editor_can_select_up_to_eight_verified_shots(self):
+        start = self.python_text.index("def order_clips_for_retention(")
+        end = self.python_text.index("\ndef usable_footage_capacity(", start)
+        block = self.python_text[start:end]
+        self.assertIn("if len(chosen) >= 8:", block)
+        self.assertIn("Story-beat edit order", block)
+
+    def test_visual_review_rejects_unreadable_dark_animal_subjects(self):
+        self.assertIn("dark silhouette", self.python_text)
+        self.assertIn("underexposed animal", self.python_text)
+        self.assertIn("face, body, or action cannot be read clearly", self.python_text)
+        adaptive_start = self.python_text.index("def build_adaptive_visual_shots(")
+        adaptive_end = self.python_text.index("\ndef allocate_story_shot_durations(", adaptive_start)
+        adaptive = self.python_text[adaptive_start:adaptive_end]
+        self.assertIn("eq=gamma=1.10:contrast=1.04:saturation=1.07:brightness=0.008", adaptive)
+
+
 if __name__ == "__main__":
     unittest.main()
