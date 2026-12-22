@@ -279,6 +279,13 @@ class StoryLockContractTests(unittest.TestCase):
         self.assertIn("reserved Wikimedia Commons CC0/public-domain fallback", self.python_text)
         self.assertIn("max_candidates, batch_size = 0, 18, 6", self.python_text)
 
+    def test_commons_fallback_runs_when_pixabay_has_species_but_too_few_shots(self):
+        fallback_start = self.python_text.index("footage_shortfall = len(accepted) < needed")
+        fallback_end = self.python_text.index("commons_candidates = download_commons_story_candidates(", fallback_start)
+        fallback_block = self.python_text[fallback_start:fallback_end]
+        self.assertIn("(missing_species or footage_shortfall)", fallback_block)
+        self.assertIn("only \" + str(len(accepted)) + \" verified shots", fallback_block)
+
     def test_commons_fallback_rejects_non_cc0_and_non_public_domain_licenses(self):
         self.assertIn('label in {"cc0", "cc0 1.0", "public domain", "pd"}', self.python_text)
         self.assertNotIn('"CC BY"', self.python_text)
