@@ -1236,6 +1236,156 @@ def _extract_vertical_segments(raw_path: str, output_prefix: str,
     return outputs
 
 
+
+
+FOOTAGE_SOURCE_METADATA: Dict[str, Dict[str, str]] = {}
+
+
+def _commons_license_is_reuse_safe(extmetadata: Dict) -> bool:
+    """Only accept CC0/public-domain media; avoid attribution and derivative-license risk."""
+    item = extmetadata.get("LicenseShortName", {})
+    label = str(item.get("value", "") if isinstance(item, dict) else item).strip().lower()
+    return (
+        label in {"cc0", "cc0 1.0", "public domain", "pd"} or
+        label.startswith("pd-") or
+        label.startswith("public domain")
+    )
+
+
+def _commons_search_video_files(query: str, limit: int = 8) -> List[Dict]:
+    """Find Commons video files and return only files with CC0/public-domain metadata."""
+    endpoint = "https://commons.wikimedia.org/w/api.php"
+    params = {
+        "action": "query", "format": "json", "formatversion": "2",
+        "generator": "search", "gsrnamespace": "6",
+        "gsrsearch": "filetype:video " + query,
+        "gsrlimit": str(max(1, min(int(limit), 10))),
+        "prop": "imageinfo", "iiprop": "url|extmetadata"
+    }
+    response = requests.get(
+        endpoint, params=params, timeout=(6, 14),
+        headers={"User-Agent": "FuroraHavenBot/1.0 (automated media sourcing)"}
+    )
+    response.raise_for_status()
+    pages = response.json().get("query", {}).get("pages", [])
+    if isinstance(pages, dict):
+        pages = list(pages.values())
+    safe = []
+    for page in pages:
+        info_list = page.get("imageinfo") or []
+        if not info_list:
+            continue
+        info = info_list[0]
+        media_url = str(info.get("url", "")).strip()
+        mime = str(info.get("mime", "")).lower()
+        extmetadata = info.get("extmetadata") or {}
+        if not media_url.startswith("https://") or not mime.startswith("video/"):
+            continue
+        if not media_url.lower().split("?", 1)[0].endswith((".mp4", ".webm", ".ogv", ".ogg")):
+            continue
+        if not _commons_license_is_reuse_safe(extmetadata):
+            continue
+        def meta_value(name: str) -> str:
+            value = extmetadata.get(name, {})
+            return str(value.get("value", "") if isinstance(value, dict) else value).strip()
+        safe.append({
+            "title": str(page.get("title", ""))[:240],
+            "url": media_url,
+            "page_url": "https://commons.wikimedia.org/wiki/" +
+                        requests.utils.quote(str(page.get("title", "")).replace(" ", "_"), safe=":/"),
+            "license": meta_value("LicenseShortName")[:80],
+            "artist": meta_value("Artist")[:240],
+            "credit": meta_value("Credit")[:240]
+        })
+    return safe
+
+
+def download_commons_story_candidates(
+    queries: List[str], work_dir: str, candidate_start: int,
+    max_candidates: int, historical_fingerprints: List[Dict],
+    run_fingerprints: List[Dict]
+) -> List[str]:
+    """Bounded Commons fallback. Every candidate still passes fingerprint and Gemini gates."""
+    results: List[str] = []
+    seen_titles = set()
+    for query in queries[:18]:
+        if time.monotonic() >= VISUAL_SEARCH_DEADLINE or len(results) >= max_candidates:
+            break
+        try:
+            files = _commons_search_video_files(query, limit=8)
+        except Exception as exc:
+            print("Wikimedia Commons query skipped: " + query + " | " + str(exc)[:160])
+            continue
+        for item in files:
+            if time.monotonic() >= VISUAL_SEARCH_DEADLINE or len(results) >= max_candidates:
+                break
+            title = item["title"]
+            if not title or title in seen_titles:
+                continue
+            seen_titles.add(title)
+            index = candidate_start + len(results)
+            raw = os.path.join(work_dir, "commons_raw_" + str(index))
+            prefix = os.path.join(work_dir, "commons_clip_" + str(index))
+            generated = []
+            try:
+                with requests.get(item["url"], timeout=(8, 30), stream=True,
+                                  headers={"User-Agent": "FuroraHavenBot/1.0 (automated media sourcing)"}) as media:
+                    media.raise_for_status()
+                    total = 0
+                    content_length = int(media.headers.get("Content-Length") or 0)
+                    if content_length > 250 * 1024 * 1024:
+                        raise RuntimeError("Commons source exceeds 250 MB safety ceiling")
+                    with open(raw, "wb") as handle:
+                        for chunk in media.iter_content(chunk_size=1024 * 1024):
+                            if not chunk:
+                                continue
+                            total += len(chunk)
+                            if total > 250 * 1024 * 1024:
+                                raise RuntimeError("Commons source exceeds 250 MB safety ceiling")
+                            handle.write(chunk)
+                if total < 32 * 1024:
+                    raise RuntimeError("Commons source is too small")
+                generated = _extract_vertical_segments(raw, prefix, max_segments=3)
+                for part_index, path in enumerate(generated):
+                    if len(results) >= max_candidates:
+                        break
+                    fingerprint = fingerprint_video_clip(path)
+                    if is_duplicate_fingerprint(fingerprint, historical_fingerprints + run_fingerprints):
+                        raise RuntimeError("near-duplicate Commons footage already exists in Furora visual archive")
+                    run_fingerprints.extend(
+                        {"sha256": fingerprint["sha256"], "dhash": frame["dhash"]}
+                        for frame in fingerprint["frames"]
+                    )
+                    FOOTAGE_SOURCE_METADATA[os.path.abspath(path)] = {
+                        "source": "Wikimedia Commons", "page_url": item["page_url"],
+                        "title": title, "license": item["license"],
+                        "artist": item["artist"], "credit": item["credit"]
+                    }
+                    results.append(path)
+                    print("Wikimedia Commons candidate accepted for review: " + title +
+                          " | " + item["license"] + " | segment " + str(part_index + 1))
+            except Exception as exc:
+                print("Wikimedia Commons candidate skipped: " + title + " | " + str(exc)[:180])
+                for path in generated:
+                    try:
+                        if path in results:
+                            results.remove(path)
+                        FOOTAGE_SOURCE_METADATA.pop(os.path.abspath(path), None)
+                        if os.path.exists(path):
+                            os.remove(path)
+                    except OSError:
+                        pass
+            finally:
+                try:
+                    if os.path.exists(raw):
+                        os.remove(raw)
+                except OSError:
+                    pass
+                gc.collect()
+    return results
+
+
+
 def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, script_context: str = "") -> List[str]:
     """Search bounded, story-specific queries and fail closed on species mismatch."""
     global TARGET_STORY_SPECIES, VISUAL_SEARCH_DEADLINE
@@ -1243,7 +1393,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
     VISUAL_SEARCH_DEADLINE = time.monotonic() + (12 * 60)
     api_key = os.environ.get("PIXABAY_API_KEY", "").strip()
     if not api_key:
-        raise RuntimeError("PIXABAY_API_KEY missing; refusing generic footage.")
+        print("PIXABAY_API_KEY missing; skipping Pixabay and trying the CC0/public-domain Commons fallback.")
     targets = extract_story_animal_keywords(script_context, keywords)
     if not targets:
         raise RuntimeError("Visual Quality Gate: queued story must name at least one concrete animal species.")
@@ -1338,6 +1488,8 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
     historical_fingerprints = load_visual_fingerprints(fingerprint_sheet)
     run_fingerprints = []
     for round_no in range(10):
+        if not api_key:
+            break
         if time.monotonic() >= VISUAL_SEARCH_DEADLINE:
             print("Visual search time budget reached; stopping candidate discovery.")
             break
@@ -1447,6 +1599,28 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
         if len(TARGET_STORY_SPECIES) == 1 and counts[TARGET_STORY_SPECIES[0]] >= needed: break
         if len(TARGET_STORY_SPECIES) > 1 and all(counts[s] >= 1 for s in TARGET_STORY_SPECIES) and len(accepted) >= max(needed, len(TARGET_STORY_SPECIES)): break
     counts = {s: sum(1 for p in accepted if _canonical_species(VERIFIED_CLIP_METADATA.get(os.path.abspath(p), {}).get("species", "")) == s) for s in TARGET_STORY_SPECIES}
+    missing_species = [s for s in TARGET_STORY_SPECIES if counts.get(s, 0) < 1]
+    if missing_species and time.monotonic() < VISUAL_SEARCH_DEADLINE:
+        print("Pixabay coverage incomplete; starting Wikimedia Commons CC0/public-domain fallback for: " + ", ".join(missing_species))
+        commons_candidates = download_commons_story_candidates(
+            queries, work_dir, candidate_count, 18, historical_fingerprints, run_fingerprints
+        )
+        if commons_candidates:
+            reviewed = rank_story_clips_by_visual_match(
+                commons_candidates, script_context[:900], work_dir, minimum_score=70
+            )
+            for path in reviewed:
+                species = _canonical_species(VERIFIED_CLIP_METADATA.get(os.path.abspath(path), {}).get("species", ""))
+                if species in TARGET_STORY_SPECIES:
+                    accepted.append(path)
+                else:
+                    print("Rejecting Commons species mismatch: " + species)
+                    try:
+                        os.remove(path)
+                    except OSError:
+                        pass
+        counts = {s: sum(1 for p in accepted if _canonical_species(VERIFIED_CLIP_METADATA.get(os.path.abspath(p), {}).get("species", "")) == s) for s in TARGET_STORY_SPECIES}
+        print("Verified footage counts after Commons fallback: " + str(counts))
     missing_species = [s for s in TARGET_STORY_SPECIES if counts.get(s, 0) < 1]
     if missing_species:
         raise RuntimeError("Visual Quality Gate: fewer than one verified clip for required species: " + ", ".join(missing_species) + ".")
