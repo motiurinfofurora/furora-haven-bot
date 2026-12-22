@@ -1252,21 +1252,65 @@ def _commons_license_is_reuse_safe(extmetadata: Dict) -> bool:
     )
 
 
+_COMMONS_LAST_REQUEST_AT = 0.0
+
+
+def _commons_api_get(params: Dict) -> requests.Response:
+    """Use the Commons API politely and recover from transient 429 throttling."""
+    global _COMMONS_LAST_REQUEST_AT
+    endpoint = "https://commons.wikimedia.org/w/api.php"
+    headers = {
+        "User-Agent": "FuroraHavenBot/1.1 (Wikimedia Commons API; contact: motiurinfo67@gmail.com)",
+        "Api-User-Agent": "FuroraHavenBot/1.1 (automated media sourcing)"
+    }
+    last_error = None
+    for attempt in range(3):
+        gap = 2.5 - (time.monotonic() - _COMMONS_LAST_REQUEST_AT)
+        if gap > 0:
+            time.sleep(gap)
+        try:
+            response = requests.get(endpoint, params=params, timeout=(8, 18), headers=headers)
+            _COMMONS_LAST_REQUEST_AT = time.monotonic()
+            if response.status_code != 429:
+                response.raise_for_status()
+                return response
+            last_error = requests.HTTPError("Wikimedia Commons API rate-limited the request (HTTP 429).",
+                                            response=response)
+            if attempt >= 2:
+                break
+            retry_header = response.headers.get("Retry-After", "")
+            try:
+                retry_seconds = float(retry_header)
+            except (TypeError, ValueError):
+                retry_seconds = 0.0
+            # Honor the server's instruction; otherwise use bounded exponential backoff.
+            wait_seconds = min(30.0, max(retry_seconds, 3.0 * (2 ** attempt)))
+            if VISUAL_SEARCH_DEADLINE and time.monotonic() + wait_seconds + 5 >= VISUAL_SEARCH_DEADLINE:
+                break
+            print("Wikimedia Commons API rate limit (429); waiting " +
+                  str(round(wait_seconds, 1)) + "s before retry " + str(attempt + 2) + "/3.")
+            time.sleep(wait_seconds)
+        except (requests.Timeout, requests.ConnectionError, requests.HTTPError) as exc:
+            last_error = exc
+            response = getattr(exc, "response", None)
+            status = response.status_code if response is not None else 0
+            if status != 429 or attempt >= 2:
+                raise
+    if last_error:
+        raise last_error
+    raise RuntimeError("Wikimedia Commons API request stopped before a successful response.")
+
+
 def _commons_search_video_files(query: str, limit: int = 8) -> List[Dict]:
     """Find Commons video files and return only files with CC0/public-domain metadata."""
-    endpoint = "https://commons.wikimedia.org/w/api.php"
     params = {
         "action": "query", "format": "json", "formatversion": "2",
-        "generator": "search", "gsrnamespace": "6",
+        "generator": "search", "gsrnamespace": "6", "maxlag": "5",
         "gsrsearch": "filetype:video " + query,
         "gsrlimit": str(max(1, min(int(limit), 10))),
         "prop": "imageinfo", "iiprop": "url|extmetadata"
     }
-    response = requests.get(
-        endpoint, params=params, timeout=(6, 14),
-        headers={"User-Agent": "FuroraHavenBot/1.0 (automated media sourcing)"}
-    )
-    response.raise_for_status()
+    response = _commons_api_get(params)
     pages = response.json().get("query", {}).get("pages", [])
     if isinstance(pages, dict):
         pages = list(pages.values())
@@ -1315,6 +1359,10 @@ def download_commons_story_candidates(
             files = _commons_search_video_files(query, limit=8)
         except Exception as exc:
             print("Wikimedia Commons query skipped: " + query + " | " + str(exc)[:160])
+            response = getattr(exc, "response", None)
+            if response is not None and response.status_code == 429:
+                print("Stopping Commons search after repeated HTTP 429 responses; avoiding further API pressure.")
+                break
             continue
         for item in files:
             if time.monotonic() >= VISUAL_SEARCH_DEADLINE or len(results) >= max_candidates:
