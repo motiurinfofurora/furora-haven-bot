@@ -189,7 +189,7 @@ def _story_narrative_beats(script: str) -> List[str]:
     # promoted into artificial beats.
     total_words = len(re.findall(r"\b[\w']+\b", script))
     if len(readable) < 3 and total_words >= 30:
-        source = " ".join(readable) if readable else script.strip()
+        source = script.strip()
         tokens = list(re.finditer(r"\S+", source))
         if len(tokens) >= 30:
             target = len(tokens) / 3.0
