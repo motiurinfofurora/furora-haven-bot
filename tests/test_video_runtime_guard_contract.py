@@ -8,8 +8,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 class VideoGenerationRuntimeGuardTests(unittest.TestCase):
     def test_visual_search_has_bounded_runtime_and_candidate_budget(self):
         source = (ROOT / "make_furora.py").read_text(encoding="utf-8")
-        self.assertIn("VISUAL_SEARCH_DEADLINE = time.monotonic() + (12 * 60)", source)
-        self.assertIn("candidate_count, max_candidates, batch_size = 0, 36, 6", source)
+        self.assertIn("VISUAL_SEARCH_DEADLINE = search_started + (12 * 60)", source)
+        self.assertIn("PIXABAY_DISCOVERY_DEADLINE = search_started + (4 * 60)", source)
+        self.assertIn("candidate_count, max_candidates, batch_size = 0, 18, 6", source)
         self.assertIn("Adaptive footage mode: verified clips=", source)
         self.assertIn("build_adaptive_visual_shots(clips, work_dir)", source)
         self.assertIn("SHOT_TRANSITION_SECONDS = 0.14", source)
