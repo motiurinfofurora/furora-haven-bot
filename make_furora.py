@@ -1437,9 +1437,13 @@ def download_commons_story_candidates(
 
 def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, script_context: str = "") -> List[str]:
     """Search bounded, story-specific queries and fail closed on species mismatch."""
-    global TARGET_STORY_SPECIES, VISUAL_SEARCH_DEADLINE
-    # Reserve time for narration, rendering, fingerprints, and upload within the 20-minute job.
-    VISUAL_SEARCH_DEADLINE = time.monotonic() + (12 * 60)
+    global TARGET_STORY_SPECIES, VISUAL_SEARCH_DEADLINE, PIXABAY_DISCOVERY_DEADLINE
+    # Split the bounded 12-minute visual budget: Pixabay discovery gets at most 4 minutes,
+    # leaving a real window for Commons fallback, candidate review, and final verification.
+    search_started = time.monotonic()
+    VISUAL_SEARCH_DEADLINE = search_started + (12 * 60)
+    PIXABAY_DISCOVERY_DEADLINE = search_started + (4 * 60)
+    print("Visual search budget: Pixabay discovery <= 4 min; Commons fallback/review reserved within 12 min.")
     api_key = os.environ.get("PIXABAY_API_KEY", "").strip()
     if not api_key:
         print("PIXABAY_API_KEY missing; skipping Pixabay and trying the CC0/public-domain Commons fallback.")
@@ -1530,7 +1534,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
             queries.append(q)
     queries = list(dict.fromkeys(q[:90] for q in queries if q.strip()))[:60]
     accepted, seen_ids = [], set()
-    candidate_count, max_candidates, batch_size = 0, 36, 6
+    candidate_count, max_candidates, batch_size = 0, 18, 6
     excluded_terms = tuple(STRICT_BANNED_WORDS) + tuple(VISUAL_EXCLUDE_TERMS)
     durations = ["5.5", "5.8", "5.6", "5.7", "5.5", "5.8"]
     fingerprint_sheet = ensure_visual_fingerprint_sheet(get_google_sheet().spreadsheet)
@@ -1539,14 +1543,14 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
     for round_no in range(10):
         if not api_key:
             break
-        if time.monotonic() >= VISUAL_SEARCH_DEADLINE:
-            print("Visual search time budget reached; stopping candidate discovery.")
+        if time.monotonic() >= PIXABAY_DISCOVERY_DEADLINE:
+            print("Pixabay discovery budget reached; preserving remaining time for Commons fallback.")
             break
         batch, round_queries = [], queries[round_no * 6:(round_no + 1) * 6]
         print("Pixabay story-specific round " + str(round_no + 1) + ": " + str(len(round_queries)) + " queries; targets=" + ", ".join(TARGET_STORY_SPECIES))
         for query in round_queries:
-            if time.monotonic() >= VISUAL_SEARCH_DEADLINE:
-                print("Visual search time budget reached while querying Pixabay.")
+            if time.monotonic() >= PIXABAY_DISCOVERY_DEADLINE:
+                print("Pixabay discovery budget reached while querying; reserving Commons time.")
                 break
             if len(batch) >= batch_size or candidate_count + len(batch) >= max_candidates:
                 break
@@ -1560,8 +1564,8 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
                 hits.sort(key=lambda hit: max((v.get("width", 0) * v.get("height", 0)
                     for v in hit.get("videos", {}).values() if isinstance(v, dict)), default=0), reverse=True)
                 for hit in hits:
-                    if time.monotonic() >= VISUAL_SEARCH_DEADLINE:
-                        print("Visual search time budget reached while processing Pixabay results.")
+                    if time.monotonic() >= PIXABAY_DISCOVERY_DEADLINE:
+                        print("Pixabay discovery budget reached while processing results; reserving Commons time.")
                         break
                     if len(batch) >= batch_size or candidate_count + len(batch) >= max_candidates: break
                     vid = hit.get("id")
@@ -1650,7 +1654,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
     counts = {s: sum(1 for p in accepted if _canonical_species(VERIFIED_CLIP_METADATA.get(os.path.abspath(p), {}).get("species", "")) == s) for s in TARGET_STORY_SPECIES}
     missing_species = [s for s in TARGET_STORY_SPECIES if counts.get(s, 0) < 1]
     if missing_species and time.monotonic() < VISUAL_SEARCH_DEADLINE:
-        print("Pixabay coverage incomplete; starting Wikimedia Commons CC0/public-domain fallback for: " + ", ".join(missing_species))
+        print("Pixabay coverage incomplete; starting reserved Wikimedia Commons CC0/public-domain fallback for: " + ", ".join(missing_species) + ". Remaining visual seconds=" + str(max(0, int(VISUAL_SEARCH_DEADLINE - time.monotonic()))))
         commons_candidates = download_commons_story_candidates(
             queries, work_dir, candidate_count, 18, historical_fingerprints, run_fingerprints
         )

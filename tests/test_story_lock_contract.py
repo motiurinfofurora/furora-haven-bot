@@ -272,6 +272,13 @@ class StoryLockContractTests(unittest.TestCase):
         self.assertIn("Wikimedia Commons CC0/public-domain fallback", self.python_text)
         self.assertIn("rank_story_clips_by_visual_match(\n                commons_candidates", self.python_text)
 
+    def test_pixabay_budget_reserves_time_for_commons_fallback(self):
+        self.assertIn("PIXABAY_DISCOVERY_DEADLINE = search_started + (4 * 60)", self.python_text)
+        self.assertIn("VISUAL_SEARCH_DEADLINE = search_started + (12 * 60)", self.python_text)
+        self.assertIn("if time.monotonic() >= PIXABAY_DISCOVERY_DEADLINE:", self.python_text)
+        self.assertIn("reserved Wikimedia Commons CC0/public-domain fallback", self.python_text)
+        self.assertIn("max_candidates, batch_size = 0, 18, 6", self.python_text)
+
     def test_commons_fallback_rejects_non_cc0_and_non_public_domain_licenses(self):
         self.assertIn('label in {"cc0", "cc0 1.0", "public domain", "pd"}', self.python_text)
         self.assertNotIn('"CC BY"', self.python_text)
