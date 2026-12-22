@@ -54,10 +54,10 @@ class StoryLockContractTests(unittest.TestCase):
         namespace = {"re": re, "List": List}
         exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PYTHON_SOURCE), "exec"), namespace)
         script = (
-            "A little fox suddenly darts across the garden and grabs a bright red ribbon "
-            "while a curious golden retriever watches from the porch and slowly approaches "
-            "the fox with gentle steps before the fox drops the ribbon beside the dog "
-            "and both animals settle together in the warm afternoon sunlight"
+            "A little fox suddenly darts across the garden carrying a bright red ribbon "
+            "A curious golden retriever watches from the porch slowly approaching the fox "
+            "The fox drops the ribbon beside the dog both animals settle together "
+            "in the warm afternoon sunlight"
         )
         beats = namespace["recover_story_quality_structure"](script)
         before = re.findall(r"\b[\w']+\b", script.lower())
