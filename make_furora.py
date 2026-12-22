@@ -177,10 +177,42 @@ def _story_narrative_beats(script: str) -> List[str]:
     elif pending:
         merged.extend(pending)
 
-    return [
+    readable = [
         beat for beat in merged
         if len(re.findall(r"\b[\w']+\b", beat)) >= 4
     ]
+
+    # Some generated 30-48 word narrations arrive as one long sentence with
+    # weak or missing punctuation. Recover three render-planning segments
+    # from the existing words only; never alter the locked narration itself.
+    # Keep short/simple scripts below the normal narration length from being
+    # promoted into artificial beats.
+    total_words = len(re.findall(r"\b[\w']+\b", script))
+    if len(readable) < 3 and total_words >= 30:
+        source = script.strip()
+        tokens = list(re.finditer(r"\S+", source))
+        if len(tokens) >= 30:
+            target = len(tokens) / 3.0
+            cuts = []
+            for fraction in (1, 2):
+                desired = round(target * fraction)
+                low = max((cuts[-1] + 8) if cuts else 8, desired - 4)
+                high = min(len(tokens) - (8 * (2 - fraction)), desired + 4)
+                candidates = range(low, high + 1)
+                cut = min(candidates, key=lambda idx: (
+                    0 if re.search(r"[.!?,;:]$", tokens[idx - 1].group()) else 1,
+                    abs(idx - desired)
+                ))
+                cuts.append(cut)
+            bounds = [0] + cuts + [len(tokens)]
+            recovered = [
+                " ".join(token.group() for token in tokens[bounds[i]:bounds[i + 1]])
+                for i in range(3)
+            ]
+            if all(len(re.findall(r"\b[\w']+\b", beat)) >= 8 for beat in recovered):
+                readable = recovered
+
+    return readable
 
 
 def recover_story_quality_structure(script: str) -> List[str]:

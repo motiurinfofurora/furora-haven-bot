@@ -45,6 +45,27 @@ class StoryLockContractTests(unittest.TestCase):
         script = "A tiny fox taps the glass, then the puppy runs closer."
         self.assertLess(len(namespace["recover_story_quality_structure"](script)), 3)
 
+    def test_long_single_sentence_recovers_three_beats_without_changing_words(self):
+        nodes = [
+            item for item in self.tree.body
+            if isinstance(item, ast.FunctionDef)
+            and item.name in {"_story_narrative_beats", "recover_story_quality_structure"}
+        ]
+        namespace = {"re": re, "List": List}
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PYTHON_SOURCE), "exec"), namespace)
+        script = (
+            "A little fox suddenly darts across the garden carrying a bright red ribbon "
+            "A curious golden retriever watches from the porch slowly approaching the fox "
+            "The fox drops the ribbon beside the dog both animals settle together "
+            "in the warm afternoon sunlight"
+        )
+        beats = namespace["recover_story_quality_structure"](script)
+        before = re.findall(r"\b[\w']+\b", script.lower())
+        after = re.findall(r"\b[\w']+\b", " ".join(beats).lower())
+        self.assertEqual(len(beats), 3)
+        self.assertTrue(all(len(re.findall(r"\b[\w']+\b", beat)) >= 8 for beat in beats))
+        self.assertEqual(before, after)
+
     def test_species_discovery_supports_a_wide_range_and_three_animals(self):
         nodes = [
             item for item in self.tree.body
