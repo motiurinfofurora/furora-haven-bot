@@ -60,10 +60,10 @@ class StoryLockContractTests(unittest.TestCase):
             "and both animals settle together in the warm afternoon sunlight"
         )
         beats = namespace["recover_story_quality_structure"](script)
-        before = re.findall(r"\\b[\\w']+\\b", script.lower())
-        after = re.findall(r"\\b[\\w']+\\b", " ".join(beats).lower())
+        before = re.findall(r"\b[\w']+\b", script.lower())
+        after = re.findall(r"\b[\w']+\b", " ".join(beats).lower())
         self.assertEqual(len(beats), 3)
-        self.assertTrue(all(len(re.findall(r"\\b[\\w']+\\b", beat)) >= 8 for beat in beats))
+        self.assertTrue(all(len(re.findall(r"\b[\w']+\b", beat)) >= 8 for beat in beats))
         self.assertEqual(before, after)
 
     def test_species_discovery_supports_a_wide_range_and_three_animals(self):
