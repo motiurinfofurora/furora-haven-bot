@@ -283,5 +283,26 @@ class StoryLockContractTests(unittest.TestCase):
         self.assertIn("250 * 1024 * 1024", self.python_text)
         self.assertIn("FOOTAGE_SOURCE_METADATA", self.python_text)
 
+    def test_commons_api_uses_polite_user_agent_and_rate_limit_backoff(self):
+        helper_start = self.python_text.index("def _commons_api_get(")
+        helper_end = self.python_text.index("def _commons_search_video_files(", helper_start)
+        helper = self.python_text[helper_start:helper_end]
+        self.assertIn('"User-Agent": "FuroraHavenBot/1.1', helper)
+        self.assertIn('"Api-User-Agent"', helper)
+        self.assertIn('"maxlag": "5"', self.python_text)
+        self.assertIn("2.5 - (time.monotonic() - _COMMONS_LAST_REQUEST_AT)", helper)
+        self.assertIn("response.status_code != 429", helper)
+        self.assertIn("Retry-After", helper)
+        self.assertIn("3.0 * (2 ** attempt)", helper)
+
+    def test_commons_stops_query_fanout_after_repeated_rate_limit(self):
+        block_start = self.python_text.index("def download_commons_story_candidates(")
+        block_end = self.python_text.index("def download_safe_animal_clips(", block_start)
+        block = self.python_text[block_start:block_end]
+        self.assertIn("response.status_code == 429", block)
+        self.assertIn("Stopping Commons search after repeated HTTP 429", block)
+        self.assertIn("break", block)
+
+
 if __name__ == "__main__":
     unittest.main()
