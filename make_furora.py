@@ -1653,8 +1653,16 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
         if len(TARGET_STORY_SPECIES) > 1 and all(counts[s] >= 1 for s in TARGET_STORY_SPECIES) and len(accepted) >= max(needed, len(TARGET_STORY_SPECIES)): break
     counts = {s: sum(1 for p in accepted if _canonical_species(VERIFIED_CLIP_METADATA.get(os.path.abspath(p), {}).get("species", "")) == s) for s in TARGET_STORY_SPECIES}
     missing_species = [s for s in TARGET_STORY_SPECIES if counts.get(s, 0) < 1]
-    if missing_species and time.monotonic() < VISUAL_SEARCH_DEADLINE:
-        print("Pixabay coverage incomplete; starting reserved Wikimedia Commons CC0/public-domain fallback for: " + ", ".join(missing_species) + ". Remaining visual seconds=" + str(max(0, int(VISUAL_SEARCH_DEADLINE - time.monotonic()))))
+    # Commons is also needed when Pixabay found the required species but not
+    # enough distinct usable shots for the live-action edit gate.
+    footage_shortfall = len(accepted) < needed
+    if (missing_species or footage_shortfall) and time.monotonic() < VISUAL_SEARCH_DEADLINE:
+        fallback_reason = (
+            "missing species: " + ", ".join(missing_species)
+            if missing_species else
+            "only " + str(len(accepted)) + " verified shots; " + str(needed) + " required"
+        )
+        print("Pixabay coverage incomplete (" + fallback_reason + "); starting reserved Wikimedia Commons CC0/public-domain fallback. Remaining visual seconds=" + str(max(0, int(VISUAL_SEARCH_DEADLINE - time.monotonic()))))
         commons_candidates = download_commons_story_candidates(
             queries, work_dir, candidate_count, 18, historical_fingerprints, run_fingerprints
         )
