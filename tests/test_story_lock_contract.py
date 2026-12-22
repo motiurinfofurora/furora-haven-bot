@@ -77,7 +77,7 @@ class StoryLockContractTests(unittest.TestCase):
     def test_multi_species_edit_is_sorted_by_story_beats_not_species_alternation(self):
         self.assertIn("do not alternate species mechanically", self.python_text)
         self.assertIn("chosen.sort(key=lambda p: (beat_index(p), -action_score(p)))", self.python_text)
-        self.assertIn("needed=6", self.python_text)
+        self.assertIn("needed=1", self.python_text)
 
 
     def test_story_beat_search_builds_compact_pair_and_action_queries(self):
@@ -239,6 +239,49 @@ class StoryLockContractTests(unittest.TestCase):
         self.assertIn("matches >= 2", self.python_text)
         self.assertIn("same source clip", self.python_text)
 
+    def test_large_source_segment_plan_is_bounded_and_non_overlapping(self):
+        nodes = [
+            item for item in self.tree.body
+            if isinstance(item, ast.FunctionDef) and item.name == "_plan_source_segments"
+        ]
+        import math
+        import typing
+        namespace = {"math": math, "List": List, "Tuple": typing.Tuple}
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PYTHON_SOURCE), "exec"), namespace)
+        plan = namespace["_plan_source_segments"](18.0, 3)
+        self.assertEqual(len(plan), 3)
+        self.assertTrue(all(duration <= 5.8 for _, duration in plan))
+        for previous, current in zip(plan, plan[1:]):
+            self.assertGreaterEqual(current[0], previous[0] + previous[1])
+        self.assertEqual(len(namespace["_plan_source_segments"](8.0, 3)), 2)
+        self.assertEqual(len(namespace["_plan_source_segments"](2.0, 3)), 1)
+        with self.assertRaises(ValueError):
+            namespace["_plan_source_segments"](0.5, 3)
+
+    def test_large_footage_limit_replaces_old_80mb_hard_stop(self):
+        self.assertIn("250 * 1024 * 1024", self.python_text)
+        self.assertNotIn("80 * 1024 * 1024", self.python_text)
+        self.assertIn("_extract_vertical_segments(raw, output_prefix, max_segments=3)", self.python_text)
+        self.assertIn("rank_story_clips_by_visual_match(", self.python_text)
+
+
+
+    def test_commons_fallback_is_integrated_after_pixabay_and_reuses_strict_visual_gate(self):
+        self.assertIn("def _commons_search_video_files", self.python_text)
+        self.assertIn("def download_commons_story_candidates", self.python_text)
+        self.assertIn("Wikimedia Commons CC0/public-domain fallback", self.python_text)
+        self.assertIn("rank_story_clips_by_visual_match(\n                commons_candidates", self.python_text)
+
+    def test_commons_fallback_rejects_non_cc0_and_non_public_domain_licenses(self):
+        self.assertIn('label in {"cc0", "cc0 1.0", "public domain", "pd"}', self.python_text)
+        self.assertNotIn('"CC BY"', self.python_text)
+        self.assertNotIn('"CC BY-SA"', self.python_text)
+
+    def test_commons_fallback_preserves_source_provenance_and_bounded_downloads(self):
+        self.assertIn('"page_url": item["page_url"]', self.python_text)
+        self.assertIn('"license": item["license"]', self.python_text)
+        self.assertIn("250 * 1024 * 1024", self.python_text)
+        self.assertIn("FOOTAGE_SOURCE_METADATA", self.python_text)
 
 if __name__ == "__main__":
     unittest.main()
