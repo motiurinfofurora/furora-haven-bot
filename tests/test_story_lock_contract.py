@@ -265,5 +265,23 @@ class StoryLockContractTests(unittest.TestCase):
         self.assertIn("rank_story_clips_by_visual_match(", self.python_text)
 
 
+
+    def test_commons_fallback_is_integrated_after_pixabay_and_reuses_strict_visual_gate(self):
+        self.assertIn("def _commons_search_video_files", self.python_text)
+        self.assertIn("def download_commons_story_candidates", self.python_text)
+        self.assertIn("Wikimedia Commons CC0/public-domain fallback", self.python_text)
+        self.assertIn("rank_story_clips_by_visual_match(\n                commons_candidates", self.python_text)
+
+    def test_commons_fallback_rejects_non_cc0_and_non_public_domain_licenses(self):
+        self.assertIn('label in {"cc0", "cc0 1.0", "public domain", "pd"}', self.python_text)
+        self.assertNotIn('"CC BY"', self.python_text)
+        self.assertNotIn('"CC BY-SA"', self.python_text)
+
+    def test_commons_fallback_preserves_source_provenance_and_bounded_downloads(self):
+        self.assertIn('"page_url": item["page_url"]', self.python_text)
+        self.assertIn('"license": item["license"]', self.python_text)
+        self.assertIn("250 * 1024 * 1024", self.python_text)
+        self.assertIn("FOOTAGE_SOURCE_METADATA", self.python_text)
+
 if __name__ == "__main__":
     unittest.main()
