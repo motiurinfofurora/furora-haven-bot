@@ -1914,7 +1914,7 @@ def order_clips_for_retention(clips: List[str], scene_prompts: str = "") -> List
         key=lambda p: (beat_index(p), -action_score(p))
     )
     for path in remaining:
-        if len(chosen) >= 3:
+        if len(chosen) >= 8:
             break
         chosen.append(path)
     chosen.sort(key=lambda p: (beat_index(p), -action_score(p)))
