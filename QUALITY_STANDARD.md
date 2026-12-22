@@ -5,16 +5,16 @@ Prioritize finished-video quality over generation volume. Automated checks canno
 ## Runtime and story
 - Target final runtime: 20–24 seconds, vertical 9:16. The renderer enforces this exact range and requires narration to finish by 21 seconds, preserving at least three seconds for a visual-only payoff.
 - Narration must finish within 21 seconds, leaving at least three seconds for a visual-only payoff; do not shorten or cut off the locked narration during rendering.
-- First frame must show the main story animal already performing a clear action; no logo intro or slow landscape opening.
+- First encoded frame must show the main story animal already performing a clear, readable action; no black frame, fade-in, logo intro, or slow landscape opening. Select the opening shot from the verified hook beat and preserve its action from the beginning of the source segment.
 - Story must have a visible hook, development, and payoff. Title, script, and visual keywords must describe the same episode.
 - Never pad runtime with generic footage, unrelated scenery, or repeated clips.
 
 ## Visual relevance and continuity
 - Use real footage of animal species explicitly named in the current episode.
 - Each accepted clip must identify a story species in its stock-video tags; species-specific searches must match that species.
-- Reject cartoon, animation, illustration, 3D/CGI, toy, plush, game, mascot, and other synthetic-looking footage.
+- Reject cartoon, animation, illustration, 3D/CGI, toy, plush, game, mascot, and other synthetic-looking footage. Reject underexposed silhouettes, tiny/obscured subjects, and clips where the animal's face, body, or action cannot be read clearly; apply only restrained exposure correction so bright footage is not washed out.
 - Never rewrite one animal species into another. Never use generic fallbacks such as cute puppy, cute kitten, cute rabbit, or cute animal.
-- Aim for 6–10 visually distinct, relevant shots when the source library supports them, but do not fail a story solely because fewer than six or seven shots are available. Every named species must still have at least one Gemini-verified, story-matching shot. A long source may contribute up to three non-overlapping cuts; each cut is fingerprinted and independently reviewed, and cuts from one source must not be counted as independent source videos. Never pad runtime or accept unrelated footage to meet a shot count.
+- Build the edit from at least six Gemini-verified moving-footage shots, selecting up to eight when available. Never create extra timeline shots by freezing frames, animating still images, looping footage, or repeating the same clip. Every named species must have at least one Gemini-verified, story-matching shot. A long source may contribute up to three non-overlapping cuts; each cut is fingerprinted and independently reviewed, and cuts from one source must not be counted as independent source videos. Prefer distinct source videos and visible action changes. If six usable moving shots or 20 seconds of genuine footage capacity are unavailable, stop and request a fresh story/footage retry rather than padding.
 - Search using the opening hook and later story beats, including the species named in each beat. Interleave search coverage across species so one animal does not consume the full search budget. After beat-led queries, include broader common-action stock searches (running, walking, playing, jumping, swimming, grooming, eating) for the exact named species; Gemini Vision must still verify every clip against a visible locked-story beat.
 - Choose the strongest usable shots, then order the selected shots by the approved story-beat sequence. Do not mechanically alternate species or create an unrelated montage. Use each unique shot once; never loop clips to fill runtime.
 - Use restrained short dissolves; avoid repetitive wipes and artificial zooms.

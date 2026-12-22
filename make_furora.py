@@ -908,8 +908,9 @@ def _gemini_visual_score_clip(clip_path: str, story_context: str, work_dir: str,
         "a ball or rescuing another animal when those actions are not visible. If no explicit beat is supported, reject it. "
         "Identify canonical species, visible action, setting, visual quality, and live-action authenticity. "
         "Score 85-100 for clear footage visibly supporting a beat; 70-84 for a partial but genuinely relevant beat; "
-        "below 70 for species-only or unrelated footage. Reject CGI/cartoon/toy/illustration, visible text/watermarks, "
-        "severe blur, unsafe or unsuitable footage. "
+        "below 70 for species-only or unrelated footage. Also judge subject visibility: reject a dark silhouette, "
+        "underexposed animal, tiny/obscured subject, or footage where the face, body, or action cannot be read clearly. "
+        "Reject CGI/cartoon/toy/illustration, visible text/watermarks, severe blur, unsafe or unsuitable footage. "
         "Return ONLY JSON with: score integer 0-100, story_match boolean, story_beat integer (0-based sentence/beat "
         "index from the locked story, or -1 if no match), story_match_reason string, species string, visible_action "
         "string, setting string, visual_quality string, reason string.\nLOCKED APPROVED STORY (do not rewrite):\n"
@@ -1913,7 +1914,7 @@ def order_clips_for_retention(clips: List[str], scene_prompts: str = "") -> List
         key=lambda p: (beat_index(p), -action_score(p))
     )
     for path in remaining:
-        if len(chosen) >= 3:
+        if len(chosen) >= 8:
             break
         chosen.append(path)
     chosen.sort(key=lambda p: (beat_index(p), -action_score(p)))
@@ -1970,13 +1971,15 @@ def build_story_motion_filter(shot_index: int, duration: float, is_hook: bool = 
 
 def build_adaptive_visual_shots(clips: List[str], work_dir: str) -> List[str]:
     """
-    Build a six-shot 9:16 edit from scarce but verified footage.
-    Original action clips remain live footage; extra shots are animated stills
-    extracted from different timestamps of those same verified clips. No unrelated
-    image search, fabricated action, or unverified species is introduced.
+    Prepare up to eight independently verified LIVE-ACTION shots.
+    Never manufacture extra timeline shots from still frames: if six usable
+    moving shots are unavailable, the visual gate fails closed.
     """
-    if not clips:
-        raise RuntimeError("Visual Quality Gate: no verified footage is available for adaptive editing.")
+    if len(clips) < 6:
+        raise RuntimeError(
+            "Visual Edit Quality Gate: six distinct verified live-action shots are required; "
+            f"only {len(clips)} were approved. Search for more footage instead of repeating stills."
+        )
 
     def duration_of(path: str) -> float:
         probe = subprocess.run(
@@ -1985,113 +1988,44 @@ def build_adaptive_visual_shots(clips: List[str], work_dir: str) -> List[str]:
             capture_output=True, text=True, check=True
         )
         value = float(probe.stdout.strip())
-        if value < 0.85:
-            raise RuntimeError("Adaptive edit rejected a source clip shorter than 0.85 seconds.")
+        if value < 1.70:
+            raise RuntimeError("Adaptive edit rejected a verified source clip shorter than 1.70 seconds.")
         return value
 
-    # Keep at most one live-action excerpt per selected source clip (up to three).
-    # order_clips_for_retention has already guaranteed coverage of every required species.
-    selected = clips[:3]
-    source_durations = {os.path.abspath(path): duration_of(path) for path in selected}
+    selected = clips[:8]
     shot_paths: List[str] = []
-    transition = SHOT_TRANSITION_SECONDS
-    target_source_total = MAX_SHORT_DURATION + transition * 5
-    live_durations = [min(2.4, source_durations[os.path.abspath(path)] - 0.10) for path in selected]
-    if any(value < 0.80 for value in live_durations):
-        raise RuntimeError("Adaptive edit could not reserve a safe live-action excerpt.")
-
-    for index, (source, live_duration) in enumerate(zip(selected, live_durations)):
-        source_duration = source_durations[os.path.abspath(source)]
-        start_at = max(0.0, (source_duration - live_duration) * 0.5)
+    for index, source in enumerate(selected):
+        source_duration = duration_of(source)
+        live_duration = min(4.20, source_duration - 0.08)
+        if live_duration < 1.60:
+            raise RuntimeError("Adaptive edit rejected a source clip too short for a readable action shot.")
+        start_at = 0.05 if index == 0 else min(0.25, max(0.0, source_duration - live_duration))
         output = os.path.join(work_dir, "adaptive_live_" + str(index) + ".mp4")
-        fade_out_start = max(0.0, live_duration - 0.14)
         motion_filter = build_story_motion_filter(index, live_duration, is_hook=(index == 0))
         vf = (
             "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920," +
-            motion_filter + ",eq=contrast=1.05:saturation=1.08:brightness=0.002,"
-            "fade=t=in:st=0:d=0.12,fade=t=out:st=" + format(fade_out_start, ".3f") +
-            ":d=0.12,setsar=1,format=yuv420p"
+            motion_filter +
+            ",eq=gamma=1.10:contrast=1.04:saturation=1.07:brightness=0.008,"
+            "setsar=1,format=yuv420p"
         )
         subprocess.run(
             ["ffmpeg", "-y", "-threads", "2", "-ss", format(start_at, ".3f"), "-i", source,
              "-t", format(live_duration, ".3f"), "-vf", vf, "-an", "-c:v", "libx264",
              "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-r", str(FPS), output],
-            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180
         )
+        if not os.path.exists(output) or os.path.getsize(output) < 20 * 1024:
+            raise RuntimeError("Adaptive live-action shot failed output validation.")
         shot_paths.append(output)
         VERIFIED_CLIP_METADATA[os.path.abspath(output)] = dict(
             VERIFIED_CLIP_METADATA.get(os.path.abspath(source), {})
         )
-
-    still_count = 6 - len(selected)
-    still_duration = (target_source_total - sum(live_durations)) / still_count
-    if still_duration < 2.5 or still_duration > 6.0:
-        raise RuntimeError("Adaptive still-shot duration fell outside safe cinematic pacing limits.")
-
-    # Distribute stills across verified source clips and sample distinct moments.
-    per_source_counts = {os.path.abspath(path): 0 for path in selected}
-    for index in range(still_count):
-        source = selected[index % len(selected)]
-        source_key = os.path.abspath(source)
-        per_source_counts[source_key] += 1
-        ordinal = per_source_counts[source_key]
-        source_duration = source_durations[source_key]
-        timestamp = source_duration * (0.10 + 0.80 * ordinal / (still_count // len(selected) + 2))
-        timestamp = min(max(0.08, timestamp), source_duration - 0.12)
-
-        frame_path = os.path.join(work_dir, "adaptive_frame_" + str(index) + ".jpg")
-        subprocess.run(
-            ["ffmpeg", "-y", "-threads", "1", "-ss", format(timestamp, ".3f"), "-i", source,
-             "-frames:v", "1", "-q:v", "2", frame_path],
-            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-        )
-        with Image.open(frame_path) as opened:
-            still = ImageOps.fit(opened.convert("RGB"), (VIDEO_WIDTH, VIDEO_HEIGHT),
-                                 method=Image.Resampling.LANCZOS)
-        os.remove(frame_path)
-        still = ImageEnhance.Color(still).enhance(1.08)
-        still = ImageEnhance.Contrast(still).enhance(1.06)
-        graphic = Image.new("RGBA", (VIDEO_WIDTH, VIDEO_HEIGHT), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(graphic)
-        # Subtle premium frame, cinematic top/bottom shading, and a warm accent.
-        for y in range(260):
-            alpha = int(92 * (1.0 - y / 260.0))
-            draw.line((0, y, VIDEO_WIDTH, y), fill=(5, 16, 31, alpha))
-            draw.line((0, VIDEO_HEIGHT - 1 - y, VIDEO_WIDTH, VIDEO_HEIGHT - 1 - y),
-                      fill=(5, 16, 31, alpha))
-        draw.rounded_rectangle((24, 24, VIDEO_WIDTH - 25, VIDEO_HEIGHT - 25),
-                               radius=30, outline=(246, 190, 74, 95), width=3)
-        draw.line((54, 88, 220, 88), fill=(246, 190, 74, 150), width=4)
-        draw.line((VIDEO_WIDTH - 220, VIDEO_HEIGHT - 88, VIDEO_WIDTH - 54, VIDEO_HEIGHT - 88),
-                  fill=(246, 190, 74, 150), width=4)
-        still = Image.alpha_composite(still.convert("RGBA"), graphic).convert("RGB")
-        still_path = os.path.join(work_dir, "adaptive_still_" + str(index) + ".jpg")
-        still.save(still_path, "JPEG", quality=94, optimize=True)
-
-        output = os.path.join(work_dir, "adaptive_motion_" + str(index) + ".mp4")
-        frame_count = max(1, int(round(still_duration * FPS)))
-        motion_filter = build_story_motion_filter(index + len(selected), still_duration, is_hook=False)
-        subprocess.run(
-            ["ffmpeg", "-y", "-threads", "2", "-loop", "1", "-framerate", str(FPS),
-             "-i", still_path, "-vf", motion_filter + ",format=yuv420p", "-frames:v", str(frame_count),
-             "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-             "-pix_fmt", "yuv420p", "-r", str(FPS), output],
-            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-        )
-        shot_paths.append(output)
-        VERIFIED_CLIP_METADATA[os.path.abspath(output)] = dict(
-            VERIFIED_CLIP_METADATA.get(os.path.abspath(source), {})
-        )
-        print("Created cinematic motion still from verified " +
-              str(VERIFIED_CLIP_METADATA[os.path.abspath(source)].get("species", "animal")) +
-              " footage: " + os.path.basename(output))
 
     if len(shot_paths) < 6:
-        raise RuntimeError("Adaptive edit failed to create the six required timeline shots.")
-    print("Adaptive edit assembled " + str(len(shot_paths)) +
-          " shots from " + str(len(selected)) + " verified source clip(s).")
+        raise RuntimeError("Visual Quality Gate: fewer than six verified moving shots survived editing.")
+    print("Adaptive live-action edit assembled " + str(len(shot_paths)) +
+          " shots from " + str(len(selected)) + " Gemini-verified source segments; no still-image padding.")
     return shot_paths
-
 
 def allocate_story_shot_durations(source_limits: List[float], priorities: List[float], target_total: float, minimum: float = 0.80) -> List[float]:
     """Allocate screen time by story importance while respecting every source clip's real duration."""
