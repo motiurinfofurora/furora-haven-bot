@@ -373,6 +373,10 @@ if __name__ == "__main__":
 
 
 class LowResolutionEnhancementContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.python_text = PYTHON_SOURCE.read_text(encoding="utf-8")
+
     def test_resolution_aware_enhancement_is_used_for_source_clips(self):
         self.assertIn("def _source_enhancement_filter(video_path: str)", self.python_text)
         self.assertIn("max(width, height) <= 720", self.python_text)
