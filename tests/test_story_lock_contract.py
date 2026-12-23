@@ -370,3 +370,19 @@ class StoryLockContractTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LowResolutionEnhancementContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.python_text = PYTHON_SOURCE.read_text(encoding="utf-8")
+
+    def test_resolution_aware_enhancement_is_used_for_source_clips(self):
+        self.assertIn("def _source_enhancement_filter(video_path: str)", self.python_text)
+        self.assertIn("max(width, height) <= 720", self.python_text)
+        self.assertIn("hqdn3d=1.2:1.0:3.0:2.4,unsharp=5:5:0.35:3:3:0.15", self.python_text)
+        self.assertIn("flags=lanczos", self.python_text)
+
+    def test_enhancement_does_not_claim_ai_super_resolution(self):
+        self.assertIn("not AI super-resolution", self.python_text)
+        self.assertIn("cannot recreate detail absent from a 360p source", self.python_text)

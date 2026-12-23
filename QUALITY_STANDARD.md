@@ -44,3 +44,11 @@ Prioritize finished-video quality over generation volume. Automated checks canno
 - Never rewrite or regenerate the story to fit available stock footage. Never fill runtime with generic, unrelated, or merely same-species footage. If suitable clips cannot be found, hold the row for review instead of rendering a montage.
 - Sort accepted clips by the story beat index returned by visual review. This improves narrative order but does not prove that the same individual animal appears in every shot or that a continuous physical action occurred.
 - AI review is an assistive filter, not proof of exact character identity or causal continuity. Manually inspect the complete final edit before approval.
+
+## Low-resolution source enhancement
+
+- Source clips at or below 720 pixels on their longest side receive conservative FFmpeg denoising and mild sharpening before Lanczos scaling to the 1080x1920 edit canvas.
+- Higher-resolution source clips skip the low-resolution restoration filters to avoid unnecessary smoothing or sharpening.
+- This is conventional restoration and resampling, not AI super-resolution. Upscaling cannot recover real detail absent from a 360p source.
+- Preserve natural animal appearance: reject visibly artificial edges, altered markings, ringing, halos, or temporal flicker during visual review.
+- Final output remains 1080x1920 at 30 FPS; output dimensions must not be represented as proof of native 1080p source detail.

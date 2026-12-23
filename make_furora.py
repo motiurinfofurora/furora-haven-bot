@@ -1246,13 +1246,40 @@ def _plan_source_segments(duration: float, max_segments: int = 3) -> List[Tuple[
     return [(index * (duration / count), segment_duration) for index in range(count)]
 
 
+def _source_enhancement_filter(video_path: str) -> str:
+    """Return conservative, resolution-aware filters for low-resolution source footage.
+
+    This is conventional FFmpeg restoration/upscaling, not AI super-resolution:
+    it cannot recreate detail absent from a 360p source. Keep the treatment mild
+    to avoid changing animal markings, eyes, or natural motion.
+    """
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0",
+         "-show_entries", "stream=width,height", "-of", "json", video_path],
+        capture_output=True, text=True, check=True
+    )
+    streams = json.loads(probe.stdout).get("streams", [])
+    if not streams:
+        raise RuntimeError("Video enhancement could not detect source dimensions.")
+    width = int(streams[0].get("width", 0) or 0)
+    height = int(streams[0].get("height", 0) or 0)
+    if width < 1 or height < 1:
+        raise RuntimeError("Video enhancement received invalid source dimensions.")
+    if max(width, height) <= 720:
+        return "hqdn3d=1.2:1.0:3.0:2.4,unsharp=5:5:0.35:3:3:0.15"
+    return "null"
+
 def _extract_vertical_segments(raw_path: str, output_prefix: str,
                                max_segments: int = 3) -> List[str]:
     """Create up to three non-overlapping vertical shots from one downloaded source."""
     duration = _probe_video_duration(raw_path)
     plan = _plan_source_segments(duration, max_segments)
     outputs = []
-    vf = "scale=1188:2112:force_original_aspect_ratio=increase,crop=1080:1920,eq=contrast=1.03:saturation=1.04:brightness=0.002"
+    vf = (
+        _source_enhancement_filter(raw_path) +
+        ",scale=1188:2112:force_original_aspect_ratio=increase:flags=lanczos,"
+        "crop=1080:1920,eq=contrast=1.03:saturation=1.04:brightness=0.002"
+    )
     for index, (start, segment_duration) in enumerate(plan):
         out = f"{output_prefix}_part_{index + 1}.mp4"
         subprocess.run(
@@ -2047,8 +2074,9 @@ def build_adaptive_visual_shots(clips: List[str], work_dir: str) -> List[str]:
         output = os.path.join(work_dir, "adaptive_live_" + str(index) + ".mp4")
         motion_filter = build_story_motion_filter(index, live_duration, is_hook=(index == 0))
         vf = (
-            "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920," +
-            motion_filter +
+            _source_enhancement_filter(source) +
+            ",scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
+            "crop=1080:1920," + motion_filter +
             ",eq=gamma=1.10:contrast=1.04:saturation=1.07:brightness=0.008,"
             "setsar=1,format=yuv420p"
         )
