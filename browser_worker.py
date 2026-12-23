@@ -10,11 +10,12 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import ntpath
 from pathlib import Path
 
 DEFAULT_PROFILE_DIR = r"C:\Users\Windows Pro\AppData\Local\Google\Chrome\User Data\Profile 4"
 DEFAULT_USER_DATA_DIR = str(Path(DEFAULT_PROFILE_DIR).parent)
-DEFAULT_PROFILE_NAME = Path(DEFAULT_PROFILE_DIR).name
+DEFAULT_PROFILE_NAME = ntpath.basename(DEFAULT_PROFILE_DIR.rstrip('\\\\/'))
 DEFAULT_CHROME = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
 DEFAULT_FLOW_URL = "https://labs.google/fx/tools/flow"
 
