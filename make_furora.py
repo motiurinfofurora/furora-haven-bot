@@ -57,6 +57,13 @@ MIN_SHORT_DURATION = 20.0
 MAX_SHORT_DURATION = 24.0
 OUTRO_DURATION = 1.05  # brand mark overlays the moving final shot; no extra end-card duration
 
+# Temporary draft-generation mode: relax visual sourcing coverage so more Shorts
+# can be rendered for human approval. Safety, story-lock, originality, render,
+# audio, and publishing-approval checks remain enabled.
+DRAFT_VISUAL_MODE = True
+MIN_VERIFIED_VISUAL_SCENES = 5
+MIN_VISUAL_MATCH_SCORE = 65
+
 # Strictly dangerous / policy-violating terms that must still block execution
 STRICT_BANNED_WORDS = {
     "blood", "bleeding", "dead", "death", "kill", "killing", "abuse", "torture",
@@ -1050,7 +1057,7 @@ VERIFIED_CLIP_METADATA: Dict[str, Dict] = {}
 
 
 def rank_story_clips_by_visual_match(clips: List[str], story_context: str, work_dir: str,
-                                     minimum_score: int = 75) -> List[str]:
+                                     minimum_score: int = MIN_VISUAL_MATCH_SCORE) -> List[str]:
     """Fail-closed Gemini Vision review: only visibly relevant live-action clips survive."""
     api_key = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_AI_API_KEY") or "").strip()
     if not api_key:
@@ -1089,6 +1096,7 @@ def rank_story_clips_by_visual_match(clips: List[str], story_context: str, work_
 
 
 TARGET_STORY_SPECIES: List[str] = []
+REQUIRED_STORY_SPECIES: List[str] = []
 VISUAL_SEARCH_DEADLINE = None
 
 
@@ -1644,7 +1652,7 @@ def download_commons_story_images(
                     image.save(normalized_path, "JPEG", quality=92, optimize=True)
                 verdict = _gemini_visual_score_image(normalized_path, story_context, index)
                 species = _canonical_species(verdict.get("species", ""))
-                if (verdict["score"] < 75 or not verdict["story_match"] or
+                if (verdict["score"] < MIN_VISUAL_MATCH_SCORE or not verdict["story_match"] or
                         verdict["story_beat"] < 0 or species not in target_species or
                         not verdict["visible_action"]):
                     raise RuntimeError("Gemini image gate rejected mismatch/weak evidence: " + verdict.get("reason", ""))
@@ -1786,9 +1794,10 @@ def download_commons_story_candidates(
 
 def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, script_context: str = "") -> List[str]:
     """Search bounded, story-specific queries and fail closed on species mismatch."""
-    global TARGET_STORY_SPECIES, VISUAL_SEARCH_DEADLINE, PIXABAY_DISCOVERY_DEADLINE
+    global TARGET_STORY_SPECIES, REQUIRED_STORY_SPECIES, VISUAL_SEARCH_DEADLINE, PIXABAY_DISCOVERY_DEADLINE
     # Split the bounded 12-minute visual budget: Pixabay discovery gets at most 4 minutes,
     # leaving a real window for Commons fallback, candidate review, and final verification.
+    needed = max(int(needed or 0), MIN_VERIFIED_VISUAL_SCENES)
     search_started = time.monotonic()
     VISUAL_SEARCH_DEADLINE = search_started + (12 * 60)
     PIXABAY_DISCOVERY_DEADLINE = search_started + (4 * 60)
@@ -1800,6 +1809,9 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
     if not targets:
         raise RuntimeError("Visual Quality Gate: queued story must name at least one concrete animal species.")
     TARGET_STORY_SPECIES = list(dict.fromkeys(_canonical_species(x) for x in targets))[:3]
+    REQUIRED_STORY_SPECIES = TARGET_STORY_SPECIES[:1] if DRAFT_VISUAL_MODE else list(TARGET_STORY_SPECIES)
+    if DRAFT_VISUAL_MODE and len(TARGET_STORY_SPECIES) > 1:
+        print("TEMPORARY DRAFT VISUAL MODE: primary species is mandatory; secondary species coverage is best-effort.")
     if not TARGET_STORY_SPECIES:
         raise RuntimeError("Visual Quality Gate: no supported target species identified.")
     # Build a diversified, species-specific search pool. Avoid "close up" as a
@@ -1986,7 +1998,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
         if batch:
             print("Submitting " + str(len(batch)) + " candidate clips to strict Gemini Vision review.")
             reviewed = rank_story_clips_by_visual_match(
-                batch, script_context[:900], work_dir, minimum_score=70
+                batch, script_context[:900], work_dir, minimum_score=MIN_VISUAL_MATCH_SCORE
             )
             for path in reviewed:
                 species = _canonical_species(VERIFIED_CLIP_METADATA.get(os.path.abspath(path), {}).get("species", ""))
@@ -1998,10 +2010,9 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
                     except OSError: pass
         counts = {s: sum(1 for p in accepted if _canonical_species(VERIFIED_CLIP_METADATA.get(os.path.abspath(p), {}).get("species", "")) == s) for s in TARGET_STORY_SPECIES}
         print("Verified target footage counts: " + str(counts))
-        if len(TARGET_STORY_SPECIES) == 1 and counts[TARGET_STORY_SPECIES[0]] >= needed: break
-        if len(TARGET_STORY_SPECIES) > 1 and all(counts[s] >= 1 for s in TARGET_STORY_SPECIES) and len(accepted) >= max(needed, len(TARGET_STORY_SPECIES)): break
+        if all(counts.get(s, 0) >= 1 for s in REQUIRED_STORY_SPECIES) and len(accepted) >= MIN_VERIFIED_VISUAL_SCENES: break
     counts = {s: sum(1 for p in accepted if _canonical_species(VERIFIED_CLIP_METADATA.get(os.path.abspath(p), {}).get("species", "")) == s) for s in TARGET_STORY_SPECIES}
-    missing_species = [s for s in TARGET_STORY_SPECIES if counts.get(s, 0) < 1]
+    missing_species = [s for s in REQUIRED_STORY_SPECIES if counts.get(s, 0) < 1]
     # Commons is also needed when Pixabay found the required species but not
     # enough distinct usable shots for the live-action edit gate.
     footage_shortfall = len(accepted) < needed
@@ -2017,7 +2028,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
         )
         if commons_candidates:
             reviewed = rank_story_clips_by_visual_match(
-                commons_candidates, script_context[:900], work_dir, minimum_score=70
+                commons_candidates, script_context[:900], work_dir, minimum_score=MIN_VISUAL_MATCH_SCORE
             )
             for path in reviewed:
                 species = _canonical_species(VERIFIED_CLIP_METADATA.get(os.path.abspath(path), {}).get("species", ""))
@@ -2031,11 +2042,12 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
                         pass
         counts = {s: sum(1 for p in accepted if _canonical_species(VERIFIED_CLIP_METADATA.get(os.path.abspath(p), {}).get("species", "")) == s) for s in TARGET_STORY_SPECIES}
         print("Verified footage counts after Commons fallback: " + str(counts))
-    missing_species = [s for s in TARGET_STORY_SPECIES if counts.get(s, 0) < 1]
-    # Live-action remains the preferred tier. If fewer than six distinct scenes
-    # survive, use a separately reviewed CC0/PD photograph tier with real camera
+    missing_species = [s for s in REQUIRED_STORY_SPECIES if counts.get(s, 0) < 1]
+    # Live-action remains the preferred tier.
+    # If fewer than the temporary draft-mode scene target survive, use a separately
+    # reviewed CC0/PD photograph tier with real camera
     # motion and graphic overlays; never call these scenes live-action footage.
-    if missing_species or len(accepted) < 6:
+    if missing_species or len(accepted) < MIN_VERIFIED_VISUAL_SCENES:
         image_deadline = search_started + (16 * 60)
         if time.monotonic() < image_deadline:
             VISUAL_SEARCH_DEADLINE = image_deadline
@@ -2046,7 +2058,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
             )
             image_scenes = download_commons_story_images(
                 queries, work_dir, candidate_count + 100,
-                max(6 - len(accepted), len(missing_species), 0),
+                max(MIN_VERIFIED_VISUAL_SCENES - len(accepted), len(missing_species), 0),
                 script_context[:1400], TARGET_STORY_SPECIES, missing_species,
                 historical_fingerprints, run_fingerprints
             )
@@ -2058,16 +2070,24 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
                 )
                 for species in TARGET_STORY_SPECIES
             }
-            missing_species = [species for species in TARGET_STORY_SPECIES if counts.get(species, 0) < 1]
+            missing_species = [species for species in REQUIRED_STORY_SPECIES if counts.get(species, 0) < 1]
             print("Verified video/image-motion scene counts: " + str(counts))
-    if missing_species:
-        raise RuntimeError(
-            "Visual Quality Gate: no verified video or image-motion scene for required species: " +
-            ", ".join(missing_species) + "."
+    missing_required_species = [
+        species for species in REQUIRED_STORY_SPECIES
+        if not any(
+            _canonical_species(VERIFIED_CLIP_METADATA.get(os.path.abspath(path), {}).get("species", "")) == species
+            for path in accepted
         )
-    if len(accepted) < 6:
+    ]
+    if missing_required_species:
         raise RuntimeError(
-            "Visual Quality Gate: fewer than six unique verified video/image-motion scenes are available; " +
+            "Visual Quality Gate: no verified video or image-motion scene for primary story species: " +
+            ", ".join(missing_required_species) + "."
+        )
+    if len(accepted) < MIN_VERIFIED_VISUAL_SCENES:
+        raise RuntimeError(
+            "Visual Quality Gate: fewer than " + str(MIN_VERIFIED_VISUAL_SCENES) +
+            " unique verified video/image-motion scenes are available; " +
             str(len(accepted)) + " passed. No slideshow or repeated-frame padding will be published."
         )
     print(
@@ -2304,13 +2324,15 @@ def order_clips_for_retention(clips: List[str], scene_prompts: str = "") -> List
     for path in clips:
         species = _canonical_species(meta(path).get("species", ""))
         if species in targets: groups.setdefault(species, []).append(path)
-    if not groups or any(not groups.get(s) for s in targets): raise RuntimeError("Visual Quality Gate: no verified clip for every required target species.")
-    # One independently verified clip per required species is enough to start the
-    # adaptive edit. The renderer will create additional cinematic still-shots from
-    # distinct frames of these clips; it never substitutes an unverified species.
-    ranked = {s: sorted(groups[s], key=lambda p: (beat_index(p), -action_score(p))) for s in targets}
+    required_targets = targets[:1] if DRAFT_VISUAL_MODE else targets
+    if not groups or any(not groups.get(s) for s in required_targets):
+        raise RuntimeError("Visual Quality Gate: no verified clip for the primary required story species.")
+    # In temporary draft mode, secondary species are best-effort: include them
+    # whenever independently verified footage exists, but do not block rendering.
+    available_targets = [s for s in targets if groups.get(s)]
+    ranked = {s: sorted(groups[s], key=lambda p: (beat_index(p), -action_score(p))) for s in available_targets}
     # do not alternate species mechanically; preserve verified story-beat order in the final edit.
-    chosen = [ranked[s][0] for s in targets]
+    chosen = [ranked[s][0] for s in available_targets]
     chosen_ids = {os.path.abspath(p) for p in chosen}
     remaining = sorted(
         (p for p in clips if os.path.abspath(p) not in chosen_ids),
@@ -2328,8 +2350,8 @@ def order_clips_for_retention(clips: List[str], scene_prompts: str = "") -> List
     return chosen
 def usable_footage_capacity(clips: List[str]) -> float:
     """Return verified source duration available after per-clip safety margins and xfade overlaps."""
-    if len(clips) < 6:
-        raise RuntimeError("Visual Edit Quality Gate: at least 6 unique verified visual scenes are required.")
+    if len(clips) < MIN_VERIFIED_VISUAL_SCENES:
+        raise RuntimeError("Visual Edit Quality Gate: at least " + str(MIN_VERIFIED_VISUAL_SCENES) + " unique verified visual scenes are required.")
     transition = SHOT_TRANSITION_SECONDS
     source_total = 0.0
     for clip in clips:
@@ -2350,11 +2372,11 @@ def usable_footage_capacity(clips: List[str]) -> float:
 
 
 def build_story_motion_filter(shot_index: int, duration: float, is_hook: bool = False) -> str:
-    """Create restrained, shot-specific camera motion and a moving light-sweep accent.
+    """Build restrained cinematic camera motion plus edge-safe animated graphics.
 
-    Different shots use different pan directions and speeds so reused source footage
-    does not feel like the same static frame repeated. The effect never invents
-    animal movement or covers the verified subject.
+    Each shot uses a distinct pan direction and speed. Thin corner brackets,
+    a secondary soft sweep, and tiny edge particles add polish without captions,
+    logos, fake animal motion, or graphics across the centre subject area.
     """
     zoom_step = 0.00115 if is_hook else (0.00062 + (shot_index % 3) * 0.00008)
     max_zoom = 1.105 if is_hook else 1.055
@@ -2363,12 +2385,30 @@ def build_story_motion_filter(shot_index: int, duration: float, is_hook: bool = 
     pan_y = "ih/2-(ih/zoom/2)+cos(on/47+" + format(pan_phase, ".3f") + ")*10"
     sweep_speed = 520 if is_hook else 360 + (shot_index % 3) * 55
     sweep_alpha = "0.085" if is_hook else "0.045"
-    # The moving translucent sweep is a subtle motion-graphic accent, not a caption/UI.
+    secondary_speed = 285 + (shot_index % 4) * 24
+    particle_phase = (shot_index * 137) % 700
+    # Graphics stay close to frame edges; the animal and story action remain unobstructed.
     return (
         "zoompan=z='min(zoom+" + format(zoom_step, ".5f") + "," + format(max_zoom, ".3f") +
         ")':x='" + pan_x + "':y='" + pan_y + "':d=1:s=1080x1920:fps=30,"
         "drawbox=x='mod(t*" + str(sweep_speed) + "+" + str((shot_index * 173) % 900) +
-        ",1320)-120':y=0:w=72:h=ih:color=0xF6BE4A@" + sweep_alpha + ":t=fill"
+        ",1320)-120':y=0:w=72:h=ih:color=0xF6BE4A@" + sweep_alpha + ":t=fill,"
+        "drawbox=x='mod(t*" + str(secondary_speed) + "+" + str((shot_index * 97) % 1080) +
+        ",1320)-120':y=0:w=18:h=ih:color=0xFFFFFF@0.025:t=fill,"
+        "drawbox=x=20:y=24:w=82:h=3:color=0xF6BE4A@0.16:t=fill,"
+        "drawbox=x=20:y=24:w=3:h=82:color=0xF6BE4A@0.16:t=fill,"
+        "drawbox=x=978:y=24:w=82:h=3:color=0xF6BE4A@0.16:t=fill,"
+        "drawbox=x=1057:y=24:w=3:h=82:color=0xF6BE4A@0.16:t=fill,"
+        "drawbox=x=20:y=1893:w=82:h=3:color=0xF6BE4A@0.12:t=fill,"
+        "drawbox=x=20:y=1814:w=3:h=82:color=0xF6BE4A@0.12:t=fill,"
+        "drawbox=x=978:y=1893:w=82:h=3:color=0xF6BE4A@0.12:t=fill,"
+        "drawbox=x=1057:y=1814:w=3:h=82:color=0xF6BE4A@0.12:t=fill,"
+        "drawbox=x='24+mod(t*9+" + str(particle_phase) +
+        ",34)':y='mod(t*42+" + str(particle_phase) +
+        ",ih-120)+60':w=3:h=3:color=0xFFE7B0@0.10:t=fill,"
+        "drawbox=x='iw-60-mod(t*7+" + str(particle_phase // 2) +
+        ",30)':y='mod(t*31+" + str(particle_phase + 211) +
+        ",ih-120)+60':w=2:h=2:color=0xFFFFFF@0.09:t=fill"
     )
 
 
@@ -2378,10 +2418,11 @@ def build_adaptive_visual_shots(clips: List[str], work_dir: str) -> List[str]:
     Prefer live-action footage; accept a reviewed image-motion scene only when
     it was generated from a distinct CC0/public-domain photograph.
     """
-    if len(clips) < 6:
+    if len(clips) < MIN_VERIFIED_VISUAL_SCENES:
         raise RuntimeError(
-            "Visual Edit Quality Gate: six distinct verified visual scenes are required; "
-            f"only {len(clips)} passed the live-action/image-motion gates. No repeated stills are allowed."
+            "Visual Edit Quality Gate: " + str(MIN_VERIFIED_VISUAL_SCENES) +
+            " distinct verified visual scenes are required; only " +
+            str(len(clips)) + " passed the live-action/image-motion gates. No repeated stills are allowed."
         )
 
     def duration_of(path: str) -> float:
@@ -2436,8 +2477,8 @@ def build_adaptive_visual_shots(clips: List[str], work_dir: str) -> List[str]:
             VERIFIED_CLIP_METADATA.get(os.path.abspath(source), {})
         )
 
-    if len(shot_paths) < 6:
-        raise RuntimeError("Visual Quality Gate: fewer than six verified moving shots survived editing.")
+    if len(shot_paths) < MIN_VERIFIED_VISUAL_SCENES:
+        raise RuntimeError("Visual Quality Gate: fewer than " + str(MIN_VERIFIED_VISUAL_SCENES) + " verified moving shots survived editing.")
     print(
         "Adaptive visual edit assembled " + str(len(shot_paths)) +
         " verified scenes (" + str(live_action_count) + " live-action, " +
@@ -2483,8 +2524,8 @@ def allocate_story_shot_durations(source_limits: List[float], priorities: List[f
 
 def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) -> str:
     """Build an action-first edit; shorten to verified footage capacity without looping or stretching."""
-    if len(clips) < 6:
-        raise RuntimeError("Visual Edit Quality Gate: at least 6 unique relevant clips are required.")
+    if len(clips) < MIN_VERIFIED_VISUAL_SCENES:
+        raise RuntimeError("Visual Edit Quality Gate: at least " + str(MIN_VERIFIED_VISUAL_SCENES) + " unique relevant clips are required.")
 
     transition = SHOT_TRANSITION_SECONDS
     source_limits = []

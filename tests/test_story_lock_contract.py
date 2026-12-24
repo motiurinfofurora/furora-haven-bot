@@ -345,7 +345,7 @@ class StoryLockContractTests(unittest.TestCase):
         start = self.python_text.index("def build_adaptive_visual_shots(")
         end = self.python_text.index("\ndef allocate_story_shot_durations(", start)
         block = self.python_text[start:end]
-        self.assertIn("if len(clips) < 6", block)
+        self.assertIn("if len(clips) < MIN_VERIFIED_VISUAL_SCENES", block)
         self.assertIn("selected = clips[:8]", block)
         self.assertIn('source_meta.get("visual_type") == "image_motion"', block)
         self.assertIn("Image-Motion Quality Gate", block)
@@ -360,7 +360,7 @@ class StoryLockContractTests(unittest.TestCase):
         self.assertIn("def download_commons_story_images(", self.python_text)
         self.assertIn('mime not in {"image/jpeg", "image/png", "image/webp"}', self.python_text)
         self.assertIn("if width < 900 or height < 700", self.python_text)
-        self.assertIn('verdict["score"] < 75', self.python_text)
+        self.assertIn('verdict["score"] < MIN_VISUAL_MATCH_SCORE', self.python_text)
         self.assertIn('not verdict["story_match"]', self.python_text)
         self.assertIn('"visual_type": "image_motion"', self.python_text)
         self.assertIn("is_duplicate_fingerprint(fingerprint, historical_fingerprints + run_fingerprints)", self.python_text)
