@@ -341,7 +341,7 @@ class StoryLockContractTests(unittest.TestCase):
 
     def test_adaptive_edit_accepts_verified_image_motion_without_repeating_stills(self):
         start = self.python_text.index("def build_adaptive_visual_shots(")
-        end = self.python_text.index("\\ndef allocate_story_shot_durations(", start)
+        end = self.python_text.index("\ndef allocate_story_shot_durations(", start)
         block = self.python_text[start:end]
         self.assertIn("if len(clips) < 6", block)
         self.assertIn("selected = clips[:8]", block)
