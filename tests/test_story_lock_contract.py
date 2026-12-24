@@ -224,6 +224,8 @@ class StoryLockContractTests(unittest.TestCase):
         self.assertIn("is_duplicate_fingerprint", self.python_text)
         self.assertIn("save_video_fingerprints", self.python_text)
         self.assertIn("SOURCE_CLIP", self.python_text)
+        self.assertIn("IMAGE_MOTION_SCENE", self.python_text)
+        self.assertIn('source_meta.get("license", "")', self.python_text)
         self.assertIn("RENDERED_VIDEO", self.python_text)
 
     def test_story_prompt_declares_immutable_approved_story(self):
@@ -339,17 +341,37 @@ class StoryLockContractTests(unittest.TestCase):
         self.assertIn("break", block)
 
 
-    def test_adaptive_edit_uses_only_verified_live_action_not_repeated_stills(self):
+    def test_adaptive_edit_accepts_verified_image_motion_without_repeating_stills(self):
         start = self.python_text.index("def build_adaptive_visual_shots(")
         end = self.python_text.index("\ndef allocate_story_shot_durations(", start)
         block = self.python_text[start:end]
         self.assertIn("if len(clips) < 6", block)
         self.assertIn("selected = clips[:8]", block)
-        self.assertIn("LIVE-ACTION shots", block)
+        self.assertIn('source_meta.get("visual_type") == "image_motion"', block)
+        self.assertIn("Image-Motion Quality Gate", block)
+        self.assertIn("no repeated-frame padding", block)
         self.assertNotIn("adaptive_still_", block)
         self.assertNotIn("adaptive_motion_", block)
-        self.assertNotIn('"-loop", "1"', block)
-        self.assertIn("no still-image padding", block)
+
+    def test_image_motion_fallback_is_licensed_reviewed_and_distinct(self):
+        self.assertIn("def _commons_search_image_files(", self.python_text)
+        self.assertIn("def _gemini_visual_score_image(", self.python_text)
+        self.assertIn("def _render_image_motion_scene(", self.python_text)
+        self.assertIn("def download_commons_story_images(", self.python_text)
+        self.assertIn('mime not in {"image/jpeg", "image/png", "image/webp"}', self.python_text)
+        self.assertIn("if width < 900 or height < 700", self.python_text)
+        self.assertIn('verdict["score"] < 75', self.python_text)
+        self.assertIn('not verdict["story_match"]', self.python_text)
+        self.assertIn('"visual_type": "image_motion"', self.python_text)
+        self.assertIn("is_duplicate_fingerprint(fingerprint, historical_fingerprints + run_fingerprints)", self.python_text)
+        self.assertIn("CC0/public-domain image-motion fallback", self.python_text)
+        self.assertIn("No slideshow or repeated-frame padding will be published.", self.python_text)
+
+    def test_live_action_is_preferred_and_image_motion_is_not_mislabeled(self):
+        self.assertIn("Live-action remains the preferred tier.", self.python_text)
+        self.assertIn("never call these scenes live-action footage", self.python_text)
+        self.assertIn("image-motion scenes", self.python_text)
+        self.assertIn("live-action scenes", self.python_text)
 
     def test_story_editor_can_select_up_to_eight_verified_shots(self):
         start = self.python_text.index("def order_clips_for_retention(")
