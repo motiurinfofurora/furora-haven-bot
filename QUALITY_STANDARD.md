@@ -52,3 +52,10 @@ Prioritize finished-video quality over generation volume. Automated checks canno
 - This is conventional restoration and resampling, not AI super-resolution. Upscaling cannot recover real detail absent from a 360p source.
 - Preserve natural animal appearance: reject visibly artificial edges, altered markings, ringing, halos, or temporal flicker during visual review.
 - Final output remains 1080x1920 at 30 FPS; output dimensions must not be represented as proof of native 1080p source detail.
+
+
+## Cinematic motion graphics
+- Apply restrained shot-specific camera movement to live-action scenes, with a stronger but still natural opening-hook push-in.
+- Add subtle moving light sweeps, thin corner brackets, and tiny edge particles as graphic accents. Keep all graphic elements away from the central animal/action area; no text, decorative frames over faces, fake animal motion, or logo during the story.
+- Vary pan phase and sweep speed between shots. Use transitions sparingly and preserve the visible story action; graphics must never substitute for relevant footage.
+- Keep image-motion scenes clearly identified as photo-based scenes. Their Ken Burns movement and subtle bokeh treatment must not imply that the photographed animal itself moved.
