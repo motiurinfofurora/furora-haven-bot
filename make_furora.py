@@ -1404,6 +1404,268 @@ def _commons_search_video_files(query: str, limit: int = 8) -> List[Dict]:
     return safe
 
 
+
+
+def _commons_search_image_files(query: str, limit: int = 8) -> List[Dict]:
+    """Find reusable photographic still images with explicit CC0/public-domain metadata."""
+    params = {
+        "action": "query", "format": "json", "formatversion": "2",
+        "generator": "search", "gsrnamespace": "6", "maxlag": "5",
+        "gsrsearch": "filetype:bitmap " + query,
+        "gsrlimit": str(max(1, min(int(limit), 10))),
+        "prop": "imageinfo", "iiprop": "url|extmetadata|size|mime"
+    }
+    response = _commons_api_get(params)
+    pages = response.json().get("query", {}).get("pages", [])
+    if isinstance(pages, dict):
+        pages = list(pages.values())
+    safe = []
+    for page in pages:
+        info_list = page.get("imageinfo") or []
+        if not info_list:
+            continue
+        info = info_list[0]
+        media_url = str(info.get("url", "")).strip()
+        mime = str(info.get("mime", "")).lower()
+        extmetadata = info.get("extmetadata") or {}
+        width, height = int(info.get("width", 0) or 0), int(info.get("height", 0) or 0)
+        if not media_url.startswith("https://") or mime not in {"image/jpeg", "image/png", "image/webp"}:
+            continue
+        if width < 900 or height < 700 or max(width, height) < 1000:
+            continue
+        if not _commons_license_is_reuse_safe(extmetadata):
+            continue
+        def meta_value(name: str) -> str:
+            value = extmetadata.get(name, {})
+            return str(value.get("value", "") if isinstance(value, dict) else value).strip()
+        title = str(page.get("title", ""))
+        safe.append({
+            "title": title[:240], "url": media_url,
+            "page_url": "https://commons.wikimedia.org/wiki/" +
+                        requests.utils.quote(title.replace(" ", "_"), safe=":/"),
+            "license": meta_value("LicenseShortName")[:80],
+            "artist": meta_value("Artist")[:240], "credit": meta_value("Credit")[:240],
+            "width": width, "height": height
+        })
+    return safe
+
+
+def _gemini_visual_score_image(image_path: str, story_context: str, image_index: int) -> Dict:
+    """Review a still image as an image-based scene, never as live-action footage."""
+    api_key = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_AI_API_KEY") or "").strip()
+    if not api_key:
+        raise RuntimeError("Gemini Vision API key is not configured for image fallback.")
+    with Image.open(image_path) as source:
+        preview = ImageOps.exif_transpose(source).convert("RGB")
+        preview.thumbnail((1200, 1200), Image.Resampling.LANCZOS)
+        buffer = __import__("io").BytesIO()
+        preview.save(buffer, format="JPEG", quality=88, optimize=True)
+    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+    prompt = (
+        "Review one real-animal photograph for a premium family-friendly animal story. "
+        "The approved story is LOCKED and IMMUTABLE. This still image will receive subtle camera motion "
+        "and graphic overlays; do not claim the photograph itself proves movement or an event. Accept "
+        "only if a real animal is clearly visible and the image genuinely illustrates one specific visual "
+        "beat, setting, or subject in the locked story. Reject illustrations, CGI, toys, taxidermy, logos, "
+        "visible text/watermarks, collages, severe blur, tiny/obscured subjects, unsafe imagery, or unrelated "
+        "animals. Do not invent actions, props, contact, rescue, emotion, identity, or cause-and-effect. "
+        "Return ONLY JSON with score integer 0-100, story_match boolean, story_beat integer (0-based beat "
+        "index or -1), species string, visible_action string (only what the image visibly supports), "
+        "setting string, visual_quality string, reason string.\\nLOCKED STORY:\\n" + story_context[:1400]
+    )
+    parts = [{"text": prompt}, {"inline_data": {"mime_type": "image/jpeg", "data": encoded}}]
+    errors = []
+    for model_name in ("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.1-flash-lite"):
+        try:
+            remaining = (VISUAL_SEARCH_DEADLINE - time.monotonic()) if VISUAL_SEARCH_DEADLINE else 30
+            if remaining <= 4:
+                raise RuntimeError("Visual search time budget exhausted before image review.")
+            global _GEMINI_VISION_LAST_REQUEST_AT
+            gap = 6.0 - (time.monotonic() - _GEMINI_VISION_LAST_REQUEST_AT)
+            if gap > 0:
+                if remaining <= gap + 4:
+                    raise RuntimeError("Visual search time budget exhausted while pacing image review.")
+                time.sleep(gap)
+            _GEMINI_VISION_LAST_REQUEST_AT = time.monotonic()
+            response = requests.post(
+                "https://generativelanguage.googleapis.com/v1beta/models/" +
+                model_name + ":generateContent", params={"key": api_key},
+                json={"contents": [{"parts": parts}],
+                      "generationConfig": {"responseMimeType": "application/json"}},
+                timeout=max(4, min(15, int(remaining)))
+            )
+            response.raise_for_status()
+            payload = response.json()
+            result = json.loads(payload["candidates"][0]["content"]["parts"][0]["text"])
+            score = int(result.get("score", 0))
+            if not 0 <= score <= 100:
+                raise ValueError("Gemini image review returned an invalid score.")
+            return {
+                "score": score, "story_match": result.get("story_match") is True,
+                "story_beat": int(result.get("story_beat", -1)),
+                "species": str(result.get("species", ""))[:80],
+                "visible_action": str(result.get("visible_action", ""))[:160],
+                "setting": str(result.get("setting", ""))[:100],
+                "visual_quality": str(result.get("visual_quality", ""))[:120],
+                "reason": str(result.get("reason", ""))[:180]
+            }
+        except Exception as exc:
+            errors.append(model_name + ": " + str(exc)[:150])
+            response = getattr(exc, "response", None)
+            status = response.status_code if response is not None else 0
+            if status not in (0, 408, 429, 500, 502, 503, 504):
+                break
+    raise RuntimeError("All Gemini image-review models failed: " + " | ".join(errors)[:700])
+
+
+def _create_motion_graphics_overlay(out_png: str, seed: str) -> None:
+    """Create restrained, text-free bokeh and frame graphics for image-motion scenes."""
+    width, height = VIDEO_WIDTH, VIDEO_HEIGHT
+    overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    glow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(glow)
+    rng = random.Random(int(hashlib.sha256(seed.encode("utf-8")).hexdigest()[:8], 16))
+    for _ in range(22):
+        x, y = rng.randint(30, width - 30), rng.randint(30, height - 30)
+        radius, alpha = rng.randint(3, 13), rng.randint(8, 24)
+        draw.ellipse((x-radius, y-radius, x+radius, y+radius), fill=(255, 210, 125, alpha))
+    overlay.alpha_composite(glow.filter(ImageFilter.GaussianBlur(12)))
+    edge = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    ImageDraw.Draw(edge).rectangle((18, 18, width-19, height-19),
+                                   outline=(255, 220, 155, 24), width=2)
+    overlay.alpha_composite(edge)
+    overlay.save(out_png, "PNG")
+
+
+def _render_image_motion_scene(image_path: str, output_path: str, work_dir: str,
+                               scene_index: int, seed: str) -> None:
+    """Create a 4.2-second vertical Ken-Burns scene with restrained motion graphics."""
+    overlay_path = os.path.join(work_dir, "image_motion_overlay_" + str(scene_index) + ".png")
+    _create_motion_graphics_overlay(overlay_path, seed)
+    zoom = (
+        "zoompan=z='min(zoom+0.00065,1.10)':"
+        "x='iw/2-(iw/zoom/2)+sin(on/43)*10':"
+        "y='ih/2-(ih/zoom/2)+cos(on/59)*8':d=126:s=1080x1920:fps=30"
+    )
+    graph = (
+        "[0:v]scale=2160:3840:force_original_aspect_ratio=increase:flags=lanczos,"
+        "crop=2160:3840," + zoom + "[base];"
+        "[1:v]format=rgba[fx];[base][fx]overlay=0:0,"
+        "eq=contrast=1.045:saturation=1.07:gamma=1.02,vignette=PI/5,"
+        "setsar=1,format=yuv420p[v]"
+    )
+    subprocess.run(
+        ["ffmpeg", "-y", "-threads", "2", "-loop", "1", "-i", image_path,
+         "-loop", "1", "-i", overlay_path, "-filter_complex", graph,
+         "-map", "[v]", "-an", "-t", "4.20", "-r", str(FPS),
+         "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
+         "-pix_fmt", "yuv420p", output_path],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180
+    )
+    if not os.path.exists(output_path) or os.path.getsize(output_path) < 30 * 1024:
+        raise RuntimeError("Image-motion scene failed output validation.")
+
+
+def download_commons_story_images(
+    queries: List[str], work_dir: str, candidate_start: int, max_scenes: int,
+    story_context: str, target_species: List[str], missing_species: List[str],
+    historical_fingerprints: List[Dict], run_fingerprints: List[Dict]
+) -> List[str]:
+    """Build a distinct image-motion fallback from verified CC0/public-domain photographs."""
+    results: List[str] = []
+    seen_titles = set()
+    for query in queries[:18]:
+        if time.monotonic() >= VISUAL_SEARCH_DEADLINE or len(results) >= max_scenes:
+            break
+        try:
+            files = _commons_search_image_files(query, limit=8)
+        except Exception as exc:
+            print("Wikimedia still-image query skipped: " + query + " | " + str(exc)[:160])
+            response = getattr(exc, "response", None)
+            if response is not None and response.status_code == 429:
+                print("Stopping still-image search after repeated Commons HTTP 429 responses.")
+                break
+            continue
+        for item in files:
+            if time.monotonic() >= VISUAL_SEARCH_DEADLINE or len(results) >= max_scenes:
+                break
+            title = item["title"]
+            if not title or title in seen_titles:
+                continue
+            seen_titles.add(title)
+            index = candidate_start + len(results)
+            raw_path = os.path.join(work_dir, "commons_image_raw_" + str(index))
+            normalized_path = os.path.join(work_dir, "commons_image_" + str(index) + ".jpg")
+            motion_path = os.path.join(work_dir, "image_motion_scene_" + str(index) + ".mp4")
+            try:
+                with requests.get(item["url"], timeout=(8, 25), stream=True,
+                                  headers={"User-Agent": "FuroraHavenBot/1.1 (automated media sourcing)"}) as media:
+                    media.raise_for_status()
+                    total = 0
+                    with open(raw_path, "wb") as handle:
+                        for chunk in media.iter_content(chunk_size=512 * 1024):
+                            if not chunk:
+                                continue
+                            total += len(chunk)
+                            if total > 20 * 1024 * 1024:
+                                raise RuntimeError("Commons still image exceeds 20 MB safety ceiling")
+                            handle.write(chunk)
+                if total < 20 * 1024:
+                    raise RuntimeError("Commons still image is too small")
+                with Image.open(raw_path) as source:
+                    image = ImageOps.exif_transpose(source).convert("RGB")
+                    if image.width < 900 or image.height < 700:
+                        raise RuntimeError("Commons still image dimensions are below quality minimum")
+                    image.thumbnail((2200, 2200), Image.Resampling.LANCZOS)
+                    image.save(normalized_path, "JPEG", quality=92, optimize=True)
+                verdict = _gemini_visual_score_image(normalized_path, story_context, index)
+                species = _canonical_species(verdict.get("species", ""))
+                if (verdict["score"] < 75 or not verdict["story_match"] or
+                        verdict["story_beat"] < 0 or species not in target_species or
+                        not verdict["visible_action"]):
+                    raise RuntimeError("Gemini image gate rejected mismatch/weak evidence: " + verdict.get("reason", ""))
+                _render_image_motion_scene(
+                    normalized_path, motion_path, work_dir, index, title + "|" + story_context[:160]
+                )
+                fingerprint = fingerprint_video_clip(motion_path)
+                if is_duplicate_fingerprint(fingerprint, historical_fingerprints + run_fingerprints):
+                    raise RuntimeError("near-duplicate image-motion scene already exists in Furora visual archive")
+                run_fingerprints.extend(
+                    {"sha256": fingerprint["sha256"], "dhash": frame["dhash"]}
+                    for frame in fingerprint["frames"]
+                )
+                with open(normalized_path, "rb") as image_handle:
+                    image_sha256 = hashlib.sha256(image_handle.read()).hexdigest()
+                VERIFIED_CLIP_METADATA[os.path.abspath(motion_path)] = {
+                    **verdict, "species": species, "visual_type": "image_motion",
+                    "image_sha256": image_sha256, "source_image": title
+                }
+                FOOTAGE_SOURCE_METADATA[os.path.abspath(motion_path)] = {
+                    "source": "Wikimedia Commons still image + FFmpeg motion graphics",
+                    "page_url": item["page_url"], "title": title, "license": item["license"],
+                    "artist": item["artist"], "credit": item["credit"]
+                }
+                results.append(motion_path)
+                print("Image-motion fallback accepted: " + species + " | " +
+                      item["license"] + " | story beat " + str(verdict["story_beat"]))
+            except Exception as exc:
+                print("Commons image-motion candidate skipped: " + title + " | " + str(exc)[:200])
+                for path in (motion_path, normalized_path):
+                    try:
+                        if os.path.exists(path):
+                            os.remove(path)
+                    except OSError:
+                        pass
+            finally:
+                try:
+                    if os.path.exists(raw_path):
+                        os.remove(raw_path)
+                except OSError:
+                    pass
+                gc.collect()
+    return results
+
+
 def download_commons_story_candidates(
     queries: List[str], work_dir: str, candidate_start: int,
     max_candidates: int, historical_fingerprints: List[Dict],
@@ -1742,9 +2004,51 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
         counts = {s: sum(1 for p in accepted if _canonical_species(VERIFIED_CLIP_METADATA.get(os.path.abspath(p), {}).get("species", "")) == s) for s in TARGET_STORY_SPECIES}
         print("Verified footage counts after Commons fallback: " + str(counts))
     missing_species = [s for s in TARGET_STORY_SPECIES if counts.get(s, 0) < 1]
+    # Live-action remains the preferred tier. If fewer than six distinct scenes
+    # survive, use a separately reviewed CC0/PD photograph tier with real camera
+    # motion and graphic overlays; never call these scenes live-action footage.
+    if missing_species or len(accepted) < 6:
+        image_deadline = search_started + (16 * 60)
+        if time.monotonic() < image_deadline:
+            VISUAL_SEARCH_DEADLINE = image_deadline
+            print(
+                "Live-action coverage is short (clips=" + str(len(accepted)) +
+                ", missing_species=" + str(missing_species) +
+                "); starting CC0/public-domain image-motion fallback."
+            )
+            image_scenes = download_commons_story_images(
+                queries, work_dir, candidate_count + 100,
+                max(6 - len(accepted), len(missing_species), 0),
+                script_context[:1400], TARGET_STORY_SPECIES, missing_species,
+                historical_fingerprints, run_fingerprints
+            )
+            accepted.extend(image_scenes)
+            counts = {
+                species: sum(
+                    1 for path in accepted
+                    if _canonical_species(VERIFIED_CLIP_METADATA.get(os.path.abspath(path), {}).get("species", "")) == species
+                )
+                for species in TARGET_STORY_SPECIES
+            }
+            missing_species = [species for species in TARGET_STORY_SPECIES if counts.get(species, 0) < 1]
+            print("Verified video/image-motion scene counts: " + str(counts))
     if missing_species:
-        raise RuntimeError("Visual Quality Gate: fewer than one verified clip for required species: " + ", ".join(missing_species) + ".")
-    print("Adaptive footage mode: verified clips=" + str(len(accepted)) + "; species=" + str(counts) + ". Creating short cuts and cinematic still-shots from verified frames.")
+        raise RuntimeError(
+            "Visual Quality Gate: no verified video or image-motion scene for required species: " +
+            ", ".join(missing_species) + "."
+        )
+    if len(accepted) < 6:
+        raise RuntimeError(
+            "Visual Quality Gate: fewer than six unique verified video/image-motion scenes are available; " +
+            str(len(accepted)) + " passed. No slideshow or repeated-frame padding will be published."
+        )
+    print(
+        "Adaptive visual mode: " +
+        str(sum(1 for path in accepted if VERIFIED_CLIP_METADATA.get(os.path.abspath(path), {}).get("visual_type") == "image_motion")) +
+        " image-motion scenes, " +
+        str(sum(1 for path in accepted if VERIFIED_CLIP_METADATA.get(os.path.abspath(path), {}).get("visual_type") != "image_motion")) +
+        " live-action scenes; species=" + str(counts) + "."
+    )
     return accepted[:18]
 
 
@@ -2065,8 +2369,19 @@ def build_adaptive_visual_shots(clips: List[str], work_dir: str) -> List[str]:
 
     selected = clips[:8]
     shot_paths: List[str] = []
+    image_motion_count = 0
+    live_action_count = 0
     for index, source in enumerate(selected):
+        source_meta = VERIFIED_CLIP_METADATA.get(os.path.abspath(source), {})
+        if source_meta.get("visual_type") == "image_motion":
+            image_duration = duration_of(source)
+            if image_duration < 3.5:
+                raise RuntimeError("Image-Motion Quality Gate: scene is shorter than 3.5 seconds.")
+            shot_paths.append(source)
+            image_motion_count += 1
+            continue
         source_duration = duration_of(source)
+        live_action_count += 1
         live_duration = min(4.20, source_duration - 0.08)
         if live_duration < 1.60:
             raise RuntimeError("Adaptive edit rejected a source clip too short for a readable action shot.")
@@ -2095,8 +2410,11 @@ def build_adaptive_visual_shots(clips: List[str], work_dir: str) -> List[str]:
 
     if len(shot_paths) < 6:
         raise RuntimeError("Visual Quality Gate: fewer than six verified moving shots survived editing.")
-    print("Adaptive live-action edit assembled " + str(len(shot_paths)) +
-          " shots from " + str(len(selected)) + " Gemini-verified source segments; no still-image padding.")
+    print(
+        "Adaptive visual edit assembled " + str(len(shot_paths)) +
+        " verified scenes (" + str(live_action_count) + " live-action, " +
+        str(image_motion_count) + " image-motion); no repeated-frame padding."
+    )
     return shot_paths
 
 def allocate_story_shot_durations(source_limits: List[float], priorities: List[float], target_total: float, minimum: float = 0.80) -> List[float]:
