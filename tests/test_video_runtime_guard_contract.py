@@ -39,7 +39,7 @@ class VideoGenerationRuntimeGuardTests(unittest.TestCase):
         source = (ROOT / "make_furora.py").read_text(encoding="utf-8")
         self.assertIn("rejecting unreviewed footage rather than bypassing the visual gate", source)
         self.assertIn("Visual Quality Gate: no verified story-matching clip is available", source)
-        self.assertIn("fewer than one verified clip for required species", source)
+        self.assertIn("no verified video or image-motion scene for required species", source)
         self.assertIn("Do NOT accept species-only footage", source)
 
     def test_generator_exposes_explicit_outcome_markers(self):
