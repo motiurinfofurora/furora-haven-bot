@@ -59,3 +59,10 @@ Prioritize finished-video quality over generation volume. Automated checks canno
 - Add subtle moving light sweeps, thin corner brackets, and tiny edge particles as graphic accents. Keep all graphic elements away from the central animal/action area; no text, decorative frames over faces, fake animal motion, or logo during the story.
 - Vary pan phase and sweep speed between shots. Use transitions sparingly and preserve the visible story action; graphics must never substitute for relevant footage.
 - Keep image-motion scenes clearly identified as photo-based scenes. Their Ken Burns movement and subtle bokeh treatment must not imply that the photographed animal itself moved.
+
+
+## Temporary draft-generation mode (December 2026)
+- To restore output volume while footage discovery is improved, use five distinct verified scenes instead of six and a Gemini visual-match threshold of 65 instead of 75.
+- The primary story species must still be independently verified. Secondary species are best-effort and are included whenever suitable footage is found.
+- This mode does not permit unrelated footage, unreviewed assets, repeated/frozen frames, or fake animal motion. Content safety, story lock, originality, minimum runtime, audio/render validation, and human publishing approval remain mandatory.
+- Reassess and remove this temporary mode after stable successful generations; do not treat draft mode as permanent quality policy.
