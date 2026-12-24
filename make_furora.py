@@ -1574,7 +1574,18 @@ def download_commons_story_images(
     """Build a distinct image-motion fallback from verified CC0/public-domain photographs."""
     results: List[str] = []
     seen_titles = set()
-    for query in queries[:18]:
+    missing_targets = set(missing_species)
+    covered_missing = set()
+    prioritized_queries = []
+    for species in missing_species:
+        prioritized_queries.extend([
+            species + " animal photograph",
+            species + " wildlife portrait",
+            species + " natural behavior"
+        ])
+    prioritized_queries.extend(queries)
+    image_queries = list(dict.fromkeys(q for q in prioritized_queries if q.strip()))[:24]
+    for query in image_queries:
         if time.monotonic() >= VISUAL_SEARCH_DEADLINE or len(results) >= max_scenes:
             break
         try:
@@ -1624,6 +1635,8 @@ def download_commons_story_images(
                         verdict["story_beat"] < 0 or species not in target_species or
                         not verdict["visible_action"]):
                     raise RuntimeError("Gemini image gate rejected mismatch/weak evidence: " + verdict.get("reason", ""))
+                if missing_targets - covered_missing and species not in (missing_targets - covered_missing):
+                    raise RuntimeError("Image-motion fallback is prioritizing a species missing from live-action coverage.")
                 _render_image_motion_scene(
                     normalized_path, motion_path, work_dir, index, title + "|" + story_context[:160]
                 )
@@ -1646,6 +1659,8 @@ def download_commons_story_images(
                     "artist": item["artist"], "credit": item["credit"]
                 }
                 results.append(motion_path)
+                if species in missing_targets:
+                    covered_missing.add(species)
                 print("Image-motion fallback accepted: " + species + " | " +
                       item["license"] + " | story beat " + str(verdict["story_beat"]))
             except Exception as exc:
