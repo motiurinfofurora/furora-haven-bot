@@ -19,6 +19,14 @@ class StoryLockContractTests(unittest.TestCase):
     def test_python_generator_parses(self):
         self.assertIsNotNone(self.tree)
 
+    def test_explicit_idea_and_make_errors_bypass_background_alert_deduplication(self):
+        self.assertIn('sendFuroraErrorAlert_("Telegram /idea story generation", e, "Command /idea failed; no story was queued.", true)', self.apps_text)
+        self.assertIn('sendFuroraErrorAlert_("Telegram /make story generation", e, "Command /make failed; no story was queued. Topic: " + topic, true)', self.apps_text)
+        self.assertIn("function sendFuroraErrorAlert_(stage, err, extra, forceForCommand)", self.apps_text)
+        self.assertIn("if (!forceForCommand && cache.get(key)) return;", self.apps_text)
+        self.assertIn('/idea ব্যর্থ হয়েছে।', self.apps_text)
+        self.assertIn('/make ব্যর্থ হয়েছে।', self.apps_text)
+
     def test_story_quality_recovery_is_validation_only(self):
         nodes = [
             item for item in self.tree.body
