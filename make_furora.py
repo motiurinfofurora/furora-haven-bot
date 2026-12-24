@@ -2350,11 +2350,11 @@ def usable_footage_capacity(clips: List[str]) -> float:
 
 
 def build_story_motion_filter(shot_index: int, duration: float, is_hook: bool = False) -> str:
-    """Create restrained, shot-specific camera motion and a moving light-sweep accent.
+    """Build restrained cinematic camera motion plus edge-safe animated graphics.
 
-    Different shots use different pan directions and speeds so reused source footage
-    does not feel like the same static frame repeated. The effect never invents
-    animal movement or covers the verified subject.
+    Each shot gets a distinct pan phase and light sweep. Thin corner brackets,
+    a secondary soft sweep, and tiny edge particles add polish without captions,
+    logos, fake animal motion, or graphics across the centre subject area.
     """
     zoom_step = 0.00115 if is_hook else (0.00062 + (shot_index % 3) * 0.00008)
     max_zoom = 1.105 if is_hook else 1.055
@@ -2363,12 +2363,30 @@ def build_story_motion_filter(shot_index: int, duration: float, is_hook: bool = 
     pan_y = "ih/2-(ih/zoom/2)+cos(on/47+" + format(pan_phase, ".3f") + ")*10"
     sweep_speed = 520 if is_hook else 360 + (shot_index % 3) * 55
     sweep_alpha = "0.085" if is_hook else "0.045"
-    # The moving translucent sweep is a subtle motion-graphic accent, not a caption/UI.
+    secondary_speed = 285 + (shot_index % 4) * 24
+    particle_phase = (shot_index * 137) % 700
+    # Graphics stay close to frame edges; the animal and story action remain unobstructed.
     return (
         "zoompan=z='min(zoom+" + format(zoom_step, ".5f") + "," + format(max_zoom, ".3f") +
         ")':x='" + pan_x + "':y='" + pan_y + "':d=1:s=1080x1920:fps=30,"
         "drawbox=x='mod(t*" + str(sweep_speed) + "+" + str((shot_index * 173) % 900) +
-        ",1320)-120':y=0:w=72:h=ih:color=0xF6BE4A@" + sweep_alpha + ":t=fill"
+        ",1320)-120':y=0:w=72:h=ih:color=0xF6BE4A@" + sweep_alpha + ":t=fill,"
+        "drawbox=x='mod(t*" + str(secondary_speed) + "+" + str((shot_index * 97) % 1080) +
+        ",1320)-120':y=0:w=18:h=ih:color=0xFFFFFF@0.025:t=fill,"
+        "drawbox=x=20:y=24:w=82:h=3:color=0xF6BE4A@0.16:t=fill,"
+        "drawbox=x=20:y=24:w=3:h=82:color=0xF6BE4A@0.16:t=fill,"
+        "drawbox=x=978:y=24:w=82:h=3:color=0xF6BE4A@0.16:t=fill,"
+        "drawbox=x=1057:y=24:w=3:h=82:color=0xF6BE4A@0.16:t=fill,"
+        "drawbox=x=20:y=1893:w=82:h=3:color=0xF6BE4A@0.12:t=fill,"
+        "drawbox=x=20:y=1814:w=3:h=82:color=0xF6BE4A@0.12:t=fill,"
+        "drawbox=x=978:y=1893:w=82:h=3:color=0xF6BE4A@0.12:t=fill,"
+        "drawbox=x=1057:y=1814:w=3:h=82:color=0xF6BE4A@0.12:t=fill,"
+        "drawbox=x='24+mod(t*9+" + str(particle_phase) +
+        ",34)':y='mod(t*42+" + str(particle_phase) +
+        ",ih-120)+60':w=3:h=3:color=0xFFE7B0@0.10:t=fill,"
+        "drawbox=x='iw-60-mod(t*7+" + str(particle_phase // 2) +
+        ",30)':y='mod(t*31+" + str(particle_phase + 211) +
+        ",ih-120)+60':w=2:h=2:color=0xFFFFFF@0.09:t=fill"
     )
 
 
