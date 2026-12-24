@@ -1997,7 +1997,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
         if batch:
             print("Submitting " + str(len(batch)) + " candidate clips to strict Gemini Vision review.")
             reviewed = rank_story_clips_by_visual_match(
-                batch, script_context[:900], work_dir, minimum_score=70
+                batch, script_context[:900], work_dir, minimum_score=MIN_VISUAL_MATCH_SCORE
             )
             for path in reviewed:
                 species = _canonical_species(VERIFIED_CLIP_METADATA.get(os.path.abspath(path), {}).get("species", ""))
@@ -2009,13 +2009,12 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
                     except OSError: pass
         counts = {s: sum(1 for p in accepted if _canonical_species(VERIFIED_CLIP_METADATA.get(os.path.abspath(p), {}).get("species", "")) == s) for s in TARGET_STORY_SPECIES}
         print("Verified target footage counts: " + str(counts))
-        if len(TARGET_STORY_SPECIES) == 1 and counts[TARGET_STORY_SPECIES[0]] >= needed: break
-        if len(TARGET_STORY_SPECIES) > 1 and all(counts[s] >= 1 for s in TARGET_STORY_SPECIES) and len(accepted) >= max(needed, len(TARGET_STORY_SPECIES)): break
+        if all(counts.get(s, 0) >= 1 for s in REQUIRED_STORY_SPECIES) and len(accepted) >= MIN_VERIFIED_VISUAL_SCENES: break
     counts = {s: sum(1 for p in accepted if _canonical_species(VERIFIED_CLIP_METADATA.get(os.path.abspath(p), {}).get("species", "")) == s) for s in TARGET_STORY_SPECIES}
     missing_species = [s for s in TARGET_STORY_SPECIES if counts.get(s, 0) < 1]
     # Commons is also needed when Pixabay found the required species but not
     # enough distinct usable shots for the live-action edit gate.
-    footage_shortfall = len(accepted) < needed
+    footage_shortfall = len(accepted) < MIN_VERIFIED_VISUAL_SCENES
     if (missing_species or footage_shortfall) and time.monotonic() < VISUAL_SEARCH_DEADLINE:
         fallback_reason = (
             "missing species: " + ", ".join(missing_species)
@@ -2043,7 +2042,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
         counts = {s: sum(1 for p in accepted if _canonical_species(VERIFIED_CLIP_METADATA.get(os.path.abspath(p), {}).get("species", "")) == s) for s in TARGET_STORY_SPECIES}
         print("Verified footage counts after Commons fallback: " + str(counts))
     missing_species = [s for s in TARGET_STORY_SPECIES if counts.get(s, 0) < 1]
-    # Live-action remains the preferred tier. If fewer than six distinct scenes
+    # Live-action remains preferred. If fewer than the temporary draft-mode scene target
     # survive, use a separately reviewed CC0/PD photograph tier with real camera
     # motion and graphic overlays; never call these scenes live-action footage.
     if missing_species or len(accepted) < MIN_VERIFIED_VISUAL_SCENES:
@@ -2331,7 +2330,7 @@ def order_clips_for_retention(clips: List[str], scene_prompts: str = "") -> List
     available_targets = [s for s in targets if groups.get(s)]
     ranked = {s: sorted(groups[s], key=lambda p: (beat_index(p), -action_score(p))) for s in available_targets}
     # do not alternate species mechanically; preserve verified story-beat order in the final edit.
-    chosen = [ranked[s][0] for s in targets]
+    chosen = [ranked[s][0] for s in available_targets]
     chosen_ids = {os.path.abspath(p) for p in chosen}
     remaining = sorted(
         (p for p in clips if os.path.abspath(p) not in chosen_ids),
