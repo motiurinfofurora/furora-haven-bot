@@ -1730,7 +1730,8 @@ function handleFuroraMessage_(message) {
         );
       }
     } catch (e) {
-      sendFuroraErrorAlert_("Telegram /idea story generation", e);
+      sendFuroraErrorAlert_("Telegram /idea story generation", e, "Command /idea failed; no story was queued.", true);
+      sendFuroraMsg_(chatId, "❌ <b>/idea ব্যর্থ হয়েছে।</b> গল্প Queue-তে যোগ হয়নি। উপরের Error Details দেখুন।");
     }
     return;
   }
@@ -1756,7 +1757,8 @@ function handleFuroraMessage_(message) {
         );
       }
     } catch (e) {
-      sendFuroraErrorAlert_("Telegram /make story generation", e, "Topic: " + topic);
+      sendFuroraErrorAlert_("Telegram /make story generation", e, "Command /make failed; no story was queued. Topic: " + topic, true);
+      sendFuroraMsg_(chatId, "❌ <b>/make ব্যর্থ হয়েছে।</b> গল্প Queue-তে যোগ হয়নি। উপরের Error Details দেখুন।");
     }
   }
 }
@@ -2052,7 +2054,7 @@ function getFuroraErrorGuidance_(stage, detail) {
   };
 }
 
-function sendFuroraErrorAlert_(stage, err, extra) {
+function sendFuroraErrorAlert_(stage, err, extra, forceForCommand) {
   try {
     const chatId = getFuroraProp_("TELEGRAM_CHAT_ID");
     if (!chatId) { console.error("Telegram error alert skipped: TELEGRAM_CHAT_ID is missing. Stage=" + stage); return; }
@@ -2060,7 +2062,7 @@ function sendFuroraErrorAlert_(stage, err, extra) {
     const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(stage || "unknown") + "|" + detail);
     const key = "fh_err_" + Utilities.base64EncodeWebSafe(digest).substring(0, 28);
     const cache = CacheService.getScriptCache();
-    if (cache.get(key)) return;
+    if (!forceForCommand && cache.get(key)) return;
     cache.put(key, "1", 900);
     const when = Utilities.formatDate(new Date(), "UTC", "yyyy-MM-dd HH:mm:ss 'UTC'");
     const guidance = getFuroraErrorGuidance_(stage, detail);
