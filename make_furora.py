@@ -2011,7 +2011,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
         print("Verified target footage counts: " + str(counts))
         if all(counts.get(s, 0) >= 1 for s in REQUIRED_STORY_SPECIES) and len(accepted) >= MIN_VERIFIED_VISUAL_SCENES: break
     counts = {s: sum(1 for p in accepted if _canonical_species(VERIFIED_CLIP_METADATA.get(os.path.abspath(p), {}).get("species", "")) == s) for s in TARGET_STORY_SPECIES}
-    missing_species = [s for s in TARGET_STORY_SPECIES if counts.get(s, 0) < 1]
+    missing_species = [s for s in REQUIRED_STORY_SPECIES if counts.get(s, 0) < 1]
     # Commons is also needed when Pixabay found the required species but not
     # enough distinct usable shots for the live-action edit gate.
     footage_shortfall = len(accepted) < MIN_VERIFIED_VISUAL_SCENES
@@ -2027,7 +2027,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
         )
         if commons_candidates:
             reviewed = rank_story_clips_by_visual_match(
-                commons_candidates, script_context[:900], work_dir, minimum_score=70
+                commons_candidates, script_context[:900], work_dir, minimum_score=MIN_VISUAL_MATCH_SCORE
             )
             for path in reviewed:
                 species = _canonical_species(VERIFIED_CLIP_METADATA.get(os.path.abspath(path), {}).get("species", ""))
@@ -2041,7 +2041,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
                         pass
         counts = {s: sum(1 for p in accepted if _canonical_species(VERIFIED_CLIP_METADATA.get(os.path.abspath(p), {}).get("species", "")) == s) for s in TARGET_STORY_SPECIES}
         print("Verified footage counts after Commons fallback: " + str(counts))
-    missing_species = [s for s in TARGET_STORY_SPECIES if counts.get(s, 0) < 1]
+    missing_species = [s for s in REQUIRED_STORY_SPECIES if counts.get(s, 0) < 1]
     # Live-action remains preferred. If fewer than the temporary draft-mode scene target
     # survive, use a separately reviewed CC0/PD photograph tier with real camera
     # motion and graphic overlays; never call these scenes live-action footage.
@@ -2068,7 +2068,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
                 )
                 for species in TARGET_STORY_SPECIES
             }
-            missing_species = [species for species in TARGET_STORY_SPECIES if counts.get(species, 0) < 1]
+            missing_species = [species for species in REQUIRED_STORY_SPECIES if counts.get(species, 0) < 1]
             print("Verified video/image-motion scene counts: " + str(counts))
     missing_required_species = [
         species for species in REQUIRED_STORY_SPECIES
