@@ -2301,7 +2301,7 @@ def order_clips_for_retention(clips: List[str], scene_prompts: str = "") -> List
 def usable_footage_capacity(clips: List[str]) -> float:
     """Return verified source duration available after per-clip safety margins and xfade overlaps."""
     if len(clips) < 6:
-        raise RuntimeError("Visual Edit Quality Gate: at least 6 unique relevant clips are required.")
+        raise RuntimeError("Visual Edit Quality Gate: at least 6 unique verified visual scenes are required.")
     transition = SHOT_TRANSITION_SECONDS
     source_total = 0.0
     for clip in clips:
@@ -2346,14 +2346,14 @@ def build_story_motion_filter(shot_index: int, duration: float, is_hook: bool = 
 
 def build_adaptive_visual_shots(clips: List[str], work_dir: str) -> List[str]:
     """
-    Prepare up to eight independently verified LIVE-ACTION shots.
-    Never manufacture extra timeline shots from still frames: if six usable
-    moving shots are unavailable, the visual gate fails closed.
+    Prepare up to eight independently verified scenes.
+    Prefer live-action footage; accept a reviewed image-motion scene only when
+    it was generated from a distinct CC0/public-domain photograph.
     """
     if len(clips) < 6:
         raise RuntimeError(
-            "Visual Edit Quality Gate: six distinct verified live-action shots are required; "
-            f"only {len(clips)} were approved. Search for more footage instead of repeating stills."
+            "Visual Edit Quality Gate: six distinct verified visual scenes are required; "
+            f"only {len(clips)} passed the live-action/image-motion gates. No repeated stills are allowed."
         )
 
     def duration_of(path: str) -> float:
@@ -2486,7 +2486,7 @@ def build_cinematic_stitch(clips: List[str], total_dur: float, work_dir: str) ->
     usable_capacity = capacity_total - transition * (len(clips) - 1)
     if usable_capacity < MIN_SHORT_DURATION - 0.01:
         raise RuntimeError(
-            "Visual Edit Quality Gate: verified footage capacity is below the 20-second minimum "
+            "Visual Edit Quality Gate: verified scene capacity is below the 20-second minimum "
             f"({usable_capacity:.2f}s). Fetch more verified footage; do not loop or stretch."
         )
     if target_shot_total > capacity_total:
@@ -2570,8 +2570,8 @@ def build_master_video(clips: List[str], voice_wav: str, subs: List[Dict], thumb
     footage_capacity = usable_footage_capacity(edit_shots)
     if footage_capacity < MIN_SHORT_DURATION:
         raise RuntimeError(
-            f"Duration Quality Gate: only {footage_capacity:.2f}s of verified footage is available; "
-            "at least 20 seconds are required. Search for more verified clips."
+            f"Duration Quality Gate: only {footage_capacity:.2f}s of verified visual scenes are available; "
+            "at least 20 seconds are required. Search for more verified clips or image-motion scenes."
         )
     total_dur = min(desired_dur, footage_capacity)
     if voice_dur > total_dur:
@@ -3092,7 +3092,7 @@ def main():
         error_text = str(e)
         retryable_clip_error = (
             "Visual Quality Gate" in error_text and
-            any(term in error_text.lower() for term in ("verified clips", "verified clip", "matching footage", "insufficient"))
+            any(term in error_text.lower() for term in ("verified clips", "verified clip", "matching footage", "insufficient", "image-motion", "video or image-motion"))
         )
         token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
         chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
