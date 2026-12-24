@@ -1652,7 +1652,7 @@ def download_commons_story_images(
                     image.save(normalized_path, "JPEG", quality=92, optimize=True)
                 verdict = _gemini_visual_score_image(normalized_path, story_context, index)
                 species = _canonical_species(verdict.get("species", ""))
-                if (verdict["score"] < 75 or not verdict["story_match"] or
+                if (verdict["score"] < MIN_VISUAL_MATCH_SCORE or not verdict["story_match"] or
                         verdict["story_beat"] < 0 or species not in target_species or
                         not verdict["visible_action"]):
                     raise RuntimeError("Gemini image gate rejected mismatch/weak evidence: " + verdict.get("reason", ""))
@@ -1797,6 +1797,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
     global TARGET_STORY_SPECIES, REQUIRED_STORY_SPECIES, VISUAL_SEARCH_DEADLINE, PIXABAY_DISCOVERY_DEADLINE
     # Split the bounded 12-minute visual budget: Pixabay discovery gets at most 4 minutes,
     # leaving a real window for Commons fallback, candidate review, and final verification.
+    needed = max(int(needed or 0), MIN_VERIFIED_VISUAL_SCENES)
     search_started = time.monotonic()
     VISUAL_SEARCH_DEADLINE = search_started + (12 * 60)
     PIXABAY_DISCOVERY_DEADLINE = search_started + (4 * 60)
@@ -2042,8 +2043,9 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
         counts = {s: sum(1 for p in accepted if _canonical_species(VERIFIED_CLIP_METADATA.get(os.path.abspath(p), {}).get("species", "")) == s) for s in TARGET_STORY_SPECIES}
         print("Verified footage counts after Commons fallback: " + str(counts))
     missing_species = [s for s in REQUIRED_STORY_SPECIES if counts.get(s, 0) < 1]
-    # Live-action remains preferred. If fewer than the temporary draft-mode scene target
-    # survive, use a separately reviewed CC0/PD photograph tier with real camera
+    # Live-action remains the preferred tier.
+    # If fewer than the temporary draft-mode scene target survive, use a separately
+    # reviewed CC0/PD photograph tier with real camera
     # motion and graphic overlays; never call these scenes live-action footage.
     if missing_species or len(accepted) < MIN_VERIFIED_VISUAL_SCENES:
         image_deadline = search_started + (16 * 60)
