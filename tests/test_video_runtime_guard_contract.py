@@ -35,6 +35,16 @@ class VideoGenerationRuntimeGuardTests(unittest.TestCase):
         self.assertIn('status == 429 and attempt == 0', source)
         self.assertIn('response.headers.get("Retry-After"', source)
 
+    def test_cinematic_motion_graphics_are_edge_safe_and_text_free(self):
+        source = (ROOT / "make_furora.py").read_text(encoding="utf-8")
+        self.assertIn("secondary_speed = 285 + (shot_index % 4) * 24", source)
+        self.assertIn("corner brackets", source)
+        self.assertIn("drawbox=x=20:y=24:w=82:h=3", source)
+        self.assertIn("drawbox=x=1057:y=1814:w=3:h=82", source)
+        self.assertIn("0xFFE7B0@0.10", source)
+        self.assertIn("graphics across the centre subject area", source)
+        self.assertIn("build_story_motion_filter(index, live_duration, is_hook=(index == 0))", source)
+
     def test_unreviewed_footage_is_rejected_when_budget_expires(self):
         source = (ROOT / "make_furora.py").read_text(encoding="utf-8")
         self.assertIn("rejecting unreviewed footage rather than bypassing the visual gate", source)
