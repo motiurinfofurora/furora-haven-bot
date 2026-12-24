@@ -224,6 +224,8 @@ class StoryLockContractTests(unittest.TestCase):
         self.assertIn("is_duplicate_fingerprint", self.python_text)
         self.assertIn("save_video_fingerprints", self.python_text)
         self.assertIn("SOURCE_CLIP", self.python_text)
+        self.assertIn("IMAGE_MOTION_SCENE", self.python_text)
+        self.assertIn('source_meta.get("license", "")', self.python_text)
         self.assertIn("RENDERED_VIDEO", self.python_text)
 
     def test_story_prompt_declares_immutable_approved_story(self):
