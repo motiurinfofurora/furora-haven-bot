@@ -24,7 +24,7 @@ class VideoGenerationRuntimeGuardTests(unittest.TestCase):
         self.assertIn('("fade", "smoothleft", "wipeleft", "dissolve")', source)
         self.assertIn("Story-continuity cut", source)
         self.assertIn("distinct pan direction and speed", source)
-        self.assertIn("no verified video or image-motion scene for required species", source)
+        self.assertIn("no verified video or image-motion scene for primary story species", source)
         self.assertIn("per_page=50", source)
         self.assertIn("queries = list(dict.fromkeys(q[:90] for q in queries if q.strip()))[:60]", source)
         self.assertIn("canonical animal species", source)
@@ -49,7 +49,7 @@ class VideoGenerationRuntimeGuardTests(unittest.TestCase):
         source = (ROOT / "make_furora.py").read_text(encoding="utf-8")
         self.assertIn("rejecting unreviewed footage rather than bypassing the visual gate", source)
         self.assertIn("Visual Quality Gate: no verified story-matching clip is available", source)
-        self.assertIn("no verified video or image-motion scene for required species", source)
+        self.assertIn("no verified video or image-motion scene for primary story species", source)
         self.assertIn("Do NOT accept species-only footage", source)
 
     def test_generator_exposes_explicit_outcome_markers(self):
