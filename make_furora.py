@@ -2015,7 +2015,7 @@ def download_safe_animal_clips(keywords: str, work_dir: str, needed: int = 10, s
     missing_species = [s for s in REQUIRED_STORY_SPECIES if counts.get(s, 0) < 1]
     # Commons is also needed when Pixabay found the required species but not
     # enough distinct usable shots for the live-action edit gate.
-    footage_shortfall = len(accepted) < MIN_VERIFIED_VISUAL_SCENES
+    footage_shortfall = len(accepted) < needed
     if (missing_species or footage_shortfall) and time.monotonic() < VISUAL_SEARCH_DEADLINE:
         fallback_reason = (
             "missing species: " + ", ".join(missing_species)
