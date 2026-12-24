@@ -1210,8 +1210,21 @@ def save_video_fingerprints(ws, story_id: str, clips: List[str], rendered_video:
     records = []
     for clip in clips:
         fp = fingerprint_video_clip(clip)
+        clip_key = os.path.abspath(clip)
+        visual_meta = VERIFIED_CLIP_METADATA.get(clip_key, {})
+        source_meta = FOOTAGE_SOURCE_METADATA.get(clip_key, {})
+        if visual_meta.get("visual_type") == "image_motion":
+            source_label = (
+                "IMAGE_MOTION_SCENE | " + str(source_meta.get("title", visual_meta.get("source_image", "")))[:120] +
+                " | " + str(source_meta.get("license", ""))[:60] +
+                " | " + str(source_meta.get("page_url", ""))[:240]
+            )
+            asset_type = "IMAGE_MOTION_SCENE"
+        else:
+            source_label = "SOURCE_CLIP | " + os.path.basename(clip)
+            asset_type = "SOURCE_CLIP"
         for frame in fp["frames"]:
-            records.append([story_id, "SOURCE_CLIP", fp["sha256"], frame["dhash"], frame["sample_time"], stamp, os.path.basename(clip)])
+            records.append([story_id, asset_type, fp["sha256"], frame["dhash"], frame["sample_time"], stamp, source_label])
     final_fp = fingerprint_video_clip(rendered_video)
     for frame in final_fp["frames"]:
         records.append([story_id, "RENDERED_VIDEO", final_fp["sha256"], frame["dhash"], frame["sample_time"], stamp, "final-short.mp4"])
