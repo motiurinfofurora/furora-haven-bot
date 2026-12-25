@@ -1620,7 +1620,7 @@ function getFuroraClipQueueSheet_() {
     "Received At (UTC)", "Status", "Last Error", "File Name", "MIME Type",
     "File Size (Bytes)", "Duration (Seconds)", "Workflow Run ID",
     "Preview Telegram File ID", "Approval Status", "Approved At (UTC)",
-    "Publish Status", "Published At (UTC)"
+    "Publish Status", "Published At (UTC)", "Preview Artifact Name", "Preview Workflow Run URL"
   ], "#0b8043");
   return sheet;
 }
@@ -1670,7 +1670,7 @@ function handleFuroraClipMessage_(message) {
     const mimeType = String(video.mime_type || (message.video ? "video/mp4" : (message.document && message.document.mime_type) || ""));
     const fileName = String(video.file_name || (message.document && message.document.file_name) || "");
     batch.files.push({ file_id: fileId, file_unique_id: uniqueId, duration: duration, file_size: fileSize });
-    appendFuroraMappedRow_(sheet, {
+    const queueRow = appendFuroraMappedRow_(sheet, {
       "Batch ID": batchId,
       "Telegram File Unique ID": uniqueId,
       "Telegram File ID": fileId,
@@ -1685,6 +1685,7 @@ function handleFuroraClipMessage_(message) {
       "Approval Status": "PENDING",
       "Publish Status": "NOT_QUEUED"
     });
+    if (!batch.queue_row) batch.queue_row = queueRow;
     props.setProperty(key, JSON.stringify(batch));
     sendFuroraMsg_(chatId, "🎬 Clip Mode-এ " + batch.files.length + "/5টি নতুন ক্লিপ গ্রহণ করা হয়েছে। ৯০ সেকেন্ড পর এডিটিং শুরু হবে।");
     return true;
@@ -1714,7 +1715,11 @@ function dispatchPendingFuroraClipBatches_() {
       const dispatchKey = "FH_CLIP_DISPATCHED_" + batchId;
       if (props.getProperty(dispatchKey) === "1") return;
       try {
-        triggerFuroraWorkflow_("clip_mode.yml", { batch_id: batchId, files_json: JSON.stringify(batch.files) });
+        triggerFuroraWorkflow_("clip_mode.yml", {
+          batch_id: batchId,
+          files_json: JSON.stringify(batch.files),
+          queue_row: String(batch.queue_row || "")
+        });
         // Record the successful dispatch before any non-critical sheet/Telegram updates.
         props.setProperty(dispatchKey, "1");
         props.deleteProperty(key);
@@ -1964,6 +1969,40 @@ function handleFuroraCallback_(cb) {
 
   const chatId = String(msg.chat.id);
   if (chatId !== getFuroraProp_("TELEGRAM_CHAT_ID")) return;
+
+  // Clip Mode approvals are isolated from the legacy Furora_Queue.
+  const clipAction = data.match(/^CLIP_(APPROVE|REJECT)_(\d+)$/);
+  if (clipAction) {
+    const clipRow = Number(clipAction[2]);
+    try { answerFuroraCb_(cbId, "Processing..."); } catch (ignored) {}
+    const clipLock = LockService.getScriptLock();
+    if (!clipLock.tryLock(10000)) return;
+    try {
+      const clipSheet = getFuroraClipQueueSheet_();
+      const clipMap = getFuroraHeaderMap_(clipSheet);
+      if (clipRow < 2 || clipRow > clipSheet.getLastRow()) throw new Error("Clip Queue row পাওয়া যায়নি।");
+      const batchId = String(clipMap["Batch ID"] ? clipSheet.getRange(clipRow, clipMap["Batch ID"]).getValue() : "");
+      const current = String(clipMap["Approval Status"] ? clipSheet.getRange(clipRow, clipMap["Approval Status"]).getValue() : "").toUpperCase();
+      if (!batchId) throw new Error("Clip batch ID অনুপস্থিত।");
+      if (current !== "PENDING") {
+        editFuroraMarkup_(chatId, msg.message_id, { inline_keyboard: [] });
+        sendFuroraMsg_(chatId, "এই Clip ইতোমধ্যে " + (current || "UNKNOWN") + " অবস্থায় আছে।");
+        return;
+      }
+      const isApproved = clipAction[1] === "APPROVE";
+      if (clipMap["Approval Status"]) clipSheet.getRange(clipRow, clipMap["Approval Status"]).setValue(isApproved ? "APPROVED" : "REJECTED");
+      if (isApproved && clipMap["Approved At (UTC)"]) clipSheet.getRange(clipRow, clipMap["Approved At (UTC)"]).setValue(new Date().toISOString());
+      if (clipMap["Status"]) clipSheet.getRange(clipRow, clipMap["Status"]).setValue(isApproved ? "EDIT_APPROVED" : "REJECTED");
+      // This is editorial approval only. Publishing remains disabled for Clip Mode.
+      editFuroraMarkup_(chatId, msg.message_id, { inline_keyboard: [] });
+      sendFuroraMsg_(chatId, isApproved
+        ? "✅ Clip edit APPROVED। এটি শুধু এডিট অনুমোদন; এখনো কোনো প্ল্যাটফর্মে প্রকাশ বা Publish Queue-তে পাঠানো হয়নি।"
+        : "❌ Clip edit REJECTED। কোনো প্রকাশ করা হবে না।");
+    } finally {
+      clipLock.releaseLock();
+    }
+    return;
+  }
 
   const m = data.match(/^(APPROVE|FORCE|SCHEDULE|REGEN|REJECT|RETRY|STOPRETRY)_(\d+)$/);
   if (!m) {
