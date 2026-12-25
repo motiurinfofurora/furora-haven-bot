@@ -8,6 +8,7 @@ isolated from the Story Queue / Story Lock generator.
 import base64
 import json
 import os
+import html
 import subprocess
 import tempfile
 from pathlib import Path
@@ -128,7 +129,7 @@ def render(paths, durations, story, root):
     rendered = []
     for rank, clip_no in enumerate(order, 1):
         src = paths[clip_no - 1]
-        duration = durations[clip_no - 1]
+        duration = min(durations[clip_no - 1], 50.0 / len(paths))
         out = root / f"edit_{rank}.mp4"
         # Fill vertical frame without stretching; center crop, restrained grade,
         # light sharpening, consistent frame rate and normalized source audio.
@@ -136,10 +137,20 @@ def render(paths, durations, story, root):
               "crop=1080:1920,setsar=1,fps=30,"
               "eq=contrast=1.035:saturation=1.06:brightness=0.005,"
               "unsharp=5:5:0.30:3:3:0.12")
-        run(["ffmpeg", "-y", "-i", str(src), "-vf", vf,
-             "-af", "loudnorm=I=-18:TP=-2:LRA=11",
-             "-c:v", "libx264", "-preset", "medium", "-crf", "19",
-             "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(out)])
+        audio_probe = run(["ffprobe", "-v", "error", "-select_streams", "a:0",
+                           "-show_entries", "stream=index", "-of", "csv=p=0", str(src)]).stdout.strip()
+        if audio_probe:
+            command = ["ffmpeg", "-y", "-i", str(src), "-t", f"{duration:.3f}",
+                       "-vf", vf, "-af", "loudnorm=I=-18:TP=-2:LRA=11",
+                       "-c:v", "libx264", "-preset", "medium", "-crf", "19",
+                       "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(out)]
+        else:
+            command = ["ffmpeg", "-y", "-i", str(src), "-f", "lavfi", "-i",
+                       "anullsrc=channel_layout=stereo:sample_rate=44100", "-t", f"{duration:.3f}",
+                       "-vf", vf, "-map", "0:v:0", "-map", "1:a:0",
+                       "-c:v", "libx264", "-preset", "medium", "-crf", "19",
+                       "-c:a", "aac", "-b:a", "160k", "-shortest", "-movflags", "+faststart", str(out)]
+        run(command)
         rendered.append(out)
 
     listing = root / "concat.txt"
