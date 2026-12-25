@@ -1561,7 +1561,9 @@ function doPost(e) {
 }
 
 function getFuroraClipQueueSheet_() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  // Use the persisted spreadsheet ID so the one-minute time trigger works
+  // even when Apps Script has no active spreadsheet context.
+  const ss = getFuroraSpreadsheet_();
   if (!ss) throw new Error("Google Spreadsheet পাওয়া যায়নি; Clip Queue তৈরি করা যায়নি।");
   const name = "Furora_Clip_Queue";
   let sheet = ss.getSheetByName(name);
