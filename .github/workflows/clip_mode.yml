@@ -18,19 +18,20 @@ concurrency:
 jobs:
   edit:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Install FFmpeg
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-      - name: Install worker dependencies
-        run: python -m pip install requests
-      - name: Download, edit and send private Telegram preview
+      - name: Install Clip Mode dependencies
+        run: python -m pip install --disable-pip-version-check requests edge-tts
+      - name: Analyze private clips, build footage-grounded story and render preview
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           CLIP_BATCH_ID: ${{ inputs.batch_id }}
           CLIP_FILES_JSON: ${{ inputs.files_json }}
         run: python -u clip_mode.py
