@@ -1578,7 +1578,7 @@ function getFuroraClipQueueSheet_() {
 function handleFuroraClipMessage_(message) {
   const chatId = String(message && message.chat && message.chat.id || "");
   if (chatId !== getFuroraProp_("TELEGRAM_CHAT_ID")) return false;
-  const video = message.video || (message.document && /^video\\//i.test(String(message.document.mime_type || "")) ? message.document : null);
+  const video = message.video || (message.document && /^video\//i.test(String(message.document.mime_type || "")) ? message.document : null);
   if (!video) return false;
   const fileId = String(video.file_id || "");
   const uniqueId = String(video.file_unique_id || "");
