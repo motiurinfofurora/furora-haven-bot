@@ -9,6 +9,7 @@ import base64
 import json
 import os
 import html
+import hashlib
 import subprocess
 import tempfile
 from pathlib import Path
@@ -182,6 +183,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="furora-private-clip-") as td:
         root = Path(td)
         sources, durations, frame_sets = [], [], []
+        seen_hashes = set()
         for i, item in enumerate(items, 1):
             meta = tg("getFile", file_id=item["file_id"])
             rel = meta.get("file_path", "")
@@ -199,6 +201,10 @@ def main():
                             if total > MAX_BYTES:
                                 raise ValueError(f"Clip {i} exceeds the configured 20 MB limit.")
                             out.write(chunk)
+            digest = hashlib.sha256(src.read_bytes()).hexdigest()
+            if digest in seen_hashes:
+                raise ValueError(f"Clip {i} is byte-for-byte identical to an earlier clip in this batch; duplicate reel creation was stopped.")
+            seen_hashes.add(digest)
             duration = ffprobe(src)
             sources.append(src)
             durations.append(duration)
