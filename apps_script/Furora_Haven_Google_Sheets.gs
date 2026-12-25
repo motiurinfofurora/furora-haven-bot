@@ -1563,7 +1563,7 @@ function doPost(e) {
 function handleFuroraClipMessage_(message) {
   const chatId=String(message && message.chat && message.chat.id || "");
   if(chatId!==getFuroraProp_("TELEGRAM_CHAT_ID")) return false;
-  const video=message.video || (message.document && /^video\\//i.test(String(message.document.mime_type||"")) ? message.document : null);
+  const video=message.video || (message.document && /^video\//i.test(String(message.document.mime_type||"")) ? message.document : null);
   if(!video) return false;
   const fileId=String(video.file_id||""), fileSize=Number(video.file_size||0);
   if(!fileId) throw new Error("Telegram video file_id missing.");
