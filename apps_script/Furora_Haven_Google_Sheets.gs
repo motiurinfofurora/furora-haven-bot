@@ -1615,9 +1615,10 @@ function handleFuroraClipMessage_(message) {
   if (!lock.tryLock(5000)) throw new Error("Clip intake is busy; Telegram update will retry safely.");
   try {
     const sheet = getFuroraClipQueueSheet_();
+    const columns = getFuroraHeaderMap_(sheet);
     const last = sheet.getLastRow();
-    if (last > 1) {
-      const ids = sheet.getRange(2, 2, last - 1, 1).getValues().flat().map(String);
+    if (last > 1 && columns["Telegram File Unique ID"]) {
+      const ids = sheet.getRange(2, columns["Telegram File Unique ID"], last - 1, 1).getValues().flat().map(String);
       if (ids.indexOf(uniqueId) !== -1) {
         sendFuroraMsg_(chatId, "⏭️ এই ভিডিওটি আগে Clip Mode-এ গ্রহণ করা হয়েছে। ডুপ্লিকেট হিসেবে বাদ দেওয়া হয়েছে।");
         return true;
@@ -1687,9 +1688,10 @@ function dispatchPendingFuroraClipBatches_() {
         props.deleteProperty(key);
         const sheet = getFuroraClipQueueSheet_();
         const values = sheet.getDataRange().getValues();
+        const columns = getFuroraHeaderMap_(sheet);
+        const batchColumn = columns["Batch ID"] || 1;
         for (let i = 1; i < values.length; i++) {
-          if (String(values[i][0]) === batchId) {
-            const columns = getFuroraHeaderMap_(sheet);
+          if (String(values[i][batchColumn - 1]) === batchId) {
             if (columns["Status"]) sheet.getRange(i + 1, columns["Status"]).setValue("PROCESSING");
             if (columns["Last Error"]) sheet.getRange(i + 1, columns["Last Error"]).clearContent();
           }
