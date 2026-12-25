@@ -1573,6 +1573,12 @@ function getFuroraClipQueueSheet_() {
     sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
     sheet.getRange(1, 1, 1, headers.length).setFontWeight("bold").setBackground("#137333").setFontColor("#ffffff");
     sheet.setFrozenRows(1);
+  } else {
+    const existing = sheet.getRange(1, 1, 1, headers.length).getValues()[0].map(String);
+    const mismatch = headers.some((header, index) => existing[index] !== header);
+    if (mismatch) {
+      throw new Error("Furora_Clip_Queue-এর header প্রত্যাশিত কাঠামোর সঙ্গে মেলে না। কোনো ডেটা পরিবর্তন করা হয়নি; আগে header পরীক্ষা করুন।");
+    }
   }
   return sheet;
 }
@@ -1628,29 +1634,56 @@ function handleFuroraClipMessage_(message) {
 }
 
 function dispatchPendingFuroraClipBatches_() {
-  const props = PropertiesService.getScriptProperties(), all = props.getProperties();
-  Object.keys(all).forEach(key => {
-    if (key.indexOf("FH_CLIP_BATCH_") !== 0) return;
-    let batch;
-    try { batch = JSON.parse(all[key]); } catch (e) { props.deleteProperty(key); return; }
-    if (!batch || !batch.files || !batch.files.length || Date.now() - Number(batch.updated_at || 0) < 90000) return;
-    const batchId = key.substring(14);
-    const dispatchKey = "FH_CLIP_DISPATCHED_" + batchId;
-    if (props.getProperty(dispatchKey) === "1") return;
-    try {
-      triggerFuroraWorkflow_("clip_mode.yml", { batch_id: batchId, files_json: JSON.stringify(batch.files) });
-      props.setProperty(dispatchKey, "1");
-      props.deleteProperty(key);
-      const sheet = getFuroraClipQueueSheet_();
-      const values = sheet.getDataRange().getValues();
-      for (let i = 1; i < values.length; i++) {
-        if (String(values[i][0]) === batchId) sheet.getRange(i + 1, 6).setValue("PROCESSING");
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return;
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const all = props.getProperties();
+    Object.keys(all).forEach(key => {
+      if (key.indexOf("FH_CLIP_BATCH_") !== 0) return;
+      let batch;
+      try { batch = JSON.parse(all[key]); } catch (e) {
+        const badBatchId = key.substring(14);
+        props.deleteProperty(key);
+        sendFuroraErrorAlert_("Clip Mode invalid batch data", e, badBatchId);
+        return;
       }
-      sendFuroraMsg_(batch.chat_id, "🚀 Clip Mode workflow শুরু হয়েছে।");
-    } catch (e) {
-      sendFuroraErrorAlert_("Clip Mode dispatch", e, key);
-    }
-  });
+      if (!batch || !Array.isArray(batch.files) || !batch.files.length ||
+          Date.now() - Number(batch.updated_at || 0) < 90000) return;
+      const batchId = key.substring(14);
+      const dispatchKey = "FH_CLIP_DISPATCHED_" + batchId;
+      if (props.getProperty(dispatchKey) === "1") return;
+      try {
+        triggerFuroraWorkflow_("clip_mode.yml", { batch_id: batchId, files_json: JSON.stringify(batch.files) });
+        // Record the successful dispatch before any non-critical sheet/Telegram updates.
+        props.setProperty(dispatchKey, "1");
+        props.deleteProperty(key);
+        const sheet = getFuroraClipQueueSheet_();
+        const values = sheet.getDataRange().getValues();
+        for (let i = 1; i < values.length; i++) {
+          if (String(values[i][0]) === batchId) {
+            sheet.getRange(i + 1, 6).setValue("PROCESSING");
+            sheet.getRange(i + 1, 7).clearContent();
+          }
+        }
+        sendFuroraMsg_(batch.chat_id, "🚀 Clip Mode workflow শুরু হয়েছে।");
+      } catch (e) {
+        try {
+          const sheet = getFuroraClipQueueSheet_();
+          const values = sheet.getDataRange().getValues();
+          const detail = String(e && e.message ? e.message : e).substring(0, 450);
+          for (let i = 1; i < values.length; i++) {
+            if (String(values[i][0]) === batchId) sheet.getRange(i + 1, 7).setValue(detail);
+          }
+        } catch (sheetErr) {
+          console.error("Clip Queue error logging failed: " + String(sheetErr && sheetErr.message ? sheetErr.message : sheetErr));
+        }
+        sendFuroraErrorAlert_("Clip Mode dispatch", e, key);
+      }
+    });
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function handleFuroraMessage_(message) {
