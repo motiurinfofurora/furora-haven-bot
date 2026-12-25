@@ -84,85 +84,121 @@ function setupFuroraSheet() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   if (!ss) throw new Error("Google Spreadsheet পাওয়া যায়নি।");
 
+  // Persist the spreadsheet ID first so time-based triggers always open this exact file.
+  PropertiesService.getScriptProperties().setProperty("FURORA_SPREADSHEET_ID", ss.getId());
+
   let queueSheet = ss.getSheetByName(FURORA_CONFIG.QUEUE_SHEET);
   if (!queueSheet) queueSheet = ss.insertSheet(FURORA_CONFIG.QUEUE_SHEET);
+  ensureFuroraHeaders_(queueSheet, FURORA_HEADERS, "#137333");
 
-  queueSheet.getRange(1, 1, 1, FURORA_HEADERS.length).setValues([FURORA_HEADERS]);
-  queueSheet
-    .getRange(1, 1, 1, FURORA_HEADERS.length)
+  let settingsSheet = ss.getSheetByName(FURORA_CONFIG.SETTINGS_SHEET);
+  if (!settingsSheet) settingsSheet = ss.insertSheet(FURORA_CONFIG.SETTINGS_SHEET);
+  const settingsHeaders = ["Setting Key", "Setting Value", "Description"];
+  ensureFuroraHeaders_(settingsSheet, settingsHeaders, "#1a73e8");
+
+  const defaultSettings = [
+    ["daily_publish_limit", String(FURORA_CONFIG.DEFAULT_DAILY_LIMIT), "দৈনিক সর্বোচ্চ কতটি ভিডিও তৈরি ও পাবলিশ হবে (২ বা ৩)"],
+    ["max_daily_cap", String(FURORA_CONFIG.MAX_DAILY_CAP), "দৈনিক হার্ড ক্যাপ (সর্বোচ্চ ৩)"],
+    ["auto_generate_daily", "ON", "ON থাকলে Originality Gate পাস করা গল্প থেকে ভিডিও তৈরি হবে"],
+    ["auto_publish_mode", "OFF", "নিরাপত্তার জন্য OFF রাখুন; অনুমোদন ছাড়া প্রকাশ নয়"],
+    ["stagger_minutes", String(FURORA_CONFIG.DEFAULT_STAGGER_MINUTES), "প্ল্যাটফর্মগুলোর মাঝে প্রকাশের বিরতি (মিনিট)"],
+    ["preferred_mood", "heartwarming", "Furora Haven-এর স্থায়ী Brand Mood"],
+    ["brand_mood", "heartwarming", "স্থায়ী মূল আবেগ"],
+    ["creative_style_rotation", "Heartwarming Bond,Playful Entertainment,Curious Surprise,Emotional Connection", "গল্পের বৈচিত্র্যের জন্য Creative Style"],
+    ["peak_windows_utc", "14:00,18:30,22:30", "US audience-এর পরীক্ষামূলক পিক উইন্ডো (UTC)"],
+    ["asset_rights_confirmation", "NOT_CONFIRMED", "সব ব্যবহৃত assets-এর অধিকার যাচাই না হওয়া পর্যন্ত NOT_CONFIRMED রাখুন"]
+  ];
+  const settingsMap = getFuroraHeaderMap_(settingsSheet);
+  const keyCol = settingsMap["Setting Key"], valueCol = settingsMap["Setting Value"], descCol = settingsMap["Description"];
+  if (!keyCol || !valueCol || !descCol) throw new Error("Furora_Settings-এর প্রয়োজনীয় header পাওয়া যায়নি।");
+  const existingKeys = {};
+  if (settingsSheet.getLastRow() > 1) {
+    settingsSheet.getRange(2, keyCol, settingsSheet.getLastRow() - 1, 1).getValues()
+      .forEach(r => { const k = String(r[0] || "").trim(); if (k) existingKeys[k] = true; });
+  }
+  defaultSettings.forEach(row => {
+    if (!existingKeys[row[0]]) {
+      const newRow = new Array(settingsSheet.getLastColumn()).fill("");
+      newRow[keyCol - 1] = row[0];
+      newRow[valueCol - 1] = row[1];
+      newRow[descCol - 1] = row[2];
+      settingsSheet.appendRow(newRow);
+    }
+  });
+
+  let analyticsSheet = ss.getSheetByName(FURORA_CONFIG.ANALYTICS_SHEET);
+  if (!analyticsSheet) analyticsSheet = ss.insertSheet(FURORA_CONFIG.ANALYTICS_SHEET);
+  ensureFuroraHeaders_(analyticsSheet, [
+    "Updated At (UTC)", "Platform", "Story ID / Ref", "Top Performing Pattern",
+    "Views & Retention", "Shares & Saves", "Best Time Window (UTC)",
+    "Incoming Comment", "Auto-Reply Status", "Telegram Alert & Note"
+  ], "#37474f");
+
+  ensureFuroraOriginalitySheets_(ss);
+  ensureFuroraClipQueueSheet_();
+  Logger.log("Furora Haven sheets initialized/migrated non-destructively. Existing rows and settings were preserved.");
+}
+/**
+ * Ensure required columns exist without moving, overwriting, or deleting existing data.
+ * Existing columns retain their order; newly introduced columns are appended on the right.
+ * Duplicate non-empty headers are rejected because header-based writes would be ambiguous.
+ */
+function ensureFuroraHeaders_(sheet, requiredHeaders, headerColor) {
+  if (!sheet) throw new Error("Sheet পাওয়া যায়নি।");
+  const required = (requiredHeaders || []).map(h => String(h || "").trim()).filter(Boolean);
+  if (!required.length) throw new Error("Required header list খালি।");
+  if (sheet.getLastRow() === 0 || sheet.getLastColumn() === 0) {
+    sheet.getRange(1, 1, 1, required.length).setValues([required]);
+  } else {
+    const width = Math.max(sheet.getLastColumn(), 1);
+    const existing = sheet.getRange(1, 1, 1, width).getValues()[0].map(h => String(h || "").trim());
+    const seen = {};
+    existing.forEach((h, i) => {
+      if (!h) return;
+      if (seen[h]) throw new Error("শীট '" + sheet.getName() + "'-এ duplicate header পাওয়া গেছে: " + h + " (কলাম " + seen[h] + " ও " + (i + 1) + ")। কোনো ডেটা পরিবর্তন করা হয়নি।");
+      seen[h] = i + 1;
+    });
+    required.forEach(header => {
+      if (!seen[header]) {
+        const col = sheet.getLastColumn() + 1;
+        sheet.getRange(1, col).setValue(header);
+        seen[header] = col;
+      }
+    });
+  }
+  const finalWidth = sheet.getLastColumn();
+  sheet.getRange(1, 1, 1, finalWidth)
     .setFontWeight("bold")
-    .setBackground("#137333")
+    .setBackground(headerColor || "#137333")
     .setFontColor("#ffffff")
     .setHorizontalAlignment("center")
     .setVerticalAlignment("middle")
     .setWrap(true);
-  queueSheet.setFrozenRows(1);
-  queueSheet.setRowHeight(1, 38);
+  sheet.setFrozenRows(1);
+  sheet.setRowHeight(1, 38);
+  return getFuroraHeaderMap_(sheet);
+}
 
-  let settingsSheet = ss.getSheetByName(FURORA_CONFIG.SETTINGS_SHEET);
-  if (!settingsSheet) settingsSheet = ss.insertSheet(FURORA_CONFIG.SETTINGS_SHEET);
+function getFuroraHeaderMap_(sheet) {
+  const width = Math.max(sheet.getLastColumn(), 1);
+  const headers = sheet.getRange(1, 1, 1, width).getValues()[0];
+  const map = {};
+  headers.forEach((value, index) => {
+    const name = String(value || "").trim();
+    if (name) map[name] = index + 1;
+  });
+  return map;
+}
 
-  const defaultSettings = [
-    ["Setting Key", "Setting Value", "Description"],
-    ["daily_publish_limit", String(FURORA_CONFIG.DEFAULT_DAILY_LIMIT), "দৈনিক সর্বোচ্চ কতটি ভিডিও তৈরি ও পাবলিশ হবে (২ বা ৩)"],
-    ["max_daily_cap", String(FURORA_CONFIG.MAX_DAILY_CAP), "রিচ ও পেনাল্টি সুরক্ষায় হার্ড ক্যাপ (সর্বোচ্চ ৩)"],
-    ["auto_generate_daily", "ON", "ON থাকলে Originality Gate পাস করা গল্প থেকে প্রতিদিন অটোমেটিক ভিডিও তৈরি হবে"],
-    ["auto_publish_mode", "OFF", "ভিডিও প্রকাশের আগে Telegram-এ ম্যানুয়াল APPROVE আবশ্যক; এই সেটিং OFF রাখুন"],
-    ["stagger_minutes", String(FURORA_CONFIG.DEFAULT_STAGGER_MINUTES), "চ্যানেলগুলোর মাঝে পাবলিশের বিরতি (মিনিট)"],
-    ["preferred_mood", "heartwarming", "Furora Haven-এর স্থায়ী Brand Mood; সব গল্পে heartwarming থাকবে"],
-    ["brand_mood", "heartwarming", "স্থায়ী মূল আবেগ; পরিবর্তন করবেন না"],
-    ["creative_style_rotation", "Heartwarming Bond,Playful Entertainment,Curious Surprise,Emotional Connection", "গল্পের বৈচিত্র্যের জন্য Creative Style; মূল Mood সবসময় heartwarming"],
-    ["peak_windows_utc", "14:00,18:30,22:30", "United States audience-এর জন্য পরীক্ষামূলক পিক উইন্ডো (UTC); Analytics অনুযায়ী আপডেট করুন"],
-    ["asset_rights_confirmation", "NOT_CONFIRMED", "সব ব্যবহৃত BGM/SFX/stock assets নিজস্ব বা যথাযথ লাইসেন্সপ্রাপ্ত—এটি যাচাই করে CONFIRMED_ORIGINAL_OR_LICENSED দিন"]
-  ];
-  // Preserve existing user settings. Initialize defaults only on a truly empty sheet.
-  if (settingsSheet.getLastRow() === 0) {
-    settingsSheet.getRange(1, 1, defaultSettings.length, 3).setValues(defaultSettings);
-    settingsSheet.getRange(1, 1, 1, 3).setFontWeight("bold").setBackground("#1a73e8").setFontColor("#ffffff");
-    settingsSheet.setFrozenRows(1);
-  } else {
-    // Add any newly introduced default keys without overwriting existing values.
-    const existing = settingsSheet.getLastRow() > 1
-      ? settingsSheet.getRange(2, 1, settingsSheet.getLastRow() - 1, 1).getValues().flat().map(String)
-      : [];
-    defaultSettings.slice(1).forEach(row => {
-      if (existing.indexOf(row[0]) === -1) settingsSheet.appendRow(row);
-    });
-  }
-
-  let analyticsSheet = ss.getSheetByName(FURORA_CONFIG.ANALYTICS_SHEET);
-  if (!analyticsSheet) analyticsSheet = ss.insertSheet(FURORA_CONFIG.ANALYTICS_SHEET);
-
-  const analyticsHeaders = [
-    "Updated At (UTC)",
-    "Platform",
-    "Story ID / Ref",
-    "Top Performing Pattern",
-    "Views & Retention",
-    "Shares & Saves",
-    "Best Time Window (UTC)",
-    "Incoming Comment",
-    "Auto-Reply Status",
-    "Telegram Alert & Note"
-  ];
-  if (analyticsSheet.getLastRow() === 0) {
-    analyticsSheet.getRange(1, 1, 1, analyticsHeaders.length).setValues([analyticsHeaders]);
-    analyticsSheet
-      .getRange(1, 1, 1, analyticsHeaders.length)
-      .setFontWeight("bold")
-      .setBackground("#37474f")
-      .setFontColor("#ffffff")
-      .setHorizontalAlignment("center")
-      .setVerticalAlignment("middle")
-      .setWrap(true);
-    analyticsSheet.setFrozenRows(1);
-  }
-
-  // Non-destructive originality ledgers: create only when missing; never clear existing records.
-  ensureFuroraOriginalitySheets_(ss);
-
-  PropertiesService.getScriptProperties().setProperty("FURORA_SPREADSHEET_ID", ss.getId());
-  Logger.log("Furora Haven sheets initialized successfully.");
+function appendFuroraMappedRow_(sheet, record) {
+  const map = getFuroraHeaderMap_(sheet);
+  const width = Math.max(sheet.getLastColumn(), 1);
+  const row = new Array(width).fill("");
+  Object.keys(record || {}).forEach(key => {
+    if (map[key]) row[map[key] - 1] = record[key];
+  });
+  sheet.appendRow(row);
+  return sheet.getLastRow();
 }
 
 function getFuroraProp_(key) {
@@ -250,14 +286,8 @@ function furoraStoryLockHash_(values) {
 }
 
 function appendStoryRow_(sheet, record) {
-  const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(h => String(h).trim());
-  if (headers.indexOf("Story Lock SHA256") === -1) {
-    const nextCol = sheet.getLastColumn() + 1;
-    sheet.getRange(1, nextCol).setValue("Story Lock SHA256");
-  }
-  const row = FURORA_HEADERS.map(h => (Object.prototype.hasOwnProperty.call(record, h) ? record[h] : ""));
-  sheet.appendRow(row);
-  return sheet.getLastRow();
+  ensureFuroraHeaders_(sheet, FURORA_HEADERS, "#137333");
+  return appendFuroraMappedRow_(sheet, record);
 }
 
 function getPublishedTodayCount_(sheet, map) {
@@ -1284,20 +1314,7 @@ function ensureFuroraOriginalitySheets_(ss) {
   specs.forEach(spec => {
     let sh = ss.getSheetByName(spec[0]);
     if (!sh) sh = ss.insertSheet(spec[0]);
-    if (sh.getLastRow() === 0) {
-      sh.getRange(1, 1, 1, spec[1].length).setValues([spec[1]]);
-      sh.getRange(1, 1, 1, spec[1].length).setFontWeight("bold").setBackground("#5e35b1").setFontColor("#ffffff").setWrap(true);
-      sh.setFrozenRows(1);
-    } else {
-      // Add newly introduced columns at the far right; never clear or reorder existing records.
-      const currentHeaders = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
-      spec[1].forEach(header => {
-        if (currentHeaders.indexOf(header) === -1) {
-          const newCol = sh.getLastColumn() + 1;
-          sh.getRange(1, newCol).setValue(header).setFontWeight("bold").setBackground("#5e35b1").setFontColor("#ffffff").setWrap(true);
-        }
-      });
-    }
+    ensureFuroraHeaders_(sh, spec[1], "#5e35b1");
   });
   backfillFuroraStoryHistoryFromQueue_();
 }
@@ -1561,25 +1578,18 @@ function doPost(e) {
 }
 
 function getFuroraClipQueueSheet_() {
-  // Use the persisted spreadsheet ID so the one-minute time trigger works
-  // even when Apps Script has no active spreadsheet context.
+  // Persisted spreadsheet ID supports time-driven triggers without an active UI.
   const ss = getFuroraSpreadsheet_();
   if (!ss) throw new Error("Google Spreadsheet পাওয়া যায়নি; Clip Queue তৈরি করা যায়নি।");
-  const name = "Furora_Clip_Queue";
-  let sheet = ss.getSheetByName(name);
-  if (!sheet) sheet = ss.insertSheet(name);
-  const headers = ["Batch ID", "Telegram File Unique ID", "Telegram File ID", "Telegram Message ID", "Received At (UTC)", "Status", "Last Error"];
-  if (sheet.getLastRow() === 0) {
-    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
-    sheet.getRange(1, 1, 1, headers.length).setFontWeight("bold").setBackground("#137333").setFontColor("#ffffff");
-    sheet.setFrozenRows(1);
-  } else {
-    const existing = sheet.getRange(1, 1, 1, headers.length).getValues()[0].map(String);
-    const mismatch = headers.some((header, index) => existing[index] !== header);
-    if (mismatch) {
-      throw new Error("Furora_Clip_Queue-এর header প্রত্যাশিত কাঠামোর সঙ্গে মেলে না। কোনো ডেটা পরিবর্তন করা হয়নি; আগে header পরীক্ষা করুন।");
-    }
-  }
+  let sheet = ss.getSheetByName("Furora_Clip_Queue");
+  if (!sheet) sheet = ss.insertSheet("Furora_Clip_Queue");
+  ensureFuroraHeaders_(sheet, [
+    "Batch ID", "Telegram File Unique ID", "Telegram File ID", "Telegram Message ID",
+    "Received At (UTC)", "Status", "Last Error", "File Name", "MIME Type",
+    "File Size (Bytes)", "Duration (Seconds)", "Workflow Run ID",
+    "Preview Telegram File ID", "Approval Status", "Approved At (UTC)",
+    "Publish Status", "Published At (UTC)"
+  ], "#0b8043");
   return sheet;
 }
 
@@ -1623,8 +1633,25 @@ function handleFuroraClipMessage_(message) {
       sendFuroraMsg_(chatId, "একটি ব্যাচে সর্বোচ্চ ৫টি ভিডিও নেওয়া হবে।");
       return true;
     }
-    batch.files.push({ file_id: fileId, file_unique_id: uniqueId, duration: Number(video.duration || 0), file_size: fileSize });
-    sheet.appendRow([batchId, uniqueId, fileId, String(message.message_id || ""), new Date().toISOString(), "RECEIVED", ""]);
+    const duration = Number(video.duration || 0);
+    const mimeType = String(video.mime_type || (message.video ? "video/mp4" : (message.document && message.document.mime_type) || ""));
+    const fileName = String(video.file_name || (message.document && message.document.file_name) || "");
+    batch.files.push({ file_id: fileId, file_unique_id: uniqueId, duration: duration, file_size: fileSize });
+    appendFuroraMappedRow_(sheet, {
+      "Batch ID": batchId,
+      "Telegram File Unique ID": uniqueId,
+      "Telegram File ID": fileId,
+      "Telegram Message ID": String(message.message_id || ""),
+      "Received At (UTC)": new Date().toISOString(),
+      "Status": "RECEIVED",
+      "Last Error": "",
+      "File Name": fileName,
+      "MIME Type": mimeType,
+      "File Size (Bytes)": fileSize,
+      "Duration (Seconds)": duration,
+      "Approval Status": "PENDING",
+      "Publish Status": "NOT_QUEUED"
+    });
     props.setProperty(key, JSON.stringify(batch));
     sendFuroraMsg_(chatId, "🎬 Clip Mode-এ " + batch.files.length + "/5টি নতুন ক্লিপ গ্রহণ করা হয়েছে। ৯০ সেকেন্ড পর এডিটিং শুরু হবে।");
     return true;
@@ -1662,8 +1689,9 @@ function dispatchPendingFuroraClipBatches_() {
         const values = sheet.getDataRange().getValues();
         for (let i = 1; i < values.length; i++) {
           if (String(values[i][0]) === batchId) {
-            sheet.getRange(i + 1, 6).setValue("PROCESSING");
-            sheet.getRange(i + 1, 7).clearContent();
+            const columns = getFuroraHeaderMap_(sheet);
+            if (columns["Status"]) sheet.getRange(i + 1, columns["Status"]).setValue("PROCESSING");
+            if (columns["Last Error"]) sheet.getRange(i + 1, columns["Last Error"]).clearContent();
           }
         }
         sendFuroraMsg_(batch.chat_id, "🚀 Clip Mode workflow শুরু হয়েছে।");
@@ -1673,7 +1701,11 @@ function dispatchPendingFuroraClipBatches_() {
           const values = sheet.getDataRange().getValues();
           const detail = String(e && e.message ? e.message : e).substring(0, 450);
           for (let i = 1; i < values.length; i++) {
-            if (String(values[i][0]) === batchId) sheet.getRange(i + 1, 7).setValue(detail);
+            const columns = getFuroraHeaderMap_(sheet);
+            if (String(values[i][(columns["Batch ID"] || 1) - 1]) === batchId && columns["Last Error"]) {
+              sheet.getRange(i + 1, columns["Last Error"]).setValue(detail);
+              if (columns["Status"]) sheet.getRange(i + 1, columns["Status"]).setValue("DISPATCH_ERROR");
+            }
           }
         } catch (sheetErr) {
           console.error("Clip Queue error logging failed: " + String(sheetErr && sheetErr.message ? sheetErr.message : sheetErr));
