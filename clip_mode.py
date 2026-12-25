@@ -211,11 +211,11 @@ def main():
         # Send factual analysis/story notes as a separate Telegram message.
         summary = (
             "🔎 <b>Clip analysis complete</b>\n"
-            + "\n".join(f"Clip {c.get('clip_number', i)}: {str(c.get('visible_subjects', ''))[:180]}"
+            + "\n".join(f"Clip {c.get('clip_number', i)}: {html.escape(str(c.get('visible_subjects', ''))[:180])}"
                          for i, c in enumerate(analysis, 1))
-            + f"\n\n📝 <b>{str(story.get('title', 'Animal Moments'))[:180]}</b>"
-            + f"\nType: {story.get('story_type', 'honest_montage')}"
-            + f"\nStory: {str(story.get('evidence_summary', ''))[:700]}"
+            + f"\n\n📝 <b>{html.escape(str(story.get('title', 'Animal Moments'))[:180])}</b>"
+            + f"\nType: {html.escape(str(story.get('story_type', 'honest_montage')))}"
+            + f"\nStory: {html.escape(str(story.get('evidence_summary', ''))[:700])}"
             + "\n\nPreview only — nothing has been published."
         )
         tg("sendMessage", chat_id=CHAT, text=summary, parse_mode="HTML")
