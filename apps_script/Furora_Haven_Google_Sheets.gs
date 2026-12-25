@@ -1547,7 +1547,7 @@ function doPost(e) {
       cache.put(k, "1", FURORA_CONFIG.UPDATE_CACHE_SECONDS);
     }
 
-    if (update.message && update.message.text) {
+    if (update.message && (update.message.text || update.message.video || update.message.document)) {
       handleFuroraMessage_(update.message);
     }
     if (update.callback_query) {
@@ -1560,7 +1560,43 @@ function doPost(e) {
   return ContentService.createTextOutput("OK");
 }
 
+function handleFuroraClipMessage_(message) {
+  const chatId=String(message && message.chat && message.chat.id || "");
+  if(chatId!==getFuroraProp_("TELEGRAM_CHAT_ID")) return false;
+  const video=message.video || (message.document && /^video\\//i.test(String(message.document.mime_type||"")) ? message.document : null);
+  if(!video) return false;
+  const fileId=String(video.file_id||""), fileSize=Number(video.file_size||0);
+  if(!fileId) throw new Error("Telegram video file_id missing.");
+  if(fileSize>20*1024*1024){sendFuroraMsg_(chatId,"⚠️ ক্লিপটি ২০ MB-এর বেশি। কমপ্রেস করে আবার পাঠান।");return true;}
+  const group=String(message.media_group_id||"");
+  const batchId=group ? "album_"+group : "single_"+String(message.message_id);
+  const props=PropertiesService.getScriptProperties(), key="FH_CLIP_BATCH_"+batchId;
+  let batch={}; try{batch=JSON.parse(props.getProperty(key)||"{}");}catch(e){}
+  batch.chat_id=chatId; batch.updated_at=Date.now(); batch.files=Array.isArray(batch.files)?batch.files:[];
+  if(!batch.files.some(x=>x.file_id===fileId)){
+    if(batch.files.length>=5){sendFuroraMsg_(chatId,"একটি ব্যাচে সর্বোচ্চ ৫টি ভিডিও নেওয়া হবে।");return true;}
+    batch.files.push({file_id:fileId,duration:Number(video.duration||0),file_size:fileSize});
+  }
+  props.setProperty(key,JSON.stringify(batch));
+  sendFuroraMsg_(chatId,"🎬 Clip Mode-এ "+batch.files.length+"/5টি ক্লিপ গ্রহণ করা হয়েছে। ৯০ সেকেন্ড পর এডিটিং শুরু হবে।");
+  return true;
+}
+function dispatchPendingFuroraClipBatches_(){
+  const props=PropertiesService.getScriptProperties(), all=props.getProperties();
+  Object.keys(all).forEach(key=>{
+    if(key.indexOf("FH_CLIP_BATCH_")!==0)return;
+    let b;try{b=JSON.parse(all[key]);}catch(e){props.deleteProperty(key);return;}
+    if(!b||!b.files||!b.files.length||Date.now()-Number(b.updated_at||0)<90000)return;
+    try{
+      triggerFuroraWorkflow_("clip_mode.yml",{batch_id:key.substring(14),files_json:JSON.stringify(b.files)});
+      props.deleteProperty(key);
+      sendFuroraMsg_(b.chat_id,"🚀 Clip Mode workflow শুরু হয়েছে।");
+    }catch(e){sendFuroraErrorAlert_("Clip Mode dispatch",e,key);}
+  });
+}
+
 function handleFuroraMessage_(message) {
+  if (handleFuroraClipMessage_(message)) return;
   const chatId = String(message.chat.id);
   if (chatId !== getFuroraProp_("TELEGRAM_CHAT_ID")) return;
 
@@ -2371,7 +2407,7 @@ function pollTelegramUpdates_() {
     }
 
     try {
-      if (update.message && update.message.text) {
+      if (update.message && (update.message.text || update.message.video || update.message.document)) {
         handleFuroraMessage_(update.message);
       }
       if (update.callback_query) {
@@ -2402,6 +2438,7 @@ function furoraOneMinuteRunner() {
   try {
     try {
       pollTelegramUpdates_();
+      dispatchPendingFuroraClipBatches_();
     } catch (pollErr) {
       // Keep scheduled generation/publishing alive even if Telegram polling fails.
       console.error("Telegram polling failed; scheduler will continue: " +
