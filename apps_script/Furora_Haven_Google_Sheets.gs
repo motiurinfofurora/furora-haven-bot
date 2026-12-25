@@ -1990,9 +1990,16 @@ function handleFuroraCallback_(cb) {
         return;
       }
       const isApproved = clipAction[1] === "APPROVE";
-      if (clipMap["Approval Status"]) clipSheet.getRange(clipRow, clipMap["Approval Status"]).setValue(isApproved ? "APPROVED" : "REJECTED");
-      if (isApproved && clipMap["Approved At (UTC)"]) clipSheet.getRange(clipRow, clipMap["Approved At (UTC)"]).setValue(new Date().toISOString());
-      if (clipMap["Status"]) clipSheet.getRange(clipRow, clipMap["Status"]).setValue(isApproved ? "EDIT_APPROVED" : "REJECTED");
+      const clipValues = clipSheet.getDataRange().getValues();
+      const approvedAt = new Date().toISOString();
+      for (let i = 1; i < clipValues.length; i++) {
+        if (String(clipValues[i][(clipMap["Batch ID"] || 1) - 1]) !== batchId) continue;
+        const existingApproval = String(clipValues[i][(clipMap["Approval Status"] || 1) - 1] || "").toUpperCase();
+        if (existingApproval !== "PENDING") continue;
+        if (clipMap["Approval Status"]) clipSheet.getRange(i + 1, clipMap["Approval Status"]).setValue(isApproved ? "APPROVED" : "REJECTED");
+        if (isApproved && clipMap["Approved At (UTC)"]) clipSheet.getRange(i + 1, clipMap["Approved At (UTC)"]).setValue(approvedAt);
+        if (clipMap["Status"]) clipSheet.getRange(i + 1, clipMap["Status"]).setValue(isApproved ? "EDIT_APPROVED" : "REJECTED");
+      }
       // This is editorial approval only. Publishing remains disabled for Clip Mode.
       editFuroraMarkup_(chatId, msg.message_id, { inline_keyboard: [] });
       sendFuroraMsg_(chatId, isApproved
