@@ -12,6 +12,7 @@ import html
 import hashlib
 import subprocess
 import tempfile
+import shutil
 from pathlib import Path
 
 import requests
@@ -214,6 +215,17 @@ def main():
         story = create_footage_story(analysis, sum(durations))
         preview = render(sources, durations, story, root)
 
+        # Keep a short-lived private Actions artifact as a recovery copy.
+        # The runner workspace is not a public URL and is never used for publishing.
+        output_dir = Path(os.environ.get("GITHUB_WORKSPACE", ".")) / "clip_mode_output"
+        output_dir.mkdir(parents=True, exist_ok=True)
+        saved_preview = output_dir / f"{batch}_preview.mp4"
+        shutil.copy2(preview, saved_preview)
+        (output_dir / f"{batch}_story.json").write_text(
+            json.dumps({"analysis": analysis, "story": story}, ensure_ascii=False, indent=2),
+            encoding="utf-8"
+        )
+
         # Send factual analysis/story notes as a separate Telegram message.
         summary = (
             "🔎 <b>Clip analysis complete</b>\n"
@@ -229,8 +241,18 @@ def main():
                    f"Clips analyzed: {len(sources)}\n"
                    "Footage-grounded edit • Not published")
         with preview.open("rb") as video:
+            queue_row = str(os.environ.get("CLIP_QUEUE_ROW", "")).strip()
+            reply_markup = {
+                "inline_keyboard": [[
+                    {"text": "✅ Approve Edit", "callback_data": f"CLIP_APPROVE_{queue_row}"},
+                    {"text": "❌ Reject Edit", "callback_data": f"CLIP_REJECT_{queue_row}"}
+                ]]
+            } if queue_row.isdigit() and int(queue_row) >= 2 else None
+            send_data = {"chat_id": CHAT, "caption": caption, "supports_streaming": "true"}
+            if reply_markup:
+                send_data["reply_markup"] = json.dumps(reply_markup)
             response = requests.post(f"{API}/sendVideo",
-                data={"chat_id": CHAT, "caption": caption, "supports_streaming": "true"},
+                data=send_data,
                 files={"video": ("furora_clip_preview.mp4", video, "video/mp4")}, timeout=240)
             response.raise_for_status()
             if not response.json().get("ok"):
