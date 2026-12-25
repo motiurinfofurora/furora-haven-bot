@@ -1560,38 +1560,94 @@ function doPost(e) {
   return ContentService.createTextOutput("OK");
 }
 
-function handleFuroraClipMessage_(message) {
-  const chatId=String(message && message.chat && message.chat.id || "");
-  if(chatId!==getFuroraProp_("TELEGRAM_CHAT_ID")) return false;
-  const video=message.video || (message.document && /^video\//i.test(String(message.document.mime_type||"")) ? message.document : null);
-  if(!video) return false;
-  const fileId=String(video.file_id||""), fileSize=Number(video.file_size||0);
-  if(!fileId) throw new Error("Telegram video file_id missing.");
-  if(fileSize>20*1024*1024){sendFuroraMsg_(chatId,"⚠️ ক্লিপটি ২০ MB-এর বেশি। কমপ্রেস করে আবার পাঠান।");return true;}
-  const group=String(message.media_group_id||"");
-  const batchId=group ? "album_"+group : "single_"+String(message.message_id);
-  const props=PropertiesService.getScriptProperties(), key="FH_CLIP_BATCH_"+batchId;
-  let batch={}; try{batch=JSON.parse(props.getProperty(key)||"{}");}catch(e){}
-  batch.chat_id=chatId; batch.updated_at=Date.now(); batch.files=Array.isArray(batch.files)?batch.files:[];
-  if(!batch.files.some(x=>x.file_id===fileId)){
-    if(batch.files.length>=5){sendFuroraMsg_(chatId,"একটি ব্যাচে সর্বোচ্চ ৫টি ভিডিও নেওয়া হবে।");return true;}
-    batch.files.push({file_id:fileId,duration:Number(video.duration||0),file_size:fileSize});
+function getFuroraClipQueueSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) throw new Error("Google Spreadsheet পাওয়া যায়নি; Clip Queue তৈরি করা যায়নি।");
+  const name = "Furora_Clip_Queue";
+  let sheet = ss.getSheetByName(name);
+  if (!sheet) sheet = ss.insertSheet(name);
+  const headers = ["Batch ID", "Telegram File Unique ID", "Telegram File ID", "Telegram Message ID", "Received At (UTC)", "Status", "Last Error"];
+  if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.getRange(1, 1, 1, headers.length).setFontWeight("bold").setBackground("#137333").setFontColor("#ffffff");
+    sheet.setFrozenRows(1);
   }
-  props.setProperty(key,JSON.stringify(batch));
-  sendFuroraMsg_(chatId,"🎬 Clip Mode-এ "+batch.files.length+"/5টি ক্লিপ গ্রহণ করা হয়েছে। ৯০ সেকেন্ড পর এডিটিং শুরু হবে।");
-  return true;
+  return sheet;
 }
-function dispatchPendingFuroraClipBatches_(){
-  const props=PropertiesService.getScriptProperties(), all=props.getProperties();
-  Object.keys(all).forEach(key=>{
-    if(key.indexOf("FH_CLIP_BATCH_")!==0)return;
-    let b;try{b=JSON.parse(all[key]);}catch(e){props.deleteProperty(key);return;}
-    if(!b||!b.files||!b.files.length||Date.now()-Number(b.updated_at||0)<90000)return;
-    try{
-      triggerFuroraWorkflow_("clip_mode.yml",{batch_id:key.substring(14),files_json:JSON.stringify(b.files)});
+
+function handleFuroraClipMessage_(message) {
+  const chatId = String(message && message.chat && message.chat.id || "");
+  if (chatId !== getFuroraProp_("TELEGRAM_CHAT_ID")) return false;
+  const video = message.video || (message.document && /^video\\//i.test(String(message.document.mime_type || "")) ? message.document : null);
+  if (!video) return false;
+  const fileId = String(video.file_id || "");
+  const uniqueId = String(video.file_unique_id || "");
+  const fileSize = Number(video.file_size || 0);
+  if (!fileId || !uniqueId) throw new Error("Telegram file_id/file_unique_id missing; duplicate-safe intake cannot continue.");
+  if (fileSize > 20 * 1024 * 1024) {
+    sendFuroraMsg_(chatId, "⚠️ ক্লিপটি ২০ MB-এর বেশি। কমপ্রেস করে আবার পাঠান।");
+    return true;
+  }
+
+  const group = String(message.media_group_id || "");
+  const batchId = group ? "album_" + group : "single_" + String(message.message_id);
+  const props = PropertiesService.getScriptProperties();
+  const key = "FH_CLIP_BATCH_" + batchId;
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) throw new Error("Clip intake is busy; Telegram update will retry safely.");
+  try {
+    const sheet = getFuroraClipQueueSheet_();
+    const last = sheet.getLastRow();
+    if (last > 1) {
+      const ids = sheet.getRange(2, 2, last - 1, 1).getValues().flat().map(String);
+      if (ids.indexOf(uniqueId) !== -1) {
+        sendFuroraMsg_(chatId, "⏭️ এই ভিডিওটি আগে Clip Mode-এ গ্রহণ করা হয়েছে। ডুপ্লিকেট হিসেবে বাদ দেওয়া হয়েছে।");
+        return true;
+      }
+    }
+
+    let batch = {};
+    try { batch = JSON.parse(props.getProperty(key) || "{}"); } catch (e) {}
+    batch.chat_id = chatId;
+    batch.updated_at = Date.now();
+    batch.files = Array.isArray(batch.files) ? batch.files : [];
+    if (batch.files.length >= 5) {
+      sendFuroraMsg_(chatId, "একটি ব্যাচে সর্বোচ্চ ৫টি ভিডিও নেওয়া হবে।");
+      return true;
+    }
+    batch.files.push({ file_id: fileId, file_unique_id: uniqueId, duration: Number(video.duration || 0), file_size: fileSize });
+    sheet.appendRow([batchId, uniqueId, fileId, String(message.message_id || ""), new Date().toISOString(), "RECEIVED", ""]);
+    props.setProperty(key, JSON.stringify(batch));
+    sendFuroraMsg_(chatId, "🎬 Clip Mode-এ " + batch.files.length + "/5টি নতুন ক্লিপ গ্রহণ করা হয়েছে। ৯০ সেকেন্ড পর এডিটিং শুরু হবে।");
+    return true;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function dispatchPendingFuroraClipBatches_() {
+  const props = PropertiesService.getScriptProperties(), all = props.getProperties();
+  Object.keys(all).forEach(key => {
+    if (key.indexOf("FH_CLIP_BATCH_") !== 0) return;
+    let batch;
+    try { batch = JSON.parse(all[key]); } catch (e) { props.deleteProperty(key); return; }
+    if (!batch || !batch.files || !batch.files.length || Date.now() - Number(batch.updated_at || 0) < 90000) return;
+    const batchId = key.substring(14);
+    const dispatchKey = "FH_CLIP_DISPATCHED_" + batchId;
+    if (props.getProperty(dispatchKey) === "1") return;
+    try {
+      triggerFuroraWorkflow_("clip_mode.yml", { batch_id: batchId, files_json: JSON.stringify(batch.files) });
+      props.setProperty(dispatchKey, "1");
       props.deleteProperty(key);
-      sendFuroraMsg_(b.chat_id,"🚀 Clip Mode workflow শুরু হয়েছে।");
-    }catch(e){sendFuroraErrorAlert_("Clip Mode dispatch",e,key);}
+      const sheet = getFuroraClipQueueSheet_();
+      const values = sheet.getDataRange().getValues();
+      for (let i = 1; i < values.length; i++) {
+        if (String(values[i][0]) === batchId) sheet.getRange(i + 1, 6).setValue("PROCESSING");
+      }
+      sendFuroraMsg_(batch.chat_id, "🚀 Clip Mode workflow শুরু হয়েছে।");
+    } catch (e) {
+      sendFuroraErrorAlert_("Clip Mode dispatch", e, key);
+    }
   });
 }
 
