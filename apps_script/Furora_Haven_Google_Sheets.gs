@@ -158,13 +158,21 @@ function ensureFuroraHeaders_(sheet, requiredHeaders, headerColor) {
       if (seen[h]) throw new Error("শীট '" + sheet.getName() + "'-এ duplicate header পাওয়া গেছে: " + h + " (কলাম " + seen[h] + " ও " + (i + 1) + ")। কোনো ডেটা পরিবর্তন করা হয়নি।");
       seen[h] = i + 1;
     });
-    required.forEach(header => {
-      if (!seen[header]) {
-        const col = sheet.getLastColumn() + 1;
-        sheet.getRange(1, col).setValue(header);
-        seen[header] = col;
-      }
-    });
+    const hasAnyHeader = Object.keys(seen).length > 0;
+    if (!hasAnyHeader && sheet.getLastRow() > 1) {
+      throw new Error("শীট '" + sheet.getName() + "'-এ প্রথম সারিতে কোনো header নেই কিন্তু নিচে ডেটা আছে। নিরাপত্তার জন্য স্বয়ংক্রিয় migration বন্ধ রাখা হয়েছে; আগে header/data mapping যাচাই করুন।");
+    }
+    if (!hasAnyHeader) {
+      sheet.getRange(1, 1, 1, required.length).setValues([required]);
+    } else {
+      required.forEach(header => {
+        if (!seen[header]) {
+          const col = sheet.getLastColumn() + 1;
+          sheet.getRange(1, col).setValue(header);
+          seen[header] = col;
+        }
+      });
+    }
   }
   const finalWidth = sheet.getLastColumn();
   sheet.getRange(1, 1, 1, finalWidth)
@@ -239,10 +247,13 @@ function getSettingsMap_() {
     peak_windows_utc: "14:00,18:30,22:30"
   };
   if (!sheet || sheet.getLastRow() < 2) return map;
-  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, 2).getValues();
+  const columns = getFuroraHeaderMap_(sheet);
+  const keyCol = columns["Setting Key"], valueCol = columns["Setting Value"];
+  if (!keyCol || !valueCol) throw new Error("Furora_Settings-এর Setting Key/Setting Value header পাওয়া যায়নি।");
+  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues();
   rows.forEach(r => {
-    const k = String(r[0] || "").trim();
-    const v = String(r[1] || "").trim();
+    const k = String(r[keyCol - 1] || "").trim();
+    const v = String(r[valueCol - 1] || "").trim();
     if (k && v) map[k] = v;
   });
   return map;
@@ -251,14 +262,21 @@ function getSettingsMap_() {
 function updateSetting_(key, value) {
   const sheet = getFuroraSpreadsheet_().getSheetByName(FURORA_CONFIG.SETTINGS_SHEET);
   if (!sheet) throw new Error("Furora_Settings ট্যাব পাওয়া যায়নি।");
+  const columns = getFuroraHeaderMap_(sheet);
+  const keyCol = columns["Setting Key"], valueCol = columns["Setting Value"], descCol = columns["Description"];
+  if (!keyCol || !valueCol) throw new Error("Furora_Settings-এর Setting Key/Setting Value header পাওয়া যায়নি।");
   const lastRow = sheet.getLastRow();
   for (let r = 2; r <= lastRow; r++) {
-    if (String(sheet.getRange(r, 1).getValue()).trim() === key) {
-      sheet.getRange(r, 2).setValue(String(value));
+    if (String(sheet.getRange(r, keyCol).getValue()).trim() === key) {
+      sheet.getRange(r, valueCol).setValue(String(value));
       return;
     }
   }
-  sheet.appendRow([key, String(value), "Updated via Telegram Bot"]);
+  const row = new Array(Math.max(sheet.getLastColumn(), 1)).fill("");
+  row[keyCol - 1] = key;
+  row[valueCol - 1] = String(value);
+  if (descCol) row[descCol - 1] = "Updated via Telegram Bot";
+  sheet.appendRow(row);
 }
 
 function getQueueHeaderMap_(sheet) {
@@ -1324,19 +1342,33 @@ function backfillFuroraStoryHistoryFromQueue_() {
   const queue = ss.getSheetByName(FURORA_CONFIG.QUEUE_SHEET);
   const history = ss.getSheetByName(FURORA_CONFIG.STORY_HISTORY_SHEET);
   if (!queue || !history || queue.getLastRow() < 2) return;
+  const historyMap = getFuroraHeaderMap_(history);
+  const queueMap = getQueueHeaderMap_(queue);
+  const requiredQueue = ["Story ID", "Story Topic", "Shorts Title", "Voiceover Script", "Action & Visual Prompts"];
+  const missingQueue = requiredQueue.filter(h => !queueMap[h]);
+  if (missingQueue.length) throw new Error("Story History backfill বন্ধ: Queue-তে প্রয়োজনীয় header নেই: " + missingQueue.join(", "));
+  const requiredHistory = ["Story ID", "Queue Row", "Created At UTC", "Topic", "Title", "Voiceover", "Scene Prompts", "Originality Score", "Audit Status"];
+  const missingHistory = requiredHistory.filter(h => !historyMap[h]);
+  if (missingHistory.length) throw new Error("Story History backfill বন্ধ: History-তে প্রয়োজনীয় header নেই: " + missingHistory.join(", "));
   const existing = {};
-  if (history.getLastRow() > 1) history.getRange(2,1,history.getLastRow()-1,1).getValues().forEach(r => { if (r[0]) existing[String(r[0])] = true; });
-  const map = getQueueHeaderMap_(queue);
-  const rows = queue.getRange(2,1,queue.getLastRow()-1,queue.getLastColumn()).getValues();
-  rows.forEach((r,i) => {
-    const id = String(r[map["Story ID"]-1] || "");
+  if (history.getLastRow() > 1) {
+    history.getRange(2, historyMap["Story ID"], history.getLastRow() - 1, 1).getValues()
+      .forEach(r => { if (r[0]) existing[String(r[0])] = true; });
+  }
+  const rows = queue.getRange(2, 1, queue.getLastRow() - 1, queue.getLastColumn()).getValues();
+  rows.forEach((r, i) => {
+    const id = String(r[queueMap["Story ID"] - 1] || "");
     if (!id || existing[id]) return;
-    const topic = String(r[map["Story Topic"]-1] || "");
-    const title = String(r[map["Shorts Title"]-1] || "");
-    const voice = String(r[map["Voiceover Script"]-1] || "");
-    const scenes = String(r[map["Action & Visual Prompts"]-1] || "");
+    const topic = String(r[queueMap["Story Topic"] - 1] || "");
+    const title = String(r[queueMap["Shorts Title"] - 1] || "");
+    const voice = String(r[queueMap["Voiceover Script"] - 1] || "");
+    const scenes = String(r[queueMap["Action & Visual Prompts"] - 1] || "");
     if (!topic && !title && !voice && !scenes) return;
-    history.appendRow([id,i+2,new Date(),topic,title,voice,scenes,"","","","","","","",0,"LEGACY_IMPORTED_DNA_LIMITED",""]);
+    appendFuroraMappedRow_(history, {
+      "Story ID": id, "Queue Row": i + 2, "Created At UTC": new Date(),
+      "Topic": topic, "Title": title, "Voiceover": voice, "Scene Prompts": scenes,
+      "Originality Score": 0, "Audit Status": "LEGACY_IMPORTED_DNA_LIMITED"
+    });
     existing[id] = true;
   });
 }
