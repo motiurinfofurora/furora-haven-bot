@@ -139,9 +139,9 @@ function setupFuroraSheet() {
   Logger.log("Furora Haven sheets initialized/migrated non-destructively. Existing rows and settings were preserved.");
 }
 /**
- * Ensure required columns exist without moving, overwriting, or deleting existing data.
- * Existing columns retain their order; newly introduced columns are appended on the right.
- * Duplicate non-empty headers are rejected because header-based writes would be ambiguous.
+ * Ensure required columns exist without losing data.
+ * Duplicate headers are merged only when their populated cells are identical or one side is blank.
+ * Conflicting values stop the migration before any sheet cells are changed.
  */
 function ensureFuroraHeaders_(sheet, requiredHeaders, headerColor) {
   if (!sheet) throw new Error("Sheet পাওয়া যায়নি।");
@@ -152,27 +152,96 @@ function ensureFuroraHeaders_(sheet, requiredHeaders, headerColor) {
   } else {
     const width = Math.max(sheet.getLastColumn(), 1);
     const existing = sheet.getRange(1, 1, 1, width).getValues()[0].map(h => String(h || "").trim());
-    const seen = {};
+    const headerGroups = {};
     existing.forEach((h, i) => {
       if (!h) return;
-      if (seen[h]) throw new Error("শীট '" + sheet.getName() + "'-এ duplicate header পাওয়া গেছে: " + h + " (কলাম " + seen[h] + " ও " + (i + 1) + ")। কোনো ডেটা পরিবর্তন করা হয়নি।");
-      seen[h] = i + 1;
+      if (!headerGroups[h]) headerGroups[h] = [];
+      headerGroups[h].push(i + 1);
     });
-    const hasAnyHeader = Object.keys(seen).length > 0;
-    if (!hasAnyHeader && sheet.getLastRow() > 1) {
+
+    if (!Object.keys(headerGroups).length && sheet.getLastRow() > 1) {
       throw new Error("শীট '" + sheet.getName() + "'-এ প্রথম সারিতে কোনো header নেই কিন্তু নিচে ডেটা আছে। নিরাপত্তার জন্য স্বয়ংক্রিয় migration বন্ধ রাখা হয়েছে; আগে header/data mapping যাচাই করুন।");
     }
-    if (!hasAnyHeader) {
-      sheet.getRange(1, 1, 1, required.length).setValues([required]);
-    } else {
-      required.forEach(header => {
-        if (!seen[header]) {
-          const col = sheet.getLastColumn() + 1;
-          sheet.getRange(1, col).setValue(header);
-          seen[header] = col;
+
+    // Preflight every duplicate group before writing anything. Keep the left-most
+    // column as canonical; merge a later cell only when the canonical cell is blank.
+    const lastRow = sheet.getLastRow();
+    const duplicatePlans = [];
+    Object.keys(headerGroups).forEach(header => {
+      const columns = headerGroups[header];
+      if (columns.length < 2) return;
+      const canonicalCol = columns[0];
+      const duplicateCols = columns.slice(1);
+      const canonicalValues = lastRow > 1
+        ? sheet.getRange(2, canonicalCol, lastRow - 1, 1).getValues()
+        : [];
+      const canonicalFormulas = lastRow > 1
+        ? sheet.getRange(2, canonicalCol, lastRow - 1, 1).getFormulas()
+        : [];
+      const sources = {};
+      duplicateCols.forEach(duplicateCol => {
+        const duplicateValues = lastRow > 1
+          ? sheet.getRange(2, duplicateCol, lastRow - 1, 1).getValues()
+          : [];
+        const duplicateFormulas = lastRow > 1
+          ? sheet.getRange(2, duplicateCol, lastRow - 1, 1).getFormulas()
+          : [];
+        for (let rowOffset = 0; rowOffset < duplicateValues.length; rowOffset++) {
+          const targetValue = canonicalValues[rowOffset][0];
+          const targetFormula = canonicalFormulas[rowOffset][0];
+          const sourceValue = duplicateValues[rowOffset][0];
+          const sourceFormula = duplicateFormulas[rowOffset][0];
+          const targetHasContent = targetFormula !== "" || targetValue !== "";
+          const sourceHasContent = sourceFormula !== "" || sourceValue !== "";
+          if (!sourceHasContent) continue;
+          if (!targetHasContent) {
+            if (!sources[rowOffset]) sources[rowOffset] = duplicateCol;
+            canonicalValues[rowOffset][0] = sourceValue;
+            canonicalFormulas[rowOffset][0] = sourceFormula;
+            continue;
+          }
+          const targetComparable = JSON.stringify(targetValue instanceof Date ? targetValue.toISOString() : targetValue);
+          const sourceComparable = JSON.stringify(sourceValue instanceof Date ? sourceValue.toISOString() : sourceValue);
+          if (targetComparable !== sourceComparable || targetFormula !== sourceFormula) {
+            throw new Error(
+              "শীট '" + sheet.getName() + "'-এ duplicate header '" + header +
+              "'-এর ডেটা আলাদা পাওয়া গেছে (কলাম " + canonicalCol + " ও " + duplicateCol +
+              ", row " + (rowOffset + 2) + ")। কোনো ডেটা পরিবর্তন করা হয়নি। দুই কলামের তথ্য যাচাই করে তারপর migration চালান।"
+            );
+          }
         }
       });
-    }
+      duplicatePlans.push({ header: header, canonicalCol: canonicalCol, duplicateCols: duplicateCols, sources: sources });
+    });
+
+    // All duplicate groups passed preflight. Copy missing cells to the canonical
+    // column, then clear only the redundant duplicate columns (never delete columns).
+    duplicatePlans.forEach(plan => {
+      Object.keys(plan.sources).forEach(rowOffset => {
+        const rowNum = Number(rowOffset) + 2;
+        sheet.getRange(rowNum, plan.sources[rowOffset]).copyTo(
+          sheet.getRange(rowNum, plan.canonicalCol),
+          SpreadsheetApp.CopyPasteType.PASTE_NORMAL,
+          false
+        );
+      });
+      plan.duplicateCols.forEach(col => {
+        sheet.getRange(1, col, Math.max(lastRow, 1), 1).clearContent();
+      });
+    });
+
+    const seen = {};
+    Object.keys(headerGroups).forEach(header => {
+      const canonical = headerGroups[header][0];
+      seen[header] = canonical;
+    });
+    required.forEach(header => {
+      if (!seen[header]) {
+        const col = sheet.getLastColumn() + 1;
+        sheet.getRange(1, col).setValue(header);
+        seen[header] = col;
+      }
+    });
   }
   const finalWidth = sheet.getLastColumn();
   sheet.getRange(1, 1, 1, finalWidth)
