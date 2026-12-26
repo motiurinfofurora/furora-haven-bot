@@ -508,16 +508,16 @@ class FreshStartResetContractTests(unittest.TestCase):
 class ResetQueueBackfillOrderContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.apps_text = APPS_SCRIPT_SOURCE.read_text(encoding="utf-8")
+        self.apps_text = APPS_SCRIPT_SOURCE.read_text(encoding="utf-8")
 
     def test_reset_skips_queue_backfill_and_preserves_existing_story_history(self):
         reset = self.apps_text[
-            cls.apps_text.index("function resetFuroraOperationalData()"):
-            cls.apps_text.index("\nfunction ensureFuroraHeaders_", cls.apps_text.index("function resetFuroraOperationalData()"))
+            self.apps_text.index("function resetFuroraOperationalData()"):
+            self.apps_text.index("\nfunction ensureFuroraHeaders_", self.apps_text.index("function resetFuroraOperationalData()"))
         ]
         ensure = self.apps_text[
-            cls.apps_text.index("function ensureFuroraOriginalitySheets_("):
-            cls.apps_text.index("\nfunction backfillFuroraStoryHistoryFromQueue_", cls.apps_text.index("function ensureFuroraOriginalitySheets_("))
+            self.apps_text.index("function ensureFuroraOriginalitySheets_("):
+            self.apps_text.index("\nfunction backfillFuroraStoryHistoryFromQueue_", self.apps_text.index("function ensureFuroraOriginalitySheets_("))
         ]
         self.assertIn("ensureFuroraOriginalitySheets_(ss, true)", reset)
         self.assertNotIn("backfillFuroraStoryHistoryFromQueue_()", reset)
@@ -525,8 +525,8 @@ class ResetQueueBackfillOrderContractTests(unittest.TestCase):
 
     def test_normal_setup_still_runs_queue_backfill_after_header_setup(self):
         setup = self.apps_text[
-            cls.apps_text.index("function setupFuroraSheet()"):
-            cls.apps_text.index("\nfunction ensureFuroraHeaders_", cls.apps_text.index("function setupFuroraSheet()"))
+            self.apps_text.index("function setupFuroraSheet()"):
+            self.apps_text.index("\nfunction ensureFuroraHeaders_", self.apps_text.index("function setupFuroraSheet()"))
         ]
         self.assertIn("ensureFuroraHeaders_(queueSheet, FURORA_HEADERS", setup)
         self.assertIn("ensureFuroraOriginalitySheets_(ss)", setup)
