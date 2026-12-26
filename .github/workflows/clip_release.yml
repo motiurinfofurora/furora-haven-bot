@@ -77,3 +77,30 @@ jobs:
           fail_on_unmatched_files: true
           overwrite_files: true
           make_latest: false
+
+      - name: Notify Telegram with permanent Release link
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          BATCH_ID: ${{ inputs.batch_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          release_url="$(gh release view "clip-${BATCH_ID}" --json url --jq .url)"
+          curl --fail --silent --show-error -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=✅ Furora Haven final video archived permanently in GitHub Release: ${release_url}"
+      - name: Notify Telegram if archive workflow fails
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          BATCH_ID: ${{ inputs.batch_id }}
+        shell: bash
+        run: |
+          if [ -n "${TELEGRAM_BOT_TOKEN:-}" ] && [ -n "${TELEGRAM_CHAT_ID:-}" ]; then
+            curl --silent --show-error -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+              --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+              --data-urlencode "text=⚠️ Clip ${BATCH_ID}: GitHub Release archive failed. Preview artifact may still be available for 7 days; check the clip_release workflow logs."
+          fi
