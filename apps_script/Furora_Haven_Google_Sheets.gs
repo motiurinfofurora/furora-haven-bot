@@ -143,6 +143,104 @@ function setupFuroraSheet() {
  * Duplicate headers are merged only when their populated cells are identical or one side is blank.
  * Conflicting values stop the migration before any sheet cells are changed.
  */
+/**
+ * One-time operational reset with an automatic full-spreadsheet backup.
+ * Keeps all duplicate-prevention archives and credentials/triggers intact.
+ * Run manually only after reviewing the backup URL in the execution log.
+ */
+function resetFuroraOperationalData() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) throw new Error("Google Spreadsheet পাওয়া যায়নি; reset বাতিল।");
+  const requiredSheets = [
+    FURORA_CONFIG.QUEUE_SHEET, FURORA_CONFIG.SETTINGS_SHEET,
+    FURORA_CONFIG.ANALYTICS_SHEET, FURORA_CONFIG.STORY_HISTORY_SHEET,
+    FURORA_CONFIG.ORIGINALITY_SHEET, "Furora_Clip_Queue",
+    "Furora_Visual_Fingerprints"
+  ];
+  const missing = requiredSheets.filter(name => !ss.getSheetByName(name));
+  if (missing.length) {
+    throw new Error("Reset-এর আগে প্রয়োজনীয় sheet অনুপস্থিত: " + missing.join(", ") +
+      ". আগে setupFuroraSheet() সফলভাবে চালান; কোনো ডেটা পরিবর্তন করা হয়নি।");
+  }
+
+  // Backup must succeed before any archive backfill or destructive clearing.
+  const stamp = Utilities.formatDate(new Date(), "UTC", "yyyyMMdd-HHmmss");
+  const backup = DriveApp.getFileById(ss.getId()).makeCopy("Furora Haven FULL BACKUP before reset " + stamp);
+  if (!backup || !backup.getId()) throw new Error("পূর্ণ Spreadsheet backup তৈরি হয়নি; reset বাতিল।");
+  Logger.log("FULL BACKUP CREATED: " + backup.getUrl());
+
+  // Preserve every accepted/legacy story in the permanent originality archive
+  // before clearing the operational Queue.
+  ensureFuroraOriginalitySheets_(ss);
+  backfillFuroraStoryHistoryFromQueue_();
+  SpreadsheetApp.flush();
+
+  const queue = ss.getSheetByName(FURORA_CONFIG.QUEUE_SHEET);
+  const queueLastRow = queue.getLastRow();
+  const queueLastCol = queue.getLastColumn();
+  if (queueLastRow > 1) queue.getRange(2, 1, queueLastRow - 1, queueLastCol).clearContent();
+
+  // Remove duplicate header labels only after Queue rows are archived and cleared.
+  // Keep the first (canonical) Story Lock SHA256 column; do not delete any columns.
+  const qHeaders = queue.getRange(1, 1, 1, Math.max(queueLastCol, 1)).getValues()[0].map(v => String(v || "").trim());
+  const seenHeaders = {};
+  qHeaders.forEach((header, index) => {
+    if (!header) return;
+    if (seenHeaders[header]) {
+      queue.getRange(1, index + 1, Math.max(queueLastRow, 1), 1).clearContent();
+    } else {
+      seenHeaders[header] = index + 1;
+    }
+  });
+
+  // Clear temporary analytics and rejected-candidate audit logs; neither is
+  // consulted as a duplicate archive. Accepted stories remain in Story History.
+  [FURORA_CONFIG.ANALYTICS_SHEET, FURORA_CONFIG.ORIGINALITY_SHEET].forEach(name => {
+    const sh = ss.getSheetByName(name);
+    if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).clearContent();
+  });
+
+  // Clip intake keeps only Telegram's stable file_unique_id values for duplicate
+  // blocking. Batch/status/approval fields are reset for a clean operational queue.
+  const clip = ss.getSheetByName("Furora_Clip_Queue");
+  const clipLastRow = clip.getLastRow();
+  const clipLastCol = clip.getLastColumn();
+  const clipMap = getFuroraHeaderMap_(clip);
+  const uniqueCol = clipMap["Telegram File Unique ID"];
+  if (!uniqueCol) throw new Error("Clip Queue-তে Telegram File Unique ID নেই; reset থামানো হয়েছে। Backup: " + backup.getUrl());
+  const seenFileIds = {};
+  if (clipLastRow > 1) {
+    const ids = clip.getRange(2, uniqueCol, clipLastRow - 1, 1).getValues();
+    for (let i = 0; i < ids.length; i++) {
+      const value = String(ids[i][0] || "").trim();
+      if (value && seenFileIds[value]) clip.getRange(i + 2, uniqueCol).clearContent();
+      else if (value) seenFileIds[value] = true;
+    }
+    for (let col = 1; col <= clipLastCol; col++) {
+      if (col !== uniqueCol) clip.getRange(2, col, clipLastRow - 1, 1).clearContent();
+    }
+  }
+
+  // Reset editable settings to safe defaults; keep Script Properties (tokens,
+  // spreadsheet ID, Telegram offset) and installed triggers untouched.
+  const settings = ss.getSheetByName(FURORA_CONFIG.SETTINGS_SHEET);
+  if (settings.getLastRow() > 1) settings.getRange(2, 1, settings.getLastRow() - 1, settings.getLastColumn()).clearContent();
+
+  const props = PropertiesService.getScriptProperties();
+  const allProps = props.getProperties();
+  Object.keys(allProps).forEach(key => {
+    if (key.indexOf("FH_CLIP_BATCH_") === 0 || key.indexOf("FH_CLIP_DISPATCHED_") === 0 ||
+        key === "FURORA_LAST_SCHEDULED_GENERATE_DISPATCH_MS" ||
+        key === "FURORA_LAST_SCHEDULED_PUBLISH_DISPATCH_MS" ||
+        key === "FURORA_LAST_TICK_MS") props.deleteProperty(key);
+  });
+
+  // Recreate default settings and validate the complete sheet schema.
+  setupFuroraSheet();
+  Logger.log("RESET COMPLETE. Preserved: Furora_Story_History, Furora_Visual_Fingerprints, Telegram file_unique_id archive, Script Properties and triggers. Backup: " + backup.getUrl());
+  return { backupUrl: backup.getUrl(), preserved: ["Furora_Story_History", "Furora_Visual_Fingerprints", "Furora_Clip_Queue: Telegram File Unique ID only", "Script Properties", "Automation triggers"] };
+}
+
 function ensureFuroraHeaders_(sheet, requiredHeaders, headerColor) {
   if (!sheet) throw new Error("Sheet পাওয়া যায়নি।");
   const required = (requiredHeaders || []).map(h => String(h || "").trim()).filter(Boolean);
