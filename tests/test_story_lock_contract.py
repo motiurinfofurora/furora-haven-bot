@@ -508,7 +508,7 @@ class FreshStartResetContractTests(unittest.TestCase):
 class ResetQueueBackfillOrderContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        self.apps_text = APPS_SCRIPT_SOURCE.read_text(encoding="utf-8")
+        cls.apps_text = APPS_SCRIPT_SOURCE.read_text(encoding="utf-8")
 
     def test_reset_skips_queue_backfill_and_preserves_existing_story_history(self):
         reset = self.apps_text[
