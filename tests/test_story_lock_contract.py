@@ -462,7 +462,7 @@ class FreshStartResetContractTests(unittest.TestCase):
             self.apps_text.index("function resetFuroraOperationalData()"):
             self.apps_text.index("\nfunction ensureFuroraHeaders_", self.apps_text.index("function resetFuroraOperationalData()"))
         ]
-        self.assertLess(block.index("makeCopy("), block.index("backfillFuroraStoryHistoryFromQueue_()"))
+        self.assertLess(block.index("makeCopy("), block.index("ensureFuroraOriginalitySheets_(ss, true)"))
         self.assertLess(block.index("makeCopy("), block.index(".clearContent()"))
 
     def test_reset_preserves_all_duplicate_detection_archives(self):
@@ -473,7 +473,8 @@ class FreshStartResetContractTests(unittest.TestCase):
         self.assertIn("Furora_Story_History", block)
         self.assertIn("Furora_Visual_Fingerprints", block)
         self.assertIn("Telegram File Unique ID", block)
-        self.assertIn("backfillFuroraStoryHistoryFromQueue_()", block)
+        self.assertIn("ensureFuroraOriginalitySheets_(ss, true)", block)
+        self.assertNotIn("backfillFuroraStoryHistoryFromQueue_()", block)
 
     def test_reset_does_not_delete_credentials_or_automation_triggers(self):
         block = self.apps_text[
@@ -502,3 +503,30 @@ class FreshStartResetContractTests(unittest.TestCase):
         ]
         self.assertNotIn('getSheetByName("Furora_Visual_Fingerprints").clear', block)
         self.assertIn("Furora_Visual_Fingerprints", block)
+
+
+class ResetQueueBackfillOrderContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.apps_text = APPS_SCRIPT_SOURCE.read_text(encoding="utf-8")
+
+    def test_reset_skips_queue_backfill_and_preserves_existing_story_history(self):
+        reset = cls.apps_text[
+            cls.apps_text.index("function resetFuroraOperationalData()"):
+            cls.apps_text.index("\nfunction ensureFuroraHeaders_", cls.apps_text.index("function resetFuroraOperationalData()"))
+        ]
+        ensure = cls.apps_text[
+            cls.apps_text.index("function ensureFuroraOriginalitySheets_("):
+            cls.apps_text.index("\nfunction backfillFuroraStoryHistoryFromQueue_", cls.apps_text.index("function ensureFuroraOriginalitySheets_("))
+        ]
+        self.assertIn("ensureFuroraOriginalitySheets_(ss, true)", reset)
+        self.assertNotIn("backfillFuroraStoryHistoryFromQueue_()", reset)
+        self.assertIn("if (!skipQueueBackfill) backfillFuroraStoryHistoryFromQueue_();", ensure)
+
+    def test_normal_setup_still_runs_queue_backfill_after_header_setup(self):
+        setup = cls.apps_text[
+            cls.apps_text.index("function setupFuroraSheet()"):
+            cls.apps_text.index("\nfunction ensureFuroraHeaders_", cls.apps_text.index("function setupFuroraSheet()"))
+        ]
+        self.assertIn("ensureFuroraHeaders_(queueSheet, FURORA_HEADERS", setup)
+        self.assertIn("ensureFuroraOriginalitySheets_(ss)", setup)
