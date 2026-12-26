@@ -449,3 +449,56 @@ class DuplicateHeaderMigrationContractTests(unittest.TestCase):
     def test_duplicate_header_migration_keeps_leftmost_header_as_canonical(self):
         self.assertIn("const canonicalCol = columns[0];", self.apps_text)
         self.assertIn("const duplicateCols = columns.slice(1);", self.apps_text)
+
+
+class FreshStartResetContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.apps_text = APPS_SCRIPT_SOURCE.read_text(encoding="utf-8")
+        cls.make_text = PYTHON_SOURCE.read_text(encoding="utf-8")
+
+    def test_reset_creates_full_backup_before_any_data_mutation(self):
+        block = self.apps_text[
+            self.apps_text.index("function resetFuroraOperationalData()"):
+            self.apps_text.index("\nfunction ensureFuroraHeaders_", self.apps_text.index("function resetFuroraOperationalData()"))
+        ]
+        self.assertLess(block.index("makeCopy("), block.index("backfillFuroraStoryHistoryFromQueue_()"))
+        self.assertLess(block.index("makeCopy("), block.index(".clearContent()"))
+
+    def test_reset_preserves_all_duplicate_detection_archives(self):
+        block = self.apps_text[
+            self.apps_text.index("function resetFuroraOperationalData()"):
+            self.apps_text.index("\nfunction ensureFuroraHeaders_", self.apps_text.index("function resetFuroraOperationalData()"))
+        ]
+        self.assertIn("Furora_Story_History", block)
+        self.assertIn("Furora_Visual_Fingerprints", block)
+        self.assertIn("Telegram File Unique ID", block)
+        self.assertIn("backfillFuroraStoryHistoryFromQueue_()", block)
+
+    def test_reset_does_not_delete_credentials_or_automation_triggers(self):
+        block = self.apps_text[
+            self.apps_text.index("function resetFuroraOperationalData()"):
+            self.apps_text.index("\nfunction ensureFuroraHeaders_", self.apps_text.index("function resetFuroraOperationalData()"))
+        ]
+        self.assertNotIn("deleteAllProperties", block)
+        self.assertNotIn("deleteTrigger", block)
+        self.assertNotIn("deleteTriggers", block)
+        self.assertIn("Script Properties", block)
+        self.assertIn("setupFuroraSheet()", block)
+
+    def test_reset_keeps_only_unique_clip_file_ids_in_clip_queue(self):
+        block = self.apps_text[
+            self.apps_text.index("function resetFuroraOperationalData()"):
+            self.apps_text.index("\nfunction ensureFuroraHeaders_", self.apps_text.index("function resetFuroraOperationalData()"))
+        ]
+        self.assertIn('clipMap["Telegram File Unique ID"]', block)
+        self.assertIn("if (col !== uniqueCol)", block)
+        self.assertIn("seenFileIds[value]", block)
+
+    def test_visual_fingerprint_archive_is_not_cleared(self):
+        block = self.apps_text[
+            self.apps_text.index("function resetFuroraOperationalData()"):
+            self.apps_text.index("\nfunction ensureFuroraHeaders_", self.apps_text.index("function resetFuroraOperationalData()"))
+        ]
+        self.assertNotIn('getSheetByName("Furora_Visual_Fingerprints").clear', block)
+        self.assertIn("Furora_Visual_Fingerprints", block)
