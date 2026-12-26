@@ -416,3 +416,36 @@ class LowResolutionEnhancementContractTests(unittest.TestCase):
     def test_enhancement_does_not_claim_ai_super_resolution(self):
         self.assertIn("not AI super-resolution", self.python_text)
         self.assertIn("cannot recreate detail absent from a 360p source", self.python_text)
+
+
+
+class DuplicateHeaderMigrationContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.apps_text = APPS_SCRIPT_SOURCE.read_text(encoding="utf-8")
+
+    def test_duplicate_headers_are_preflighted_before_any_migration_write(self):
+        block = self.apps_text[
+            self.apps_text.index("function ensureFuroraHeaders_("):
+            self.apps_text.index("\nfunction getFuroraHeaderMap_", self.apps_text.index("function ensureFuroraHeaders_("))
+        ]
+        self.assertIn("const duplicatePlans = [];", block)
+        self.assertIn("duplicate header '", block)
+        self.assertIn("কোনো ডেটা পরিবর্তন করা হয়নি", block)
+        self.assertLess(block.index("const duplicatePlans = [];"), block.index("duplicatePlans.forEach(plan =>"))
+        self.assertIn("SpreadsheetApp.CopyPasteType.PASTE_NORMAL", block)
+
+    def test_identical_or_one_sided_duplicate_cells_are_merged_without_deleting_columns(self):
+        block = self.apps_text[
+            self.apps_text.index("function ensureFuroraHeaders_("):
+            self.apps_text.index("\nfunction getFuroraHeaderMap_", self.apps_text.index("function ensureFuroraHeaders_("))
+        ]
+        self.assertIn("if (!targetHasContent)", block)
+        self.assertIn("plan.duplicateCols.forEach(col =>", block)
+        self.assertIn(".clearContent();", block)
+        self.assertNotIn("deleteColumn(", block)
+        self.assertNotIn("deleteColumns(", block)
+
+    def test_duplicate_header_migration_keeps_leftmost_header_as_canonical(self):
+        self.assertIn("const canonicalCol = columns[0];", self.apps_text)
+        self.assertIn("const duplicateCols = columns.slice(1);", self.apps_text)
