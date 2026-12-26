@@ -174,8 +174,10 @@ function resetFuroraOperationalData() {
 
   // Preserve every accepted/legacy story in the permanent originality archive
   // before clearing the operational Queue.
-  ensureFuroraOriginalitySheets_(ss);
-  backfillFuroraStoryHistoryFromQueue_();
+  // Keep the existing Story History archive as-is during reset. Queue backfill is
+  // intentionally skipped: legacy Queue headers may be incomplete, and the Queue
+  // is being cleared below. Normal setup still performs backfill after schema setup.
+  ensureFuroraOriginalitySheets_(ss, true);
   SpreadsheetApp.flush();
 
   const queue = ss.getSheetByName(FURORA_CONFIG.QUEUE_SHEET);
@@ -1493,7 +1495,7 @@ function enqueueFuroraStoryCore_(topicOrIdea, isAutoIdea, replaceRowNum) {
 // FURORA HAVEN ORIGINALITY ENGINE (lexical + independent Gemini audit)
 // Scores are screening heuristics, not proof of legal or absolute uniqueness.
 // ============================================================
-function ensureFuroraOriginalitySheets_(ss) {
+function ensureFuroraOriginalitySheets_(ss, skipQueueBackfill) {
   const specs = [
     [FURORA_CONFIG.STORY_HISTORY_SHEET, ["Story ID", "Queue Row", "Created At UTC", "Topic", "Title", "Voiceover", "Scene Prompts", "Animal Roles", "Hook Mechanic", "Setting", "Conflict", "Reveal", "Payoff", "Visual Signature", "Originality Score", "Audit Status", "Creative Style"]],
     [FURORA_CONFIG.ORIGINALITY_SHEET, ["Checked At UTC", "Topic", "Title", "Lexical Similarity %", "AI Similarity %", "Final Similarity %", "Decision", "Compared Story", "Reason", "Attempt"]]
@@ -1503,7 +1505,7 @@ function ensureFuroraOriginalitySheets_(ss) {
     if (!sh) sh = ss.insertSheet(spec[0]);
     ensureFuroraHeaders_(sh, spec[1], "#5e35b1");
   });
-  backfillFuroraStoryHistoryFromQueue_();
+  if (!skipQueueBackfill) backfillFuroraStoryHistoryFromQueue_();
 }
 
 function backfillFuroraStoryHistoryFromQueue_() {
