@@ -2000,11 +2000,32 @@ function handleFuroraCallback_(cb) {
         if (isApproved && clipMap["Approved At (UTC)"]) clipSheet.getRange(i + 1, clipMap["Approved At (UTC)"]).setValue(approvedAt);
         if (clipMap["Status"]) clipSheet.getRange(i + 1, clipMap["Status"]).setValue(isApproved ? "EDIT_APPROVED" : "REJECTED");
       }
-      // This is editorial approval only. Publishing remains disabled for Clip Mode.
+      // Approval archives the exact reviewed preview in a durable GitHub Release.
+      // Clip Mode remains isolated from the legacy Story Queue and publisher.
       editFuroraMarkup_(chatId, msg.message_id, { inline_keyboard: [] });
-      sendFuroraMsg_(chatId, isApproved
-        ? "✅ Clip edit APPROVED। এটি শুধু এডিট অনুমোদন; এখনো কোনো প্ল্যাটফর্মে প্রকাশ বা Publish Queue-তে পাঠানো হয়নি।"
-        : "❌ Clip edit REJECTED। কোনো প্রকাশ করা হবে না।");
+      if (isApproved) {
+        try {
+          triggerFuroraWorkflow_("clip_release.yml", { batch_id: batchId });
+          for (let i = 1; i < clipValues.length; i++) {
+            if (String(clipValues[i][(clipMap["Batch ID"] || 1) - 1]) !== batchId) continue;
+            if (clipMap["Status"]) clipSheet.getRange(i + 1, clipMap["Status"]).setValue("ARCHIVE_QUEUED");
+            if (clipMap["Last Error"]) clipSheet.getRange(i + 1, clipMap["Last Error"]).clearContent();
+          }
+          sendFuroraMsg_(chatId, "✅ Clip edit APPROVED। Final ভিডিও GitHub Release-এ স্থায়ীভাবে সংরক্ষণের কাজ শুরু হয়েছে। Release তৈরি হলে লিংক পাঠানো হবে।\n\nএটি এখনো YouTube/Facebook/Instagram-এ প্রকাশ নয়।");
+        } catch (archiveErr) {
+          const detail = String(archiveErr && archiveErr.message ? archiveErr.message : archiveErr).substring(0, 500);
+          for (let i = 1; i < clipValues.length; i++) {
+            if (String(clipValues[i][(clipMap["Batch ID"] || 1) - 1]) !== batchId) continue;
+            if (clipMap["Status"]) clipSheet.getRange(i + 1, clipMap["Status"]).setValue("ARCHIVE_ERROR");
+            if (clipMap["Last Error"]) clipSheet.getRange(i + 1, clipMap["Last Error"]).setValue(detail);
+          }
+          sendFuroraMsg_(chatId, "⚠️ ভিডিও অনুমোদিত হয়েছে, কিন্তু GitHub Release dispatch ব্যর্থ হয়েছে। আবার চেষ্টা করতে Apps Script/GitHub dispatch error দেখুন।\n" + detail);
+          sendFuroraErrorAlert_("Clip Release archive dispatch", archiveErr, batchId);
+        }
+      } else {
+        editFuroraMarkup_(chatId, msg.message_id, { inline_keyboard: [] });
+        sendFuroraMsg_(chatId, "❌ Clip edit REJECTED। কোনো Release তৈরি বা প্রকাশ করা হবে না।");
+      }
     } finally {
       clipLock.releaseLock();
     }
