@@ -154,13 +154,16 @@ function resetFuroraOperationalData() {
   const requiredSheets = [
     FURORA_CONFIG.QUEUE_SHEET, FURORA_CONFIG.SETTINGS_SHEET,
     FURORA_CONFIG.ANALYTICS_SHEET, FURORA_CONFIG.STORY_HISTORY_SHEET,
-    FURORA_CONFIG.ORIGINALITY_SHEET, "Furora_Clip_Queue",
-    "Furora_Visual_Fingerprints"
+    FURORA_CONFIG.ORIGINALITY_SHEET
   ];
   const missing = requiredSheets.filter(name => !ss.getSheetByName(name));
   if (missing.length) {
     throw new Error("Reset-এর আগে প্রয়োজনীয় sheet অনুপস্থিত: " + missing.join(", ") +
       ". আগে setupFuroraSheet() সফলভাবে চালান; কোনো ডেটা পরিবর্তন করা হয়নি।");
+  }
+  const clipPreflight = ss.getSheetByName("Furora_Clip_Queue");
+  if (clipPreflight && !getFuroraHeaderMap_(clipPreflight)["Telegram File Unique ID"]) {
+    throw new Error("Clip Queue-তে Telegram File Unique ID header নেই; reset-এর আগে এটি ঠিক করতে হবে। কোনো ডেটা পরিবর্তন করা হয়নি।");
   }
 
   // Backup must succeed before any archive backfill or destructive clearing.
@@ -203,13 +206,12 @@ function resetFuroraOperationalData() {
   // Clip intake keeps only Telegram's stable file_unique_id values for duplicate
   // blocking. Batch/status/approval fields are reset for a clean operational queue.
   const clip = ss.getSheetByName("Furora_Clip_Queue");
-  const clipLastRow = clip.getLastRow();
-  const clipLastCol = clip.getLastColumn();
-  const clipMap = getFuroraHeaderMap_(clip);
-  const uniqueCol = clipMap["Telegram File Unique ID"];
-  if (!uniqueCol) throw new Error("Clip Queue-তে Telegram File Unique ID নেই; reset থামানো হয়েছে। Backup: " + backup.getUrl());
+  const clipLastRow = clip ? clip.getLastRow() : 0;
+  const clipLastCol = clip ? clip.getLastColumn() : 0;
+  const clipMap = clip ? getFuroraHeaderMap_(clip) : {};
+  const uniqueCol = clipMap["Telegram File Unique ID"] || 0;
   const seenFileIds = {};
-  if (clipLastRow > 1) {
+  if (clip && clipLastRow > 1) {
     const ids = clip.getRange(2, uniqueCol, clipLastRow - 1, 1).getValues();
     for (let i = 0; i < ids.length; i++) {
       const value = String(ids[i][0] || "").trim();
