@@ -135,7 +135,7 @@ function setupFuroraSheet() {
   ], "#37474f");
 
   ensureFuroraOriginalitySheets_(ss);
-  ensureFuroraClipQueueSheet_();
+  getFuroraClipQueueSheet_();
   Logger.log("Furora Haven sheets initialized/migrated non-destructively. Existing rows and settings were preserved.");
 }
 /**
