@@ -73,12 +73,27 @@ jobs:
           body: |
             Approved Furora Haven Clip Mode final video.
             This Release is retained after publishing; it is not automatically deleted.
-          files: ${{ steps.verify.outputs.file }}
+          files: |
+            ${{ steps.verify.outputs.file }}
+            approved_clip/${{ inputs.batch_id }}_story.json
           fail_on_unmatched_files: true
           overwrite_files: true
           make_latest: false
 
+      - name: Add approved Clip Mode video to the existing Furora_Queue
+        env:
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          SHEET_ID: ${{ secrets.SHEET_ID }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          BATCH_ID: ${{ inputs.batch_id }}
+        run: |
+          python -m pip install --disable-pip-version-check gspread google-auth
+          python clip_queue_import.py
+
       - name: Notify Telegram with permanent Release link
+        if: success()
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -87,10 +102,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          release_url="$(gh release view "clip-${BATCH_ID}" --json url --jq .url)"
-          curl --fail --silent --show-error -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+          release_url="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/clip-${BATCH_ID}" --jq .html_url)"
+          curl --fail --silent --show-error --max-time 20 -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
             --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
-            --data-urlencode "text=✅ Furora Haven final video archived permanently in GitHub Release: ${release_url}"
+            --data-urlencode "text=✅ Clip approved, added to the existing Furora_Queue, and scheduled through the existing publisher. Release: ${release_url}"
       - name: Notify Telegram if archive workflow fails
         if: failure()
         env:
