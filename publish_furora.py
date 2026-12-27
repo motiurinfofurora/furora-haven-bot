@@ -630,21 +630,22 @@ def main():
         approval_status = get_val(r, hmap, "Approval Status").strip().upper()
         is_approved_clip = story_id.startswith("FH_CLIP_") and approval_status == "APPROVED"
         compliance_status = get_val(r, hmap, "Compliance Status").strip().upper()
-        if compliance_status != "PASS" and not is_approved_clip:
-            compliance_issues = get_val(r, hmap, "Compliance Issues", "No details recorded.")
-            message = (
-                f"Compliance Gate blocked row {row_num}: status={compliance_status or 'MISSING'}. "
-                f"Issues: {compliance_issues[:500]}"
-            )
-            print(message)
-            update_cells(ws, row_num, hmap, {"Last Error": message[:900]})
-            notify_telegram(
-                f"⛔ <b>Publishing blocked by Compliance Gate (Row {row_num})</b>\n"
-                f"Compliance Status: {compliance_status or 'MISSING'}\n"
-                f"{compliance_issues[:650]}\n"
-                "Resolve the review items and set Compliance Status to PASS only after verification."
-            )
-            continue
+        if compliance_status != "PASS":
+            if not is_approved_clip:
+                compliance_issues = get_val(r, hmap, "Compliance Issues", "No details recorded.")
+                message = (
+                    f"Compliance Gate blocked row {row_num}: status={compliance_status or 'MISSING'}. "
+                    f"Issues: {compliance_issues[:500]}"
+                )
+                print(message)
+                update_cells(ws, row_num, hmap, {"Last Error": message[:900]})
+                notify_telegram(
+                    f"⛔ <b>Publishing blocked by Compliance Gate (Row {row_num})</b>\n"
+                    f"Compliance Status: {compliance_status or 'MISSING'}\n"
+                    f"{compliance_issues[:650]}\n"
+                    "Resolve the review items and set Compliance Status to PASS only after verification."
+                )
+                continue
 
         preflight_states = [
             ("YouTube", get_val(r, hmap, "YouTube Status")),
