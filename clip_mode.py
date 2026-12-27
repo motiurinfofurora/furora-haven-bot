@@ -16,6 +16,7 @@ import shutil
 from pathlib import Path
 
 import requests
+from PIL import Image, ImageDraw
 
 BOT = os.environ["TELEGRAM_BOT_TOKEN"]
 CHAT = os.environ["TELEGRAM_CHAT_ID"]
@@ -175,6 +176,19 @@ def create_footage_story(analysis, total_duration):
     return story
 
 
+def _prepare_transparent_logo(source, destination):
+    """Remove edge-connected near-white background while preserving enclosed white artwork."""
+    with Image.open(source) as original:
+        rgba = original.convert("RGBA")
+    transparent = (255, 255, 255, 0)
+    for point in ((0, 0), (rgba.width - 1, 0), (0, rgba.height - 1), (rgba.width - 1, rgba.height - 1)):
+        ImageDraw.floodfill(rgba, point, transparent, thresh=48)
+    bbox = rgba.getchannel("A").getbbox()
+    if not bbox:
+        raise RuntimeError("Furora Haven logo background removal produced an empty image.")
+    rgba.crop(bbox).save(destination, format="PNG", optimize=True)
+
+
 def render(paths, durations, story, root):
     segments = story.get("segments") or []
     by_clip = {}
@@ -307,11 +321,33 @@ def render(paths, durations, story, root):
         sequence.append(out)
         remaining -= duration
 
-    listing = root / "concat.txt"
-    listing.write_text("".join(f"file '{p.as_posix()}'\n" for p in sequence), encoding="utf-8")
+    # Join shots with short, clean dissolves instead of visibly abrupt hard cuts.
     joined = root / "joined.mp4"
-    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(listing),
-         "-c", "copy", "-movflags", "+faststart", str(joined)])
+    shot_durations = [
+        float(run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                   "-of", "default=nw=1:nk=1", str(p)]).stdout.strip())
+        for p in sequence
+    ]
+    transition = 0.22
+    graph = []
+    for i in range(len(sequence)):
+        graph.append(f"[{i}:v]settb=AVTB,setpts=PTS-STARTPTS,fps=30,format=yuv420p[v{i}]")
+        graph.append(f"[{i}:a]aresample=44100,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS[a{i}]")
+    v_prev, a_prev = "v0", "a0"
+    elapsed = shot_durations[0]
+    for i in range(1, len(sequence)):
+        v_next, a_next = f"vx{i}", f"ax{i}"
+        offset = max(0.0, elapsed - transition)
+        graph.append(f"[{v_prev}][v{i}]xfade=transition=fade:duration={transition:.2f}:offset={offset:.3f}[{v_next}]")
+        graph.append(f"[{a_prev}][a{i}]acrossfade=d=0.16:c1=tri:c2=tri[{a_next}]")
+        elapsed += shot_durations[i] - transition
+        v_prev, a_prev = v_next, a_next
+    run(["ffmpeg", "-y", *sum((["-i", str(p)] for p in sequence), []),
+         "-filter_complex", ";".join(graph),
+         "-map", f"[{v_prev}]", "-map", f"[{a_prev}]",
+         "-c:v", "libx264", "-preset", "slow", "-crf", "17",
+         "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
+         "-movflags", "+faststart", str(joined)])
 
     final = root / "furora_clip_preview.mp4"
     base_video = root / "furora_clip_narrated.mp4"
@@ -346,18 +382,23 @@ def render(paths, durations, story, root):
     duration = float(duration_raw or 0)
     if not 18 <= duration <= 50:
         raise RuntimeError(f"Pre-outro video duration is invalid: {duration:.1f}s (required 18-50s).")
-    outro_start = max(0.0, duration - 1.15)
+    outro_duration = min(2.6, duration)
+    outro_start = max(0.0, duration - outro_duration)
+    transparent_logo = root / "furora_logo_transparent.png"
+    _prepare_transparent_logo(logo, transparent_logo)
     filter_complex = (
-        "[2:v]scale=760:-1,format=rgba,"
-        "colorkey=0xFFFFFF:0.10:0.08,colorchannelmixer=aa=0.98,"
-        f"fade=t=in:st={outro_start:.3f}:d=0.30:alpha=1[brand];"
-        f"[0:v][brand]overlay=(W-w)/2:(H-h)/2:enable='between(t,{outro_start:.3f},{duration:.3f})'[v];"
+        f"[0:v]eq=brightness=-0.10:contrast=1.02:enable='between(t,{outro_start:.3f},{duration:.3f})'[bg];"
+        "[2:v]scale=590:-1,format=rgba,"
+        f"fade=t=in:st={outro_start:.3f}:d=0.55:alpha=1[brand];"
+        f"[bg][brand]overlay=(W-w)/2:(H-h)/2:enable='between(t,{outro_start:.3f},{duration:.3f})'[v];"
         f"[0:a]atrim=duration={duration:.3f},asetpts=PTS-STARTPTS[original];"
-        f"[1:a]atrim=duration=1.15,asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.25,"
-        "afade=t=out:st=0.45:d=0.70,volume=0.08,"
+        f"[1:a]atrim=duration={outro_duration:.3f},asetpts=PTS-STARTPTS,"
+        "afade=t=in:st=0:d=0.45,"
+        f"afade=t=out:st={max(0.0,outro_duration-0.85):.3f}:d=0.85,volume=0.13,"
         f"adelay={int(outro_start * 1000)}|{int(outro_start * 1000)}[outromusic];"
         "[original][outromusic]amix=inputs=2:duration=first:dropout_transition=0[a]"
     )
+
     run(["ffmpeg", "-y", "-i", str(base_video), "-i", str(bgm), "-loop", "1", "-i", str(logo),
          "-filter_complex", filter_complex, "-map", "[v]", "-map", "[a]",
          "-t", f"{duration:.3f}", "-c:v", "libx264", "-preset", "slow", "-crf", "17",
@@ -404,7 +445,7 @@ def render_one(src, start, duration, output):
         command += ["-map", "1:a:0", "-shortest"]
     command += ["-vf", vf, "-c:v", "libx264", "-preset", "slow", "-crf", "17",
                 "-profile:v", "high", "-level", "4.1", "-pix_fmt", "yuv420p",
-                "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(output)]
+                "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", "44100", "-movflags", "+faststart", str(output)]
     run(command)
 
 
