@@ -164,10 +164,15 @@ def render(paths, durations, story, root):
         if clip_no not in by_clip and clip_no not in unused:
             by_clip[clip_no] = {"clip_number": clip_no, "start": 0.0, "end": duration, "role": "story"}
 
-    order = story.get("clip_order")
-    if isinstance(order, list) and len(order) == len(paths) and sorted(order) == list(range(1, len(paths) + 1)):
+    raw_order = story.get("clip_order")
+    try:
+        order = [int(value) for value in raw_order] if isinstance(raw_order, list) else []
+    except (TypeError, ValueError):
+        order = []
+    if len(order) == len(paths) and sorted(order) == list(range(1, len(paths) + 1)):
         ordered = [by_clip[n] for n in order if n in by_clip]
     else:
+        # Gemini's segment array is itself requested in narrative order.
         ordered = list(by_clip.values())
     if not ordered:
         raise RuntimeError("No usable source segments were selected for the final Short.")
@@ -241,14 +246,16 @@ def render_one(src, start, duration, output):
           "unsharp=5:5:0.35:3:3:0.12")
     has_audio = bool(run(["ffprobe", "-v", "error", "-select_streams", "a:0",
                           "-show_entries", "stream=index", "-of", "csv=p=0", str(src)]).stdout.strip())
-    command = ["ffmpeg", "-y", "-ss", f"{start:.3f}", "-i", str(src), "-t", f"{duration:.3f}",
-               "-vf", vf, "-c:v", "libx264", "-preset", "medium", "-crf", "19"]
+    command = ["ffmpeg", "-y", "-ss", f"{start:.3f}", "-i", str(src)]
+    if not has_audio:
+        command += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100"]
+    command += ["-t", f"{duration:.3f}", "-map", "0:v:0"]
     if has_audio:
-        command += ["-af", "loudnorm=I=-18:TP=-2:LRA=11", "-c:a", "aac", "-b:a", "160k"]
+        command += ["-map", "0:a:0", "-af", "loudnorm=I=-18:TP=-2:LRA=11"]
     else:
-        command += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
-                    "-shortest", "-c:a", "aac", "-b:a", "160k"]
-    command += ["-movflags", "+faststart", str(output)]
+        command += ["-map", "1:a:0", "-shortest"]
+    command += ["-vf", vf, "-c:v", "libx264", "-preset", "medium", "-crf", "19",
+                "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(output)]
     run(command)
 
 
