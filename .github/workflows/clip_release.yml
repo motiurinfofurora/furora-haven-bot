@@ -80,6 +80,11 @@ jobs:
           overwrite_files: true
           make_latest: false
 
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
       - name: Add approved Clip Mode video to the existing Furora_Queue
         env:
           GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
