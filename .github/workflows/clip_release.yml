@@ -92,9 +92,17 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           BATCH_ID: ${{ inputs.batch_id }}
+        id: import
         run: |
+          set -euo pipefail
           python -m pip install --disable-pip-version-check gspread google-auth
-          python clip_queue_import.py
+          python -u clip_queue_import.py | tee clip_import.log
+          queue_row="$(grep -oE 'queue_row=[0-9]+' clip_import.log | tail -1 | cut -d= -f2)"
+          if [[ ! "$queue_row" =~ ^[2-9][0-9]*$ ]]; then
+            echo "Importer did not report a valid Furora_Queue row; publish controls were not sent."
+            exit 1
+          fi
+          echo "queue_row=$queue_row" >> "$GITHUB_OUTPUT"
 
       - name: Notify Telegram with permanent Release link
         if: success()
@@ -104,13 +112,16 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           BATCH_ID: ${{ inputs.batch_id }}
+          QUEUE_ROW: ${{ steps.import.outputs.queue_row }}
         shell: bash
         run: |
           set -euo pipefail
           release_url="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/clip-${BATCH_ID}" --jq .html_url)"
+          reply_markup="$(jq -cn --arg row "$QUEUE_ROW" '{inline_keyboard:[[{text:"⏰ Schedule",callback_data:("SCHEDULE_"+$row)},{text:"⚡ Publish Now",callback_data:("FORCE_"+$row)}]]}')"
           curl --fail --silent --show-error --max-time 20 -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
             --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
-            --data-urlencode "text=✅ Clip approved, added to the existing Furora_Queue, and scheduled through the existing publisher. Release: ${release_url}"
+            --data-urlencode "text=✅ Clip approved and added to the existing Furora_Queue (Row ${QUEUE_ROW}). YouTube, Facebook and Instagram use the legacy publisher; TikTok uses the existing Buffer integration (daily cap: 3). Compliance must be PASS before platform submission. Release: ${release_url}" \
+            --data-urlencode "reply_markup=${reply_markup}"
       - name: Notify Telegram if archive workflow fails
         if: failure()
         env:

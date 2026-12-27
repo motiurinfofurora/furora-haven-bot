@@ -264,6 +264,7 @@ def render(paths, durations, story, root):
          "-c", "copy", "-movflags", "+faststart", str(joined)])
 
     final = root / "furora_clip_preview.mp4"
+    base_video = root / "furora_clip_narrated.mp4"
     voice = str(story.get("voiceover", "")).strip()
     if voice:
         voice_mp3 = root / "voice.mp3"
@@ -272,9 +273,40 @@ def render(paths, durations, story, root):
         run(["ffmpeg", "-y", "-i", str(joined), "-i", str(voice_mp3),
              "-filter_complex", "[0:a]volume=0.30[orig];[orig][1:a]amix=inputs=2:duration=first:dropout_transition=2[a]",
              "-map", "0:v:0", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-             "-movflags", "+faststart", str(final)])
+             "-movflags", "+faststart", str(base_video)])
     else:
-        final.write_bytes(joined.read_bytes())
+        base_video.write_bytes(joined.read_bytes())
+
+    # Match Story Mode branding: keep the story footage clean, then softly
+    # fade the Furora Haven logo over the moving final shot (no hard end card).
+    logo = Path(__file__).with_name("logo.png")
+    bgm = Path(__file__).with_name("bgm.mp3")
+    if not logo.is_file():
+        raise RuntimeError("Furora Haven logo.png is missing from the repository; branded export stopped.")
+    if not bgm.is_file():
+        raise RuntimeError("Furora Haven bgm.mp3 is missing from the repository; branded export stopped.")
+    duration_raw = run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                        "-of", "default=nw=1:nk=1", str(base_video)]).stdout.strip()
+    duration = float(duration_raw or 0)
+    if not 18 <= duration <= 50:
+        raise RuntimeError(f"Pre-outro video duration is invalid: {duration:.1f}s (required 18-50s).")
+    outro_start = max(0.0, duration - 1.15)
+    filter_complex = (
+        "[2:v]scale=760:-1,format=rgba,"
+        "colorkey=0xFFFFFF:0.10:0.08,colorchannelmixer=aa=0.98,"
+        f"fade=t=in:st={outro_start:.3f}:d=0.30:alpha=1[brand];"
+        f"[0:v][brand]overlay=(W-w)/2:(H-h)/2:enable='between(t,{outro_start:.3f},{duration:.3f})'[v];"
+        f"[0:a]atrim=duration={duration:.3f},asetpts=PTS-STARTPTS[original];"
+        f"[1:a]atrim=duration=1.15,asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.25,"
+        "afade=t=out:st=0.45:d=0.70,volume=0.22,"
+        f"adelay={int(outro_start * 1000)}|{int(outro_start * 1000)}[outromusic];"
+        "[original][outromusic]amix=inputs=2:duration=first:dropout_transition=0[a]"
+    )
+    run(["ffmpeg", "-y", "-i", str(base_video), "-i", str(bgm), "-loop", "1", "-i", str(logo),
+         "-filter_complex", filter_complex, "-map", "[v]", "-map", "[a]",
+         "-t", f"{duration:.3f}", "-c:v", "libx264", "-preset", "medium", "-crf", "19",
+         "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
+         "-movflags", "+faststart", str(final)])
     return final
 
 
