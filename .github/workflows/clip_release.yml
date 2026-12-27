@@ -117,10 +117,10 @@ jobs:
         run: |
           set -euo pipefail
           release_url="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/clip-${BATCH_ID}" --jq .html_url)"
-          reply_markup="$(jq -cn --arg row "$QUEUE_ROW" '{inline_keyboard:[[{text:"⏰ Schedule",callback_data:("SCHEDULE_"+$row)},{text:"⚡ Publish Now",callback_data:("FORCE_"+$row)}]]}')"
+          reply_markup="$(jq -cn --arg row "$QUEUE_ROW" '{inline_keyboard:[[{text:"🗓 Schedule at US Peak Time",callback_data:("SCHEDULE_"+$row)},{text:"⚡ Publish Now",callback_data:("FORCE_"+$row)}]]}')"
           curl --fail --silent --show-error --max-time 20 -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
             --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
-            --data-urlencode "text=✅ Clip approved and added to the existing Furora_Queue (Row ${QUEUE_ROW}). YouTube, Facebook and Instagram use the legacy publisher; TikTok uses the existing Buffer integration (daily cap: 3). Compliance must be PASS before platform submission. Release: ${release_url}" \
+            --data-urlencode "text=✅ Clip approved and added to Furora_Queue (Row ${QUEUE_ROW}). Choose Schedule for the existing US peak-time queue, or Publish Now for the next available slot. Maximum 3 episodes per UTC day across platforms; TikTok remains through Buffer. Clip Mode does not require a separate Compliance PASS. Release: ${release_url}" \
             --data-urlencode "reply_markup=${reply_markup}"
       - name: Notify Telegram if archive workflow fails
         if: failure()

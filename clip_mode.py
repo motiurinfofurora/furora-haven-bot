@@ -304,8 +304,9 @@ def render(paths, durations, story, root):
     )
     run(["ffmpeg", "-y", "-i", str(base_video), "-i", str(bgm), "-loop", "1", "-i", str(logo),
          "-filter_complex", filter_complex, "-map", "[v]", "-map", "[a]",
-         "-t", f"{duration:.3f}", "-c:v", "libx264", "-preset", "medium", "-crf", "19",
-         "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
+         "-t", f"{duration:.3f}", "-c:v", "libx264", "-preset", "slow", "-crf", "17",
+         "-profile:v", "high", "-level", "4.1", "-pix_fmt", "yuv420p",
+         "-c:a", "aac", "-b:a", "192k",
          "-movflags", "+faststart", str(final)])
     return final
 
@@ -326,10 +327,13 @@ def validate_final_video(path):
 
 
 def render_one(src, start, duration, output):
-    vf = ("scale=1080:1920:force_original_aspect_ratio=increase,"
+    # High-quality 9:16 upscale for low-resolution Flow/source clips.
+    # Lanczos preserves edges; light denoise controls compression noise before sharpening.
+    vf = ("scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
           "crop=1080:1920,setsar=1,fps=30,"
-          "eq=contrast=1.04:saturation=1.08:brightness=0.004,"
-          "unsharp=5:5:0.35:3:3:0.12")
+          "hqdn3d=1.2:1.2:3.0:3.0,"
+          "eq=contrast=1.035:saturation=1.07:brightness=0.003,"
+          "unsharp=5:5:0.40:3:3:0.15")
     has_audio = bool(run(["ffprobe", "-v", "error", "-select_streams", "a:0",
                           "-show_entries", "stream=index", "-of", "csv=p=0", str(src)]).stdout.strip())
     command = ["ffmpeg", "-y", "-ss", f"{start:.3f}", "-i", str(src)]
@@ -340,8 +344,9 @@ def render_one(src, start, duration, output):
         command += ["-map", "0:a:0", "-af", "loudnorm=I=-18:TP=-2:LRA=11"]
     else:
         command += ["-map", "1:a:0", "-shortest"]
-    command += ["-vf", vf, "-c:v", "libx264", "-preset", "medium", "-crf", "19",
-                "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(output)]
+    command += ["-vf", vf, "-c:v", "libx264", "-preset", "slow", "-crf", "17",
+                "-profile:v", "high", "-level", "4.1", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(output)]
     run(command)
 
 

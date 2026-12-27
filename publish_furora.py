@@ -1,7 +1,7 @@
 """
-Furora Haven publisher with a fail-closed Compliance Gate.
-Only queue rows whose Compliance Status is exactly PASS can publish.
-A forced row selection does not override this requirement.
+Furora Haven publisher.
+Story Mode retains its fail-closed Compliance Gate. Clip Mode rows may publish
+after explicit Telegram operator approval; platform safety and duplicate protection remain active.
 """
 
 import os
@@ -56,7 +56,7 @@ def get_spreadsheet():
 
 
 def get_settings(ss):
-    defaults = {"daily_publish_limit": 2, "max_daily_cap": 3, "stagger_minutes": 90}
+    defaults = {"daily_publish_limit": 3, "max_daily_cap": 3, "stagger_minutes": 90}
     try:
         ws = ss.worksheet(SETTINGS_SHEET)
         for r in ws.get_all_values()[1:]:
@@ -610,33 +610,42 @@ def main():
         status = get_val(r, hmap, "Status")
         is_forced = status == "FORCE_PUBLISH" or (FORCE_ROW and str(row_num) == FORCE_ROW)
 
-        if not is_forced:
-            if status not in {"APPROVED", "SCHEDULED"}:
-                continue
-            row_already_started_today = row_num in started_today_rows
-            if started_today >= daily_limit and not row_already_started_today:
-                print(f"Daily episode limit ({daily_limit}) reached; no new episode will start until next UTC day.")
-                return
-            due = parse_utc(get_val(r, hmap, "Target Publish Slot (UTC)"))
-            if due is None or now_utc < due:
-                continue
-        # Fail-closed gate: FORCE_ROW/FORCE_PUBLISH never bypass compliance.
+        if status not in {"APPROVED", "SCHEDULED", "FORCE_PUBLISH"} and not (FORCE_ROW and str(row_num) == FORCE_ROW):
+            continue
+        row_already_started_today = row_num in started_today_rows
+        if started_today >= daily_limit and not row_already_started_today:
+            print(f"Daily episode limit ({daily_limit}) reached; no new episode will start until next UTC day.")
+            if is_forced:
+                update_cells(ws, row_num, hmap, {
+                    "Status": "SCHEDULED",
+                    "Last Error": f"Daily publishing limit ({daily_limit}) reached; deferred to its next scheduled slot."
+                })
+            return
+        due = parse_utc(get_val(r, hmap, "Target Publish Slot (UTC)"))
+        if not is_forced and (due is None or now_utc < due):
+            continue
+        # Clip Mode has a distinct, explicit Telegram approval action. Do not
+        # require a second manual PASS field for those approved FH_CLIP_ rows.
+        story_id = get_val(r, hmap, "Story ID")
+        approval_status = get_val(r, hmap, "Approval Status").strip().upper()
+        is_approved_clip = story_id.startswith("FH_CLIP_") and approval_status == "APPROVED"
         compliance_status = get_val(r, hmap, "Compliance Status").strip().upper()
         if compliance_status != "PASS":
-            compliance_issues = get_val(r, hmap, "Compliance Issues", "No details recorded.")
-            message = (
-                f"Compliance Gate blocked row {row_num}: status={compliance_status or 'MISSING'}. "
-                f"Issues: {compliance_issues[:500]}"
-            )
-            print(message)
-            update_cells(ws, row_num, hmap, {"Last Error": message[:900]})
-            notify_telegram(
-                f"⛔ <b>Publishing blocked by Compliance Gate (Row {row_num})</b>\n"
-                f"Compliance Status: {compliance_status or 'MISSING'}\n"
-                f"{compliance_issues[:650]}\n"
-                "Resolve the review items and set Compliance Status to PASS only after verification."
-            )
-            continue
+            if not is_approved_clip:
+                compliance_issues = get_val(r, hmap, "Compliance Issues", "No details recorded.")
+                message = (
+                    f"Compliance Gate blocked row {row_num}: status={compliance_status or 'MISSING'}. "
+                    f"Issues: {compliance_issues[:500]}"
+                )
+                print(message)
+                update_cells(ws, row_num, hmap, {"Last Error": message[:900]})
+                notify_telegram(
+                    f"⛔ <b>Publishing blocked by Compliance Gate (Row {row_num})</b>\n"
+                    f"Compliance Status: {compliance_status or 'MISSING'}\n"
+                    f"{compliance_issues[:650]}\n"
+                    "Resolve the review items and set Compliance Status to PASS only after verification."
+                )
+                continue
 
         preflight_states = [
             ("YouTube", get_val(r, hmap, "YouTube Status")),

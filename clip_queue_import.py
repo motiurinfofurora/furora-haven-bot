@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Import an approved Clip Mode edit into the existing Furora_Queue.
+"""Import a Telegram-approved Clip Mode edit into the existing Furora_Queue.
 
-The existing publisher remains the only publishing engine. Compliance is
-intentionally REVIEW until the operator verifies rights/preflight in Sheets.
+The Telegram Approve Edit action is the operator's publishing authorization.
+Clip Mode uses the existing publisher; Story Mode retains its separate compliance gate.
 """
 import json
 import os
@@ -199,33 +199,38 @@ def main():
             "Instagram Status": "PENDING",
             "TikTok Status": "PENDING",
             "Cleanup Status": "WAITING",
-            "Compliance Status": "REVIEW",
-            "Safety Check": "REVIEW",
-            "Originality Check": "REVIEW",
-            "Copyright Check": "REVIEW",
-            "Metadata Check": "REVIEW",
-            "Platform Preflight": "REVIEW",
-            "Compliance Issues": (
-                "Clip Mode import: verify source-footage rights/licensing, factual story accuracy, "
-                "AI disclosure and platform preflight. Set Compliance Status to PASS only after review."
-            ),
+            "Compliance Status": "NOT_REQUIRED",
+            "Safety Check": "NOT_REQUIRED",
+            "Originality Check": "NOT_REQUIRED",
+            "Copyright Check": "NOT_REQUIRED",
+            "Metadata Check": "NOT_REQUIRED",
+            "Platform Preflight": "NOT_REQUIRED",
+            "Compliance Issues": "Telegram operator approved this Clip Mode video for publishing.",
             "Last Error": "",
         }
         row_values = [record.get(header, "") for header in headers]
         queue.append_row(row_values, value_input_option="USER_ENTERED")
         queue_row = len(queue.get_all_values())
 
+    # Telegram approval is the explicit operator authorization for this Clip Mode item.
+    # Update existing rows too, so an idempotent retry cannot leave the item blocked.
+    queue.update_cell(queue_row, headers.index("Status") + 1, "SCHEDULED")
+    queue.update_cell(queue_row, headers.index("Approval Status") + 1, "APPROVED")
+    queue.update_cell(queue_row, headers.index("Compliance Status") + 1, "NOT_REQUIRED")
+    queue.update_cell(queue_row, headers.index("Compliance Issues") + 1,
+                      "Telegram operator approved this Clip Mode video for publishing.")
+
     # Sync every source clip row only after the single edited video is safely saved.
     for clip_row in matching_clip_rows:
         clip.update_cell(clip_row, cmap["Status"], "QUEUED_FOR_PUBLISH")
-        clip.update_cell(clip_row, cmap["Publish Status"], "SCHEDULED")
+        clip.update_cell(clip_row, cmap["Publish Status"], "APPROVED_FOR_PUBLISH")
         clip.update_cell(clip_row, cmap["Furora Queue Row"], queue_row)
         if cmap.get("Last Error"):
             clip.update_cell(clip_row, cmap["Last Error"], "")
 
     print(
         f"CLIP_IMPORTED batch={BATCH} source_clip_rows={len(matching_clip_rows)} "
-        f"queue_row={queue_row} status=SCHEDULED compliance=REVIEW release_id={release['id']}"
+        f"queue_row={queue_row} status=SCHEDULED approval=TELEGRAM compliance=NOT_REQUIRED release_id={release['id']}"
     )
 
 
