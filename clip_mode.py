@@ -18,8 +18,8 @@ from pathlib import Path
 import requests
 from PIL import Image, ImageDraw
 
-BOT = os.environ["TELEGRAM_BOT_TOKEN"]
-CHAT = os.environ["TELEGRAM_CHAT_ID"]
+BOT = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+CHAT = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 API = f"https://api.telegram.org/bot{BOT}"
 MAX_BYTES = 20 * 1024 * 1024
@@ -38,6 +38,20 @@ def tg(method, **data):
     if not payload.get("ok"):
         raise RuntimeError(f"Telegram {method} failed: {payload}")
     return payload["result"]
+
+
+def notify_progress(stage, detail=""):
+    """Send a short Telegram heartbeat; never let notification failure hide the real stage."""
+    if not BOT or not CHAT:
+        print(f"CLIP_PROGRESS stage={stage} detail={detail}", flush=True)
+        return
+    message = f"⏳ <b>Furora Haven Clip Mode</b>\\nStage: {html.escape(str(stage))}"
+    if detail:
+        message += "\\n" + html.escape(str(detail)[:700])
+    try:
+        tg("sendMessage", chat_id=CHAT, text=message, parse_mode="HTML")
+    except Exception as exc:
+        print(f"CLIP_PROGRESS_NOTIFY_FAILED stage={stage}: {type(exc).__name__}: {exc}", flush=True)
 
 
 def gemini(parts, label):
@@ -451,14 +465,21 @@ def render_one(src, start, duration, output):
 
 def main():
     batch = os.environ.get("CLIP_BATCH_ID", "unknown")
-    items = json.loads(os.environ["CLIP_FILES_JSON"])
-    if not 1 <= len(items) <= 5:
+    if not BOT or not CHAT:
+        raise RuntimeError("TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID is missing in GitHub Actions secrets.")
+    raw_items = os.environ.get("CLIP_FILES_JSON", "").strip()
+    if not raw_items:
+        raise RuntimeError("CLIP_FILES_JSON input is empty; Telegram clip IDs were not passed to the worker.")
+    items = json.loads(raw_items)
+    if not isinstance(items, list) or not 1 <= len(items) <= 5:
         raise ValueError("Clip Mode accepts 1–5 videos per batch.")
+    notify_progress("Worker started", f"Batch: {batch} • Clips received: {len(items)}. I am checking the uploads now.")
     with tempfile.TemporaryDirectory(prefix="furora-private-clip-") as td:
         root = Path(td)
         sources, durations, frame_sets = [], [], []
         seen_hashes = set()
         for i, item in enumerate(items, 1):
+            notify_progress("Downloading clips", f"Batch {batch}: downloading clip {i}/{len(items)}.")
             meta = tg("getFile", file_id=item["file_id"])
             rel = meta.get("file_path", "")
             if not rel:
@@ -490,7 +511,9 @@ def main():
                 f"Received only {total_source_duration:.1f}s of source footage. "
                 "Furora Haven Shorts must be at least 18 seconds; send more clips in the same batch."
             )
+        notify_progress("Analyzing footage", f"Downloaded {len(sources)} clips ({total_source_duration:.1f}s). Gemini is inspecting the actual footage.")
         analysis = analyze_clips(sources, durations, frame_sets)
+        notify_progress("Building story", "Visual analysis is complete. Creating a footage-grounded edit plan.")
         story = create_footage_story(analysis, total_source_duration)
         story["clip_scores"] = {
             str(item.get("clip_number", i + 1)): (
@@ -499,8 +522,10 @@ def main():
             )
             for i, item in enumerate(analysis)
         }
+        notify_progress("Rendering video", "Story plan is ready. Rendering the 9:16 Short; this can take several minutes.")
         preview = render(sources, durations, story, root)
         final_specs = validate_final_video(preview)
+        notify_progress("Render complete", f"Video validated: {final_specs['duration']:.1f}s • {final_specs['width']}×{final_specs['height']}. Sending your preview.")
 
         # Keep a short-lived private Actions artifact as a recovery copy.
         # The runner workspace is not a public URL and is never used for publishing.
@@ -548,15 +573,21 @@ def main():
             response.raise_for_status()
             if not response.json().get("ok"):
                 raise RuntimeError(f"Telegram preview upload failed: {response.text[:400]}")
-        print(f"FURORA_CLIP_PREVIEW_SENT batch={batch} clips={len(sources)} story_type={story.get('story_type')}")
+        print(f"FURORA_CLIP_PREVIEW_SENT batch={batch} clips={len(sources)} story_type={story.get('story_type')}", flush=True)
+        notify_progress("Preview sent", f"Batch {batch}: preview is ready. Please review it in Telegram.")
 
 
 if __name__ == "__main__":
     try:
         main()
     except Exception as exc:
-        message = f"❌ Clip Mode failed safely: {str(exc)[:900]}"
-        try:
-            tg("sendMessage", chat_id=CHAT, text=message)
-        finally:
-            raise
+        batch = os.environ.get("CLIP_BATCH_ID", "unknown")
+        detail = f"{type(exc).__name__}: {str(exc)}"
+        print(f"FURORA_CLIP_FAILED batch={batch} {detail}", flush=True)
+        if BOT and CHAT:
+            try:
+                tg("sendMessage", chat_id=CHAT,
+                   text=f"❌ <b>Furora Haven Clip Mode failed</b>\\nBatch: <code>{html.escape(batch)}</code>\\nStage error: <code>{html.escape(detail[:1200])}</code>\\nNo video was published.")
+            except Exception as notify_exc:
+                print(f"CLIP_FAILURE_NOTIFY_FAILED: {type(notify_exc).__name__}: {notify_exc}", flush=True)
+        raise
