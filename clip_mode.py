@@ -239,6 +239,21 @@ def render(paths, durations, story, root):
     return final
 
 
+def validate_final_video(path):
+    raw = run(["ffprobe", "-v", "error", "-show_entries",
+               "format=duration:stream=codec_type,width,height",
+               "-of", "json", str(path)]).stdout
+    info = json.loads(raw)
+    duration = float(info.get("format", {}).get("duration", 0) or 0)
+    video = next((s for s in info.get("streams", []) if s.get("codec_type") == "video"), {})
+    width, height = int(video.get("width", 0)), int(video.get("height", 0))
+    if not 18 <= duration <= 50:
+        raise RuntimeError(f"Final Short duration validation failed: {duration:.1f}s (required 18-50s).")
+    if width != 1080 or height != 1920:
+        raise RuntimeError(f"Final Short dimensions validation failed: {width}x{height} (required 1080x1920).")
+    return {"duration": round(duration, 2), "width": width, "height": height}
+
+
 def render_one(src, start, duration, output):
     vf = ("scale=1080:1920:force_original_aspect_ratio=increase,"
           "crop=1080:1920,setsar=1,fps=30,"
@@ -310,6 +325,7 @@ def main():
             for i, item in enumerate(analysis)
         }
         preview = render(sources, durations, story, root)
+        final_specs = validate_final_video(preview)
 
         # Keep a short-lived private Actions artifact as a recovery copy.
         # The runner workspace is not a public URL and is never used for publishing.
@@ -329,6 +345,10 @@ def main():
                          for i, c in enumerate(analysis, 1))
             + f"\n\n📝 <b>{html.escape(str(story.get('title', 'Animal Moments'))[:180])}</b>"
             + f"\nType: {html.escape(str(story.get('story_type', 'honest_montage')))}"
+            + f"\nHook: Clip {html.escape(str(story.get('hook_clip', 'N/A')))} "
+              f"({float(story.get('hook_start_seconds', 0) or 0):.1f}s–{float(story.get('hook_end_seconds', 0) or 0):.1f}s)"
+            + f"\nEdit order: {html.escape(str(story.get('clip_order', 'AI-selected segment order')))}"
+            + f"\nFinal: {final_specs['duration']:.1f}s • {final_specs['width']}×{final_specs['height']}"
             + f"\nStory: {html.escape(str(story.get('evidence_summary', ''))[:700])}"
             + "\n\nPreview only — nothing has been published."
         )
