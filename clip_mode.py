@@ -45,9 +45,9 @@ def notify_progress(stage, detail=""):
     if not BOT or not CHAT:
         print(f"CLIP_PROGRESS stage={stage} detail={detail}", flush=True)
         return
-    message = f"⏳ <b>Furora Haven Clip Mode</b>\\nStage: {html.escape(str(stage))}"
+    message = f"⏳ <b>Furora Haven Clip Mode</b>\nStage: {html.escape(str(stage))}"
     if detail:
-        message += "\\n" + html.escape(str(detail)[:700])
+        message += "\n" + html.escape(str(detail)[:700])
     try:
         tg("sendMessage", chat_id=CHAT, text=message, parse_mode="HTML")
     except Exception as exc:
@@ -587,7 +587,7 @@ if __name__ == "__main__":
         if BOT and CHAT:
             try:
                 tg("sendMessage", chat_id=CHAT,
-                   text=f"❌ <b>Furora Haven Clip Mode failed</b>\\nBatch: <code>{html.escape(batch)}</code>\\nStage error: <code>{html.escape(detail[:1200])}</code>\\nNo video was published.")
+                   text=f"❌ <b>Furora Haven Clip Mode failed</b>\nBatch: <code>{html.escape(batch)}</code>\nStage error: <code>{html.escape(detail[:1200])}</code>\nNo video was published.")
             except Exception as notify_exc:
                 print(f"CLIP_FAILURE_NOTIFY_FAILED: {type(notify_exc).__name__}: {notify_exc}", flush=True)
         raise
