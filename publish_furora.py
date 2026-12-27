@@ -56,7 +56,7 @@ def get_spreadsheet():
 
 
 def get_settings(ss):
-    defaults = {"daily_publish_limit": 2, "max_daily_cap": 3, "stagger_minutes": 90}
+    defaults = {"daily_publish_limit": 3, "max_daily_cap": 3, "stagger_minutes": 90}
     try:
         ws = ss.worksheet(SETTINGS_SHEET)
         for r in ws.get_all_values()[1:]:
@@ -610,16 +610,20 @@ def main():
         status = get_val(r, hmap, "Status")
         is_forced = status == "FORCE_PUBLISH" or (FORCE_ROW and str(row_num) == FORCE_ROW)
 
-        if not is_forced:
-            if status not in {"APPROVED", "SCHEDULED"}:
-                continue
-            row_already_started_today = row_num in started_today_rows
-            if started_today >= daily_limit and not row_already_started_today:
-                print(f"Daily episode limit ({daily_limit}) reached; no new episode will start until next UTC day.")
-                return
-            due = parse_utc(get_val(r, hmap, "Target Publish Slot (UTC)"))
-            if due is None or now_utc < due:
-                continue
+        if status not in {"APPROVED", "SCHEDULED", "FORCE_PUBLISH"} and not (FORCE_ROW and str(row_num) == FORCE_ROW):
+            continue
+        row_already_started_today = row_num in started_today_rows
+        if started_today >= daily_limit and not row_already_started_today:
+            print(f"Daily episode limit ({daily_limit}) reached; no new episode will start until next UTC day.")
+            if is_forced:
+                update_cells(ws, row_num, hmap, {
+                    "Status": "SCHEDULED",
+                    "Last Error": f"Daily publishing limit ({daily_limit}) reached; deferred to its next scheduled slot."
+                })
+            return
+        due = parse_utc(get_val(r, hmap, "Target Publish Slot (UTC)"))
+        if not is_forced and (due is None or now_utc < due):
+            continue
         # Clip Mode has a distinct, explicit Telegram approval action. Do not
         # require a second manual PASS field for those approved FH_CLIP_ rows.
         story_id = get_val(r, hmap, "Story ID")
