@@ -34,6 +34,7 @@ jobs:
           python -m pip install --disable-pip-version-check requests edge-tts Pillow
           python -c "from PIL import Image, ImageDraw; print('Pillow import OK:', Image.__version__)"
       - name: Analyze private clips, build footage-grounded story and render preview
+        id: render_worker
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -42,6 +43,19 @@ jobs:
           CLIP_FILES_JSON: ${{ inputs.files_json }}
           CLIP_QUEUE_ROW: ${{ inputs.queue_row }}
         run: python -u clip_mode.py
+      - name: Notify Telegram if Clip Mode fails outside the worker
+        if: failure() && steps.render_worker.outcome != 'failure'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          BATCH_ID: ${{ inputs.batch_id }}
+        shell: bash
+        run: |
+          if [ -n "${TELEGRAM_BOT_TOKEN:-}" ] && [ -n "${TELEGRAM_CHAT_ID:-}" ]; then
+            curl --fail --silent --show-error --max-time 20 -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+              --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+              --data-urlencode "text=⚠️ Furora Haven Clip Mode failed outside the render worker. Batch: ${BATCH_ID}. Check GitHub Actions logs for checkout, dependency installation, or artifact handling errors. No video was published."
+          fi
       - name: Store private preview artifact for short-term recovery
         if: always()
         uses: actions/upload-artifact@v4
