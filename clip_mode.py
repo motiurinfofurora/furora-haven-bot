@@ -55,7 +55,26 @@ def gemini(parts, label):
                 continue
             response.raise_for_status()
             body = response.json()
-            text = "".join(p.get("text", "") for p in body["candidates"][0]["content"]["parts"])
+            candidates = body.get("candidates") or []
+            if not candidates:
+                prompt_feedback = body.get("promptFeedback") or {}
+                raise RuntimeError(
+                    f"{model} returned no candidates; prompt feedback: "
+                    f"{json.dumps(prompt_feedback, ensure_ascii=False)[:300]}"
+                )
+            content = candidates[0].get("content") or {}
+            response_parts = content.get("parts") or []
+            text = "".join(
+                str(part.get("text", "")) for part in response_parts
+                if isinstance(part, dict) and part.get("text")
+            ).strip()
+            if not text:
+                raise RuntimeError(f"{model} returned an empty text response.")
+            # Gemini may wrap JSON in Markdown fences. Strip only the outer fence.
+            if text.startswith("```"):
+                text = text.split("\n", 1)[-1]
+                if text.rstrip().endswith("```"):
+                    text = text.rstrip()[:-3].strip()
             return json.loads(text)
         except Exception as exc:
             last = exc
@@ -105,9 +124,22 @@ def analyze_clips(paths, durations, frame_sets):
             parts.append({"inline_data": {"mime_type": "image/jpeg",
                                           "data": base64.b64encode(sample["path"].read_bytes()).decode("ascii")}})
     result = gemini(parts, "timestamped visual and highlight analysis")
-    clips = result.get("clips")
+    # Models sometimes return the requested clips array directly instead of
+    # wrapping it in {"clips": [...]}. Accept both shapes, but validate strictly.
+    if isinstance(result, list):
+        clips = result
+    elif isinstance(result, dict):
+        clips = result.get("clips")
+    else:
+        clips = None
     if not isinstance(clips, list) or len(clips) != len(paths):
-        raise RuntimeError("Gemini visual analysis returned an incomplete clip-by-clip report.")
+        actual = type(result).__name__
+        raise RuntimeError(
+            "Gemini visual analysis returned an invalid clip report "
+            f"(expected a {len(paths)}-item list or an object containing 'clips'; got {actual})."
+        )
+    if not all(isinstance(item, dict) for item in clips):
+        raise RuntimeError("Gemini visual analysis included a non-object clip entry.")
     return clips
 
 
@@ -131,8 +163,15 @@ def create_footage_story(analysis, total_duration):
     )
     story = gemini([{"text": prompt + "\nTIMESTAMPED OBSERVED FOOTAGE REPORT:\n" +
                      json.dumps(analysis, ensure_ascii=False)}], "story order, highlight hook and segment edit plan")
+    # A one-item JSON array is a common model formatting variation.
+    if isinstance(story, list) and len(story) == 1 and isinstance(story[0], dict):
+        story = story[0]
+    if not isinstance(story, dict):
+        raise RuntimeError("The editor returned an invalid story response; expected a JSON object.")
     if not isinstance(story.get("segments"), list) or not story["segments"]:
         raise RuntimeError("The editor did not return a usable timestamped segment plan.")
+    if not all(isinstance(item, dict) for item in story["segments"]):
+        raise RuntimeError("The editor returned an invalid segment entry; each segment must be a JSON object.")
     return story
 
 
