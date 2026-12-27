@@ -2182,7 +2182,7 @@ function handleFuroraCallback_(cb) {
             if (clipMap["Last Error"]) clipSheet.getRange(i + 1, clipMap["Last Error"]).clearContent();
           }
           editFuroraMarkup_(chatId, msg.message_id, { inline_keyboard: [] });
-          sendFuroraMsg_(chatId, "✅ Clip edit APPROVED। Final ভিডিও GitHub Release-এ স্থায়ীভাবে সংরক্ষণের কাজ শুরু হয়েছে। Release তৈরি হলে লিংক পাঠানো হবে।\n\nএটি এখনো YouTube/Facebook/Instagram-এ প্রকাশ নয়।");
+          sendFuroraMsg_(chatId, "✅ Clip edit APPROVED। ভিডিও GitHub Release-এ সংরক্ষণ করে একই Furora_Queue-তে যুক্ত করার কাজ শুরু হয়েছে। এরপর আগের Shorts Publisher-এর schedule অনুযায়ী যাবে।\n\nনিরাপত্তার জন্য নতুন Clip row-তে Compliance Status প্রথমে REVIEW থাকবে। ফুটেজের অধিকার/লাইসেন্স ও disclosure যাচাই করে PASS না করা পর্যন্ত কোনো প্ল্যাটফর্মে প্রকাশ হবে না।");
         } catch (archiveErr) {
           const detail = String(archiveErr && archiveErr.message ? archiveErr.message : archiveErr).substring(0, 500);
           for (let i = 1; i < clipValues.length; i++) {
