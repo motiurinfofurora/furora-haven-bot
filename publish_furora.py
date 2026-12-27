@@ -138,7 +138,7 @@ def should_disclose_ai(disclosure_flag: str, topic: str, mood: str) -> bool:
     )
 
 
-METADATA_VERSION = "us_platform_v4_tiktok"
+METADATA_VERSION = "us_platform_v5_tiktok_disclosure"
 
 
 def metadata_source_hash(raw_title: str, script_text: str, topic_text: str, mood_text: str, disclosure_flag: str) -> str:
