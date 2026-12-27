@@ -139,20 +139,29 @@ def main():
         row_num for row_num, row in enumerate(clip_rows[1:], start=2)
         if cmap["Batch ID"] - 1 < len(row) and row[cmap["Batch ID"] - 1].strip() == BATCH
     ]
-    if len(matching_clip_rows) != 1:
+    if not matching_clip_rows:
         raise RuntimeError(
-            f"Expected exactly one Furora_Clip_Queue row for batch {BATCH}; found {len(matching_clip_rows)}. "
+            f"No Furora_Clip_Queue rows found for batch {BATCH}. "
             "No Furora_Queue row was created."
         )
-    clip_row = matching_clip_rows[0]
-    clip_values = clip_rows[clip_row - 1]
-    approval = clip_values[cmap["Approval Status"] - 1].strip().upper()
-    clip_status = clip_values[cmap["Status"] - 1].strip().upper()
-    if approval != "APPROVED" or clip_status not in {"ARCHIVE_QUEUED", "QUEUED_FOR_PUBLISH"}:
+
+    # A Telegram media album intentionally creates one intake row per source clip.
+    # Validate every row in the batch, then import the edited album as ONE publishable video.
+    invalid_rows = []
+    for clip_row in matching_clip_rows:
+        clip_values = clip_rows[clip_row - 1]
+        approval = clip_values[cmap["Approval Status"] - 1].strip().upper()
+        clip_status = clip_values[cmap["Status"] - 1].strip().upper()
+        if approval != "APPROVED" or clip_status not in {"ARCHIVE_QUEUED", "QUEUED_FOR_PUBLISH"}:
+            invalid_rows.append(
+                f"row {clip_row}: Approval Status={approval or 'MISSING'}, "
+                f"Status={clip_status or 'MISSING'}"
+            )
+    if invalid_rows:
         raise RuntimeError(
-            f"Clip batch {BATCH} is not in an approved archive state "
-            f"(Approval Status={approval or 'MISSING'}, Status={clip_status or 'MISSING'}). "
-            "No Furora_Queue row was created."
+            f"Clip batch {BATCH} is not fully approved for archive: "
+            + "; ".join(invalid_rows[:8])
+            + ". No Furora_Queue row was created."
         )
     if "Furora Queue Row" not in cmap:
         clip.add_cols(1)
@@ -206,14 +215,18 @@ def main():
         queue.append_row(row_values, value_input_option="USER_ENTERED")
         queue_row = len(queue.get_all_values())
 
-    # Sync the validated source row only after the existing Furora_Queue row is safely saved.
-    clip.update_cell(clip_row, cmap["Status"], "QUEUED_FOR_PUBLISH")
-    clip.update_cell(clip_row, cmap["Publish Status"], "SCHEDULED")
-    clip.update_cell(clip_row, cmap["Furora Queue Row"], queue_row)
-    if cmap.get("Last Error"):
-        clip.update_cell(clip_row, cmap["Last Error"], "")
+    # Sync every source clip row only after the single edited video is safely saved.
+    for clip_row in matching_clip_rows:
+        clip.update_cell(clip_row, cmap["Status"], "QUEUED_FOR_PUBLISH")
+        clip.update_cell(clip_row, cmap["Publish Status"], "SCHEDULED")
+        clip.update_cell(clip_row, cmap["Furora Queue Row"], queue_row)
+        if cmap.get("Last Error"):
+            clip.update_cell(clip_row, cmap["Last Error"], "")
 
-    print(f"CLIP_IMPORTED batch={BATCH} queue_row={queue_row} status=SCHEDULED compliance=REVIEW release_id={release['id']}")
+    print(
+        f"CLIP_IMPORTED batch={BATCH} source_clip_rows={len(matching_clip_rows)} "
+        f"queue_row={queue_row} status=SCHEDULED compliance=REVIEW release_id={release['id']}"
+    )
 
 
 if __name__ == "__main__":
