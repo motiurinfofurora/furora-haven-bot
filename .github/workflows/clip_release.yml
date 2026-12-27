@@ -117,11 +117,9 @@ jobs:
         run: |
           set -euo pipefail
           release_url="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/clip-${BATCH_ID}" --jq .html_url)"
-          reply_markup="$(jq -cn --arg row "$QUEUE_ROW" '{inline_keyboard:[[{text:"⏰ Schedule",callback_data:("SCHEDULE_"+$row)},{text:"⚡ Publish Now",callback_data:("FORCE_"+$row)}]]}')"
           curl --fail --silent --show-error --max-time 20 -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
             --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
-            --data-urlencode "text=✅ Clip approved and added to the existing Furora_Queue (Row ${QUEUE_ROW}). YouTube, Facebook and Instagram use the legacy publisher; TikTok uses the existing Buffer integration (daily cap: 3). Compliance must be PASS before platform submission. Release: ${release_url}" \
-            --data-urlencode "reply_markup=${reply_markup}"
+            --data-urlencode "text=🚀 Clip approved and imported to Furora_Queue (Row ${QUEUE_ROW}). Your Telegram Approve Edit action is the publishing authorization; no separate Compliance PASS is needed for Clip Mode. The existing publisher will start on its next scheduled run: YouTube, Facebook and Instagram, then TikTok through Buffer (daily cap: 3). Release: ${release_url}"
       - name: Notify Telegram if archive workflow fails
         if: failure()
         env:
