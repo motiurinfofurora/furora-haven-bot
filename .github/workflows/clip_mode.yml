@@ -30,7 +30,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg
       - name: Install Clip Mode dependencies
-        run: python -m pip install --disable-pip-version-check requests edge-tts Pillow
+        run: |
+          python -m pip install --disable-pip-version-check requests edge-tts Pillow
           python -c "from PIL import Image, ImageDraw; print('Pillow import OK:', Image.__version__)"
       - name: Analyze private clips, build footage-grounded story and render preview
         env:
