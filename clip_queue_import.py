@@ -126,6 +126,39 @@ def main():
     if missing:
         raise RuntimeError("Furora_Queue missing required columns: " + ", ".join(missing))
 
+    # Preflight the source Clip Queue row before creating any Furora_Queue record.
+    clip = ss.worksheet(CLIP_SHEET)
+    clip_headers = [str(h).strip() for h in clip.row_values(1)]
+    required_clip = ["Batch ID", "Status", "Approval Status", "Publish Status"]
+    missing_clip = [name for name in required_clip if name not in clip_headers]
+    if missing_clip:
+        raise RuntimeError("Furora_Clip_Queue missing required columns: " + ", ".join(missing_clip))
+    cmap = {h: i + 1 for i, h in enumerate(clip_headers)}
+    clip_rows = clip.get_all_values()
+    matching_clip_rows = [
+        row_num for row_num, row in enumerate(clip_rows[1:], start=2)
+        if cmap["Batch ID"] - 1 < len(row) and row[cmap["Batch ID"] - 1].strip() == BATCH
+    ]
+    if len(matching_clip_rows) != 1:
+        raise RuntimeError(
+            f"Expected exactly one Furora_Clip_Queue row for batch {BATCH}; found {len(matching_clip_rows)}. "
+            "No Furora_Queue row was created."
+        )
+    clip_row = matching_clip_rows[0]
+    clip_values = clip_rows[clip_row - 1]
+    approval = clip_values[cmap["Approval Status"] - 1].strip().upper()
+    clip_status = clip_values[cmap["Status"] - 1].strip().upper()
+    if approval != "APPROVED" or clip_status not in {"ARCHIVE_QUEUED", "QUEUED_FOR_PUBLISH"}:
+        raise RuntimeError(
+            f"Clip batch {BATCH} is not in an approved archive state "
+            f"(Approval Status={approval or 'MISSING'}, Status={clip_status or 'MISSING'}). "
+            "No Furora_Queue row was created."
+        )
+    if "Furora Queue Row" not in cmap:
+        clip.add_cols(1)
+        clip.update_cell(1, len(clip_headers) + 1, "Furora Queue Row")
+        cmap["Furora Queue Row"] = len(clip_headers) + 1
+
     story_id = "FH_CLIP_" + BATCH
     existing = queue.get_all_values()
     story_col = headers.index("Story ID")
@@ -173,24 +206,12 @@ def main():
         queue.append_row(row_values, value_input_option="USER_ENTERED")
         queue_row = len(queue.get_all_values())
 
-    try:
-        clip = ss.worksheet(CLIP_SHEET)
-        clip_headers = [str(h).strip() for h in clip.row_values(1)]
-        if "Furora Queue Row" not in clip_headers:
-            clip.add_cols(1)
-            clip.update_cell(1, len(clip_headers) + 1, "Furora Queue Row")
-            clip_headers.append("Furora Queue Row")
-        cmap = {h: i + 1 for i, h in enumerate(clip_headers)}
-        rows = clip.get_all_values()
-        for row_num, row in enumerate(rows[1:], start=2):
-            if cmap.get("Batch ID") and cmap["Batch ID"] - 1 < len(row) and row[cmap["Batch ID"] - 1] == BATCH:
-                clip.update_cell(row_num, cmap["Status"], "QUEUED_FOR_PUBLISH")
-                clip.update_cell(row_num, cmap["Publish Status"], "SCHEDULED")
-                clip.update_cell(row_num, cmap["Furora Queue Row"], queue_row)
-                if cmap.get("Last Error"):
-                    clip.update_cell(row_num, cmap["Last Error"], "")
-    except Exception as exc:
-        raise RuntimeError(f"Queue row {queue_row} was saved, but Clip Queue status sync failed: {exc}") from exc
+    # Sync the validated source row only after the existing Furora_Queue row is safely saved.
+    clip.update_cell(clip_row, cmap["Status"], "QUEUED_FOR_PUBLISH")
+    clip.update_cell(clip_row, cmap["Publish Status"], "SCHEDULED")
+    clip.update_cell(clip_row, cmap["Furora Queue Row"], queue_row)
+    if cmap.get("Last Error"):
+        clip.update_cell(clip_row, cmap["Last Error"], "")
 
     print(f"CLIP_IMPORTED batch={BATCH} queue_row={queue_row} status=SCHEDULED compliance=REVIEW release_id={release['id']}")
 
