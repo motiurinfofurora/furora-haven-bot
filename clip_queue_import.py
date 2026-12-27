@@ -188,7 +188,7 @@ def main():
             "Action & Visual Prompts": json.dumps(analysis, ensure_ascii=False),
             "Pixabay Keywords": "Clip Mode approved footage",
             "AI Disclosure": "AI_ASSISTED_DISCLOSE",
-            "Status": "FORCE_PUBLISH",
+            "Status": "SCHEDULED",
             "Video Status": "READY",
             "Approval Status": "APPROVED",
             "Target Publish Slot (UTC)": slot,
@@ -214,7 +214,7 @@ def main():
 
     # Telegram approval is the explicit operator authorization for this Clip Mode item.
     # Update existing rows too, so an idempotent retry cannot leave the item blocked.
-    queue.update_cell(queue_row, headers.index("Status") + 1, "FORCE_PUBLISH")
+    queue.update_cell(queue_row, headers.index("Status") + 1, "SCHEDULED")
     queue.update_cell(queue_row, headers.index("Approval Status") + 1, "APPROVED")
     queue.update_cell(queue_row, headers.index("Compliance Status") + 1, "NOT_REQUIRED")
     queue.update_cell(queue_row, headers.index("Compliance Issues") + 1,
@@ -230,7 +230,7 @@ def main():
 
     print(
         f"CLIP_IMPORTED batch={BATCH} source_clip_rows={len(matching_clip_rows)} "
-        f"queue_row={queue_row} status=FORCE_PUBLISH approval=TELEGRAM compliance=NOT_REQUIRED release_id={release['id']}"
+        f"queue_row={queue_row} status=SCHEDULED approval=TELEGRAM compliance=NOT_REQUIRED release_id={release['id']}"
     )
 
 
