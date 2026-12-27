@@ -235,10 +235,12 @@ def generate_platform_metadata(raw_title: str, script_text: str, disclose_ai: bo
             tags = list(dict.fromkeys(str(t).strip() for t in tags if str(t).strip()))[:12]
             if not title or not desc or not fb or not ig or len(tags) < 5:
                 continue
-            if not tt or len(re.findall(r"(?<!\\w)#[A-Za-z0-9_]+", tt)) != 5:
+            if not tt or len(re.findall(r"(?<!\w)#[A-Za-z0-9_]+", tt)) != 5:
                 tt = fallback["tt_caption"]
             if disclose_ai and "ai-generated fictional animal story." not in tt.lower():
-                tt = tt.rstrip() + "\\nAI-generated fictional animal story."
+                tt_tags = re.findall(r"(?<!\w)#[A-Za-z0-9_]+", tt)
+                tt_body = re.sub(r"\s*#[A-Za-z0-9_]+", "", tt).rstrip()
+                tt = (tt_body + "\n" + ai_line + "\n" + " ".join(tt_tags)).strip()
             if disclose_ai:
                 for key, value in (("yt_desc", desc), ("fb_caption", fb), ("ig_caption", ig)):
                     if "ai-generated fictional animal story." not in value.lower():
