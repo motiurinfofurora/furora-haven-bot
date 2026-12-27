@@ -72,35 +72,39 @@ def ffprobe(path):
 
 
 def sample_frames(src, duration, out_dir, index):
-    # Three evenly distributed frames give Gemini evidence across the clip,
-    # rather than asking it to infer a whole story from one thumbnail.
-    frames = []
-    for j, fraction in enumerate((0.18, 0.52, 0.84), 1):
+    # Dense timestamped samples help the editor find the exact action peak.
+    fractions = (0.06, 0.16, 0.26, 0.36, 0.46, 0.56, 0.66, 0.76, 0.86, 0.94)
+    samples = []
+    for j, fraction in enumerate(fractions, 1):
         at = max(0.05, min(duration - 0.05, duration * fraction))
         target = out_dir / f"clip_{index}_frame_{j}.jpg"
         run(["ffmpeg", "-y", "-ss", f"{at:.3f}", "-i", str(src),
              "-frames:v", "1", "-vf", "scale=768:-2", "-q:v", "3", str(target)])
-        frames.append(target)
-    return frames
+        samples.append({"path": target, "time": at})
+    return samples
 
 
 def analyze_clips(paths, durations, frame_sets):
     parts = [{
         "text": (
-            "You are a visual evidence analyst for a family-friendly animal short. "
-            "Inspect the attached frames in order; each group belongs to the clip label immediately before it. "
-            "Do not infer events outside the sampled images. Return JSON only with key clips, an array of objects "
-            "containing clip_number, visible_subjects, species_if_confident, setting, observable_actions, "
-            "emotion_if_visually_supported, strongest_moment, continuity_notes, visual_quality_1_to_5, "
-            "uncertainties. Be conservative; say unknown rather than guess."
+            "You are a frame-accurate visual editor and evidence analyst for a family-friendly animal Short. "
+            "Each image is labelled with its exact timestamp and source clip. Inspect every frame in order. "
+            "Identify the most compelling visible action peak: movement, expression, interaction, splash, jump, "
+            "turn, play, close-up or another genuinely engaging visual. Never invent unseen action. "
+            "Return JSON only with key clips, exactly one object per source, containing clip_number, visible_subjects, "
+            "species_if_confident, setting, observable_actions, emotion_if_visually_supported, strongest_moment, "
+            "strongest_moment_start_seconds, strongest_moment_end_seconds, action_intensity_1_to_5, "
+            "visual_quality_1_to_5, continuity_notes, uncertainties. The strongest-moment time range must be "
+            "inside that clip and normally 1.2-3.5 seconds. Do not assume Telegram upload order is story order."
         )
     }]
-    for i, (duration, frames) in enumerate(zip(durations, frame_sets), 1):
-        parts.append({"text": f"CLIP {i}; duration {duration:.2f} seconds; frames follow in chronological order."})
-        for frame in frames:
+    for i, (duration, samples) in enumerate(zip(durations, frame_sets), 1):
+        parts.append({"text": f"SOURCE CLIP {i}; duration {duration:.2f}s. Timestamped frames follow."})
+        for sample in samples:
+            parts.append({"text": f"CLIP {i} FRAME AT {sample['time']:.2f} SECONDS:"})
             parts.append({"inline_data": {"mime_type": "image/jpeg",
-                                          "data": base64.b64encode(frame.read_bytes()).decode("ascii")}})
-    result = gemini(parts, "visual analysis")
+                                          "data": base64.b64encode(sample["path"].read_bytes()).decode("ascii")}})
+    result = gemini(parts, "timestamped visual and highlight analysis")
     clips = result.get("clips")
     if not isinstance(clips, list) or len(clips) != len(paths):
         raise RuntimeError("Gemini visual analysis returned an incomplete clip-by-clip report.")
@@ -109,71 +113,143 @@ def analyze_clips(paths, durations, frame_sets):
 
 def create_footage_story(analysis, total_duration):
     prompt = (
-        "Create a short, emotionally engaging Furora Haven story strictly from this observed-footage report. "
-        "No invented rescue, danger, reunion, dialogue, motives, or action. Do not claim a payoff that is not visible. "
-        "If clips do not plausibly belong together, frame them honestly as a visual animal-moment montage, not one event. "
-        "Use a fast action-led opening only if the report supports it. Return JSON with title, story_type "
-        "(single_moment|connected_sequence|honest_montage), evidence_summary, voiceover (35-65 natural US-English words; "
-        "or empty string if narration would overstate evidence), opening_caption (max 6 words, factual), "
-        "closing_caption (max 7 words, factual), clip_order (1-based clip numbers), and edit_notes. "
-        f"Target finished runtime about {min(40, max(18, round(total_duration + 5)))} seconds. "
-        "Keep tone warm and authentic; never force a heartwarming twist."
+        "Act as a professional short-form animal-video editor. The user may have uploaded source clips in random "
+        "order. You MUST decide narrative order from visible actions, not upload order. Make one coherent 9:16 Short, "
+        "or an honest animal montage if clips do not show one connected event. Never invent danger, rescue, contact, "
+        "relationship, motives or outcome. A strong visual HOOK is mandatory: choose the most compelling real action "
+        "moment from any source. Return hook_clip (1-based), hook_start_seconds and hook_end_seconds based on the "
+        "timestamped evidence. This 1.5-2.8 second highlight is extracted separately and placed FIRST as a cold open; "
+        "then the ordered story sequence follows. The hook may replay once within its source segment. "
+        "Return segments with one object per source clip: clip_number, start_seconds, end_seconds, role "
+        "(hook_support|story|payoff), in the best narrative order. Trim dead air and weak lead-in/outro. "
+        "Use each source only if it contributes. Also return unused_clip_numbers. "
+        "Return JSON keys title, story_type (single_moment|connected_sequence|honest_montage), evidence_summary, "
+        "voiceover (35-65 natural US-English words or empty if narration would overstate evidence), hook_clip, "
+        "hook_start_seconds, hook_end_seconds, segments, unused_clip_numbers, opening_caption (max 6 factual words), "
+        "closing_caption (max 7 factual words), clip_order and edit_notes. No clickbait or invented action. "
+        f"Final edit must be 18-50 seconds; source runtime is {total_duration:.1f}s."
     )
-    return gemini([{"text": prompt + "\nOBSERVED FOOTAGE REPORT:\n" + json.dumps(analysis, ensure_ascii=False)}],
-                  "footage-grounded story generation")
+    story = gemini([{"text": prompt + "\nTIMESTAMPED OBSERVED FOOTAGE REPORT:\n" +
+                     json.dumps(analysis, ensure_ascii=False)}], "story order, highlight hook and segment edit plan")
+    if not isinstance(story.get("segments"), list) or not story["segments"]:
+        raise RuntimeError("The editor did not return a usable timestamped segment plan.")
+    return story
 
 
 def render(paths, durations, story, root):
-    order = story.get("clip_order", list(range(1, len(paths) + 1)))
-    if sorted(order) != list(range(1, len(paths) + 1)):
-        raise RuntimeError("Story editor returned an invalid clip order.")
-    voice = str(story.get("voiceover", "")).strip()
-    rendered = []
-    for rank, clip_no in enumerate(order, 1):
-        src = paths[clip_no - 1]
-        duration = min(durations[clip_no - 1], 50.0 / len(paths))
+    segments = story.get("segments") or []
+    by_clip = {}
+    for item in segments:
+        try:
+            clip_no = int(item.get("clip_number"))
+            if clip_no < 1 or clip_no > len(paths) or clip_no in by_clip:
+                continue
+            start = max(0.0, float(item.get("start_seconds", 0)))
+            end = min(float(durations[clip_no - 1]), float(item.get("end_seconds", durations[clip_no - 1])))
+            if end - start >= 0.75:
+                by_clip[clip_no] = {"clip_number": clip_no, "start": start, "end": end,
+                                    "role": str(item.get("role", "story"))}
+        except (TypeError, ValueError, IndexError):
+            continue
+
+    # Retain omitted source clips as full segments only when Gemini did not
+    # explicitly classify them as unused.
+    unused = set()
+    for value in story.get("unused_clip_numbers", []):
+        try:
+            unused.add(int(value))
+        except (TypeError, ValueError):
+            pass
+    for clip_no, duration in enumerate(durations, 1):
+        if clip_no not in by_clip and clip_no not in unused:
+            by_clip[clip_no] = {"clip_number": clip_no, "start": 0.0, "end": duration, "role": "story"}
+
+    order = story.get("clip_order")
+    if isinstance(order, list) and len(order) == len(paths) and sorted(order) == list(range(1, len(paths) + 1)):
+        ordered = [by_clip[n] for n in order if n in by_clip]
+    else:
+        ordered = list(by_clip.values())
+    if not ordered:
+        raise RuntimeError("No usable source segments were selected for the final Short.")
+
+    total_selected = sum(s["end"] - s["start"] for s in ordered)
+    if total_selected < 17.5:
+        # If the AI cut too aggressively, use the complete source footage.
+        ordered = [{"clip_number": i, "start": 0.0, "end": d, "role": "story"}
+                   for i, d in enumerate(durations, 1)]
+        total_selected = sum(durations)
+    if total_selected < 17.5:
+        raise RuntimeError(
+            f"Usable source footage is only {total_selected:.1f}s. "
+            "Send more footage for an 18-50 second Short; the editor will not fake or loop scenes."
+        )
+
+    try:
+        hook_clip = int(story.get("hook_clip"))
+        hook_start = max(0.0, float(story.get("hook_start_seconds", 0)))
+        hook_end = min(float(durations[hook_clip - 1]), float(story.get("hook_end_seconds", 0)))
+        if hook_clip < 1 or hook_clip > len(paths) or hook_end - hook_start < 0.8:
+            raise ValueError("Invalid hook timestamp")
+    except (TypeError, ValueError, IndexError):
+        # Deterministic fallback: strongest visual-analysis score, not upload order.
+        scores = story.get("clip_scores") or {}
+        best_idx = max(range(len(durations)), key=lambda i: float(scores.get(str(i + 1), 0) or 0))
+        hook_clip = best_idx + 1
+        hook_start = max(0.0, min(durations[best_idx] - 2.2, durations[best_idx] * 0.35))
+        hook_end = min(durations[best_idx], hook_start + 2.2)
+
+    hook_duration = min(2.8, hook_end - hook_start)
+    hook_path = root / "opening_hook.mp4"
+    render_one(paths[hook_clip - 1], hook_start, hook_duration, hook_path)
+
+    sequence = [hook_path]
+    remaining = 50.0 - hook_duration
+    for rank, segment in enumerate(ordered, 1):
+        if remaining < 0.75:
+            break
+        duration = min(segment["end"] - segment["start"], remaining)
         out = root / f"edit_{rank}.mp4"
-        # Fill vertical frame without stretching; center crop, restrained grade,
-        # light sharpening, consistent frame rate and normalized source audio.
-        vf = ("scale=1080:1920:force_original_aspect_ratio=increase,"
-              "crop=1080:1920,setsar=1,fps=30,"
-              "eq=contrast=1.035:saturation=1.06:brightness=0.005,"
-              "unsharp=5:5:0.30:3:3:0.12")
-        audio_probe = run(["ffprobe", "-v", "error", "-select_streams", "a:0",
-                           "-show_entries", "stream=index", "-of", "csv=p=0", str(src)]).stdout.strip()
-        if audio_probe:
-            command = ["ffmpeg", "-y", "-i", str(src), "-t", f"{duration:.3f}",
-                       "-vf", vf, "-af", "loudnorm=I=-18:TP=-2:LRA=11",
-                       "-c:v", "libx264", "-preset", "medium", "-crf", "19",
-                       "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(out)]
-        else:
-            command = ["ffmpeg", "-y", "-i", str(src), "-f", "lavfi", "-i",
-                       "anullsrc=channel_layout=stereo:sample_rate=44100", "-t", f"{duration:.3f}",
-                       "-vf", vf, "-map", "0:v:0", "-map", "1:a:0",
-                       "-c:v", "libx264", "-preset", "medium", "-crf", "19",
-                       "-c:a", "aac", "-b:a", "160k", "-shortest", "-movflags", "+faststart", str(out)]
-        run(command)
-        rendered.append(out)
+        render_one(paths[segment["clip_number"] - 1], segment["start"], duration, out)
+        sequence.append(out)
+        remaining -= duration
 
     listing = root / "concat.txt"
-    listing.write_text("".join(f"file '{p.as_posix()}'\n" for p in rendered), encoding="utf-8")
+    listing.write_text("".join(f"file '{p.as_posix()}'\n" for p in sequence), encoding="utf-8")
     joined = root / "joined.mp4"
     run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(listing),
          "-c", "copy", "-movflags", "+faststart", str(joined)])
 
     final = root / "furora_clip_preview.mp4"
+    voice = str(story.get("voiceover", "")).strip()
     if voice:
-        # Original clip sound remains gently audible under narration.
         voice_mp3 = root / "voice.mp3"
         subprocess.run(["edge-tts", "--voice", "en-US-JennyNeural", "--text", voice,
                         "--write-media", str(voice_mp3)], check=True, capture_output=True, text=True)
         run(["ffmpeg", "-y", "-i", str(joined), "-i", str(voice_mp3),
-             "-filter_complex", "[0:a]volume=0.28[orig];[orig][1:a]amix=inputs=2:duration=first:dropout_transition=2[a]",
+             "-filter_complex", "[0:a]volume=0.30[orig];[orig][1:a]amix=inputs=2:duration=first:dropout_transition=2[a]",
              "-map", "0:v:0", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
              "-movflags", "+faststart", str(final)])
     else:
         final.write_bytes(joined.read_bytes())
     return final
+
+
+def render_one(src, start, duration, output):
+    vf = ("scale=1080:1920:force_original_aspect_ratio=increase,"
+          "crop=1080:1920,setsar=1,fps=30,"
+          "eq=contrast=1.04:saturation=1.08:brightness=0.004,"
+          "unsharp=5:5:0.35:3:3:0.12")
+    has_audio = bool(run(["ffprobe", "-v", "error", "-select_streams", "a:0",
+                          "-show_entries", "stream=index", "-of", "csv=p=0", str(src)]).stdout.strip())
+    command = ["ffmpeg", "-y", "-ss", f"{start:.3f}", "-i", str(src), "-t", f"{duration:.3f}",
+               "-vf", vf, "-c:v", "libx264", "-preset", "medium", "-crf", "19"]
+    if has_audio:
+        command += ["-af", "loudnorm=I=-18:TP=-2:LRA=11", "-c:a", "aac", "-b:a", "160k"]
+    else:
+        command += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
+                    "-shortest", "-c:a", "aac", "-b:a", "160k"]
+    command += ["-movflags", "+faststart", str(output)]
+    run(command)
 
 
 def main():
@@ -211,8 +287,21 @@ def main():
             durations.append(duration)
             frame_sets.append(sample_frames(src, duration, root, i))
 
+        total_source_duration = sum(durations)
+        if total_source_duration < 18:
+            raise RuntimeError(
+                f"Received only {total_source_duration:.1f}s of source footage. "
+                "Furora Haven Shorts must be at least 18 seconds; send more clips in the same batch."
+            )
         analysis = analyze_clips(sources, durations, frame_sets)
-        story = create_footage_story(analysis, sum(durations))
+        story = create_footage_story(analysis, total_source_duration)
+        story["clip_scores"] = {
+            str(item.get("clip_number", i + 1)): (
+                float(item.get("action_intensity_1_to_5", 0) or 0) * 2
+                + float(item.get("visual_quality_1_to_5", 0) or 0)
+            )
+            for i, item in enumerate(analysis)
+        }
         preview = render(sources, durations, story, root)
 
         # Keep a short-lived private Actions artifact as a recovery copy.
