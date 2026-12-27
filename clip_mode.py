@@ -151,12 +151,12 @@ def create_footage_story(analysis, total_duration):
         "relationship, motives or outcome. A strong visual HOOK is mandatory: choose the most compelling real action "
         "moment from any source. Return hook_clip (1-based), hook_start_seconds and hook_end_seconds based on the "
         "timestamped evidence. This 1.5-2.8 second highlight is extracted separately and placed FIRST as a cold open; "
-        "then the ordered story sequence follows. The hook may replay once within its source segment. "
+        "then the ordered story sequence follows. The hook must NOT be repeated in the following story sequence: exclude its exact time range from that source clip's later segment. "
         "Return segments with one object per source clip: clip_number, start_seconds, end_seconds, role "
         "(hook_support|story|payoff), in the best narrative order. Trim dead air and weak lead-in/outro. "
         "Use each source only if it contributes. Also return unused_clip_numbers. "
         "Return JSON keys title, story_type (single_moment|connected_sequence|honest_montage), evidence_summary, "
-        "voiceover (35-65 natural US-English words or empty if narration would overstate evidence), hook_clip, "
+        "voiceover (0-35 natural US-English words; default to empty when original animal/action audio is meaningful; narrate only essential context not already obvious on screen; never talk over a distinct animal call or key action sound), hook_clip, "
         "hook_start_seconds, hook_end_seconds, segments, unused_clip_numbers, opening_caption (max 6 factual words), "
         "closing_caption (max 7 factual words), clip_order and edit_notes. No clickbait or invented action. "
         f"Final edit must be 18-50 seconds; source runtime is {total_duration:.1f}s."
@@ -246,12 +246,62 @@ def render(paths, durations, story, root):
     hook_path = root / "opening_hook.mp4"
     render_one(paths[hook_clip - 1], hook_start, hook_duration, hook_path)
 
+    # Exclude the exact cold-open interval from the later sequence so the
+    # opening action is not accidentally replayed as an identical shot.
+    de_duplicated = []
+    for segment in ordered:
+        if segment["clip_number"] != hook_clip:
+            de_duplicated.append(segment)
+            continue
+        left = {"clip_number": hook_clip, "start": segment["start"],
+                "end": min(segment["end"], hook_start), "role": segment["role"]}
+        right = {"clip_number": hook_clip, "start": max(segment["start"], hook_end),
+                 "end": segment["end"], "role": segment["role"]}
+        if left["end"] - left["start"] >= 0.75:
+            de_duplicated.append(left)
+        if right["end"] - right["start"] >= 0.75:
+            de_duplicated.append(right)
+
+    # Preserve the story plan order, but if the editor trimmed too aggressively,
+    # append unused source ranges (never the already-used hook) to reach runtime.
+    ordered = de_duplicated
+    selected_runtime = sum(max(0, s["end"] - s["start"]) for s in ordered) + hook_duration
+    if selected_runtime < 17.5:
+        for clip_no, clip_duration in enumerate(durations, 1):
+            if clip_no == hook_clip:
+                candidates = [
+                    (0.0, min(hook_start, clip_duration)),
+                    (max(hook_end, 0.0), clip_duration),
+                ]
+            else:
+                candidates = [(0.0, clip_duration)]
+            already = [(s["start"], s["end"]) for s in ordered if s["clip_number"] == clip_no]
+            for start, end in candidates:
+                if end - start < 0.75:
+                    continue
+                # Avoid adding a full clip range already represented in the edit.
+                if any(a <= start + 0.05 and b >= end - 0.05 for a, b in already):
+                    continue
+                ordered.append({"clip_number": clip_no, "start": start, "end": end, "role": "story"})
+                selected_runtime += end - start
+                if selected_runtime >= 17.5:
+                    break
+            if selected_runtime >= 17.5:
+                break
+    if selected_runtime < 17.5:
+        raise RuntimeError(
+            f"After removing the repeated hook, only {selected_runtime:.1f}s of unique footage remains. "
+            "Send more footage; Clip Mode will not duplicate the hook to fake runtime."
+        )
+
     sequence = [hook_path]
     remaining = 50.0 - hook_duration
     for rank, segment in enumerate(ordered, 1):
         if remaining < 0.75:
             break
         duration = min(segment["end"] - segment["start"], remaining)
+        if duration < 0.75:
+            continue
         out = root / f"edit_{rank}.mp4"
         render_one(paths[segment["clip_number"] - 1], segment["start"], duration, out)
         sequence.append(out)
@@ -270,11 +320,17 @@ def render(paths, durations, story, root):
         voice_mp3 = root / "voice.mp3"
         subprocess.run(["edge-tts", "--voice", "en-US-JennyNeural", "--text", voice,
                         "--write-media", str(voice_mp3)], check=True, capture_output=True, text=True)
+        # Original location/action audio remains prominent; narration is mixed
+        # gently above it rather than reducing the entire source track to 30%.
         run(["ffmpeg", "-y", "-i", str(joined), "-i", str(voice_mp3),
-             "-filter_complex", "[0:a]volume=0.30[orig];[orig][1:a]amix=inputs=2:duration=first:dropout_transition=2[a]",
+             "-filter_complex",
+             "[0:a]volume=0.88[ambience];[1:a]volume=0.72[voice];"
+             "[ambience][voice]amix=inputs=2:duration=first:dropout_transition=2,"
+             "alimiter=limit=0.95[a]",
              "-map", "0:v:0", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
              "-movflags", "+faststart", str(base_video)])
     else:
+        # No unnecessary narration: keep the original animal/action audio intact.
         base_video.write_bytes(joined.read_bytes())
 
     # Match Story Mode branding: keep the story footage clean, then softly
@@ -298,7 +354,7 @@ def render(paths, durations, story, root):
         f"[0:v][brand]overlay=(W-w)/2:(H-h)/2:enable='between(t,{outro_start:.3f},{duration:.3f})'[v];"
         f"[0:a]atrim=duration={duration:.3f},asetpts=PTS-STARTPTS[original];"
         f"[1:a]atrim=duration=1.15,asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.25,"
-        "afade=t=out:st=0.45:d=0.70,volume=0.22,"
+        "afade=t=out:st=0.45:d=0.70,volume=0.08,"
         f"adelay={int(outro_start * 1000)}|{int(outro_start * 1000)}[outromusic];"
         "[original][outromusic]amix=inputs=2:duration=first:dropout_transition=0[a]"
     )
@@ -341,7 +397,9 @@ def render_one(src, start, duration, output):
         command += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100"]
     command += ["-t", f"{duration:.3f}", "-map", "0:v:0"]
     if has_audio:
-        command += ["-map", "0:a:0", "-af", "loudnorm=I=-18:TP=-2:LRA=11"]
+        # Keep authentic location/action sound; use only gentle peak control.
+        command += ["-map", "0:a:0", "-af",
+                    "acompressor=threshold=0.12:ratio=1.5:attack=20:release=250,alimiter=limit=0.96"]
     else:
         command += ["-map", "1:a:0", "-shortest"]
     command += ["-vf", vf, "-c:v", "libx264", "-preset", "slow", "-crf", "17",
