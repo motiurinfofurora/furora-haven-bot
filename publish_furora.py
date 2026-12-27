@@ -626,7 +626,7 @@ def main():
         approval_status = get_val(r, hmap, "Approval Status").strip().upper()
         is_approved_clip = story_id.startswith("FH_CLIP_") and approval_status == "APPROVED"
         compliance_status = get_val(r, hmap, "Compliance Status").strip().upper()
-        if not is_approved_clip and compliance_status != "PASS":
+        if compliance_status != "PASS" and not is_approved_clip:
             compliance_issues = get_val(r, hmap, "Compliance Issues", "No details recorded.")
             message = (
                 f"Compliance Gate blocked row {row_num}: status={compliance_status or 'MISSING'}. "
