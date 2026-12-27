@@ -129,7 +129,7 @@ def should_disclose_ai(disclosure_flag: str, topic: str, mood: str) -> bool:
     flag = (disclosure_flag or "").strip().upper().replace("-", "_").replace(" ", "_")
     if flag in {"NONE", "OFF", "NO", "FALSE", "ORGANIC", "NOT_REQUIRED"}:
         return False
-    if flag in {"YES", "ON", "TRUE", "AI", "SYNTHETIC", "AI_GENERATED", "FORCE_AI", "GENERATED"}:
+    if flag in {"YES", "ON", "TRUE", "AI", "SYNTHETIC", "AI_GENERATED", "AI_ASSISTED_DISCLOSE", "AI_ASSISTED", "AI_DISCLOSE", "FORCE_AI", "GENERATED"}:
         return True
     combined = f"{topic} {mood}".lower()
     return (
@@ -181,7 +181,7 @@ def generate_platform_metadata(raw_title: str, script_text: str, disclose_ai: bo
             + (ai_line + "\n" if ai_line else "")
             + "#FuroraHaven #AnimalReels #AnimalLovers #Heartwarming #CuteAnimals"
         )[:2200],
-        "tt_caption": (clean_title[:72].rstrip() + " 🐾 #FuroraHaven #AnimalStories #CuteAnimals #AnimalTok #Heartwarming")[:150],
+        "tt_caption": (clean_title[:90].rstrip() + " 🐾\n" + short_script[:220].strip() + "\n" + (ai_line + "\n" if ai_line else "") + "#FuroraHaven #AnimalStories #CuteAnimals #AnimalTok #Heartwarming")[:2200],
     }
     if not GEMINI_API_KEY:
         return fallback
@@ -204,9 +204,11 @@ def generate_platform_metadata(raw_title: str, script_text: str, disclose_ai: bo
         "INSTAGRAM REELS: ig_caption: distinct concise opening hook, searchable animal/topic wording naturally in first line, "
         "short emotional payoff, invite a genuine share or save only if natural, one story-specific question; 3-5 relevant hashtags. "
         "Do not copy the Facebook caption.\n"
+        "TIKTOK: tt_caption must be a distinct short, natural American-English caption based on the exact footage/story, include exactly five relevant hashtags, and stay within 2200 characters. "
+        "If AI disclosure is required, include the exact sentence 'AI-generated fictional animal story.' before the hashtags.\n"
         "Do not use generic daily-post claims. Keep FB/IG captions readable and concise. If AI disclosure is required, "
-        "include the exact plain-language sentence 'AI-generated fictional animal story.' in all three descriptions/captions.\n"
-        "Return ONLY valid JSON with exact keys yt_title, yt_desc, yt_tags (array), fb_caption, ig_caption."
+        "include the exact plain-language sentence 'AI-generated fictional animal story.' in all platform captions.\n"
+        "Return ONLY valid JSON with exact keys yt_title, yt_desc, yt_tags (array), fb_caption, ig_caption, tt_caption."
     )
     for model in GEMINI_MODELS:
         try:
@@ -226,12 +228,17 @@ def generate_platform_metadata(raw_title: str, script_text: str, disclose_ai: bo
             desc = str(data.get("yt_desc", "")).strip()
             fb = str(data.get("fb_caption", "")).strip()
             ig = str(data.get("ig_caption", "")).strip()
+            tt = str(data.get("tt_caption", "")).strip()
             tags = data.get("yt_tags", [])
             if not isinstance(tags, list):
                 tags = []
             tags = list(dict.fromkeys(str(t).strip() for t in tags if str(t).strip()))[:12]
             if not title or not desc or not fb or not ig or len(tags) < 5:
                 continue
+            if not tt or len(re.findall(r"(?<!\\w)#[A-Za-z0-9_]+", tt)) != 5:
+                tt = fallback["tt_caption"]
+            if disclose_ai and "ai-generated fictional animal story." not in tt.lower():
+                tt = tt.rstrip() + "\\nAI-generated fictional animal story."
             if disclose_ai:
                 for key, value in (("yt_desc", desc), ("fb_caption", fb), ("ig_caption", ig)):
                     if "ai-generated fictional animal story." not in value.lower():
@@ -249,7 +256,7 @@ def generate_platform_metadata(raw_title: str, script_text: str, disclose_ai: bo
                 "yt_tags": tags,
                 "fb_caption": fb[:2200],
                 "ig_caption": ig[:2200],
-                "tt_caption": fallback["tt_caption"],
+                "tt_caption": tt[:2200],
             }
         except Exception as exc:
             print(f"Metadata generation failed with {model}: {type(exc).__name__}: {str(exc)[:180]}")
