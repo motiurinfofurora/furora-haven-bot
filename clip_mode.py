@@ -399,7 +399,7 @@ def render(paths, durations, story, root):
         "[original][outromusic]amix=inputs=2:duration=first:dropout_transition=0[a]"
     )
 
-    run(["ffmpeg", "-y", "-i", str(base_video), "-i", str(bgm), "-loop", "1", "-i", str(logo),
+    run(["ffmpeg", "-y", "-i", str(base_video), "-i", str(bgm), "-loop", "1", "-i", str(transparent_logo),
          "-filter_complex", filter_complex, "-map", "[v]", "-map", "[a]",
          "-t", f"{duration:.3f}", "-c:v", "libx264", "-preset", "slow", "-crf", "17",
          "-profile:v", "high", "-level", "4.1", "-pix_fmt", "yuv420p",
