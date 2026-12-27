@@ -294,7 +294,7 @@ def render(paths, durations, story, root):
     filter_complex = (
         "[2:v]scale=760:-1,format=rgba,"
         "colorkey=0xFFFFFF:0.10:0.08,colorchannelmixer=aa=0.98,"
-        "fade=t=in:st=0:d=0.30:alpha=1[brand];"
+        f"fade=t=in:st={outro_start:.3f}:d=0.30:alpha=1[brand];"
         f"[0:v][brand]overlay=(W-w)/2:(H-h)/2:enable='between(t,{outro_start:.3f},{duration:.3f})'[v];"
         f"[0:a]atrim=duration={duration:.3f},asetpts=PTS-STARTPTS[original];"
         f"[1:a]atrim=duration=1.15,asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.25,"
