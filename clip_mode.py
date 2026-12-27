@@ -285,7 +285,11 @@ def render(paths, durations, story, root):
         raise RuntimeError("Furora Haven logo.png is missing from the repository; branded export stopped.")
     if not bgm.is_file():
         raise RuntimeError("Furora Haven bgm.mp3 is missing from the repository; branded export stopped.")
-    duration = ffprobe(base_video)
+    duration_raw = run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                        "-of", "default=nw=1:nk=1", str(base_video)]).stdout.strip()
+    duration = float(duration_raw or 0)
+    if not 18 <= duration <= 50:
+        raise RuntimeError(f"Pre-outro video duration is invalid: {duration:.1f}s (required 18-50s).")
     outro_start = max(0.0, duration - 1.15)
     filter_complex = (
         "[2:v]scale=760:-1,format=rgba,"
