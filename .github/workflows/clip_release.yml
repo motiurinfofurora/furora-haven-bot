@@ -122,5 +122,5 @@ jobs:
           if [ -n "${TELEGRAM_BOT_TOKEN:-}" ] && [ -n "${TELEGRAM_CHAT_ID:-}" ]; then
             curl --silent --show-error -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
               --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
-              --data-urlencode "text=⚠️ Clip ${BATCH_ID}: GitHub Release archive failed. Preview artifact may still be available for 7 days; check the clip_release workflow logs."
+              --data-urlencode "text=⚠️ Clip ${BATCH_ID}: finalization/queue import failed. The preview or permanent Release may already exist, but adding it to Furora_Queue is not confirmed. Check the clip_release workflow logs before retrying."
           fi
