@@ -1,7 +1,7 @@
 """
-Furora Haven publisher with a fail-closed Compliance Gate.
-Only queue rows whose Compliance Status is exactly PASS can publish.
-A forced row selection does not override this requirement.
+Furora Haven publisher.
+Story Mode retains its fail-closed Compliance Gate. Clip Mode rows may publish
+after explicit Telegram operator approval; platform safety and duplicate protection remain active.
 """
 
 import os
@@ -620,9 +620,13 @@ def main():
             due = parse_utc(get_val(r, hmap, "Target Publish Slot (UTC)"))
             if due is None or now_utc < due:
                 continue
-        # Fail-closed gate: FORCE_ROW/FORCE_PUBLISH never bypass compliance.
+        # Clip Mode has a distinct, explicit Telegram approval action. Do not
+        # require a second manual PASS field for those approved FH_CLIP_ rows.
+        story_id = get_val(r, hmap, "Story ID")
+        approval_status = get_val(r, hmap, "Approval Status").strip().upper()
+        is_approved_clip = story_id.startswith("FH_CLIP_") and approval_status == "APPROVED"
         compliance_status = get_val(r, hmap, "Compliance Status").strip().upper()
-        if compliance_status != "PASS":
+        if not is_approved_clip and compliance_status != "PASS":
             compliance_issues = get_val(r, hmap, "Compliance Issues", "No details recorded.")
             message = (
                 f"Compliance Gate blocked row {row_num}: status={compliance_status or 'MISSING'}. "
