@@ -376,10 +376,11 @@ def render(paths, durations, story, root):
         # Preserve natural animal/location sound. End narration before the branded
         # outro so the final beat is music + logo only, never a voiceover.
         narration_window = max(0.0, joined_duration - 2.6)
+        narration_fade_start = max(0.0, narration_window - 0.35)
         run(["ffmpeg", "-y", "-i", str(joined), "-i", str(voice_mp3),
              "-filter_complex",
              f"[0:a]volume=0.92[ambience];[1:a]atrim=duration={narration_window:.3f},"
-             "asetpts=PTS-STARTPTS,afade=t=out:st=max(0\\,D-0.35):d=0.35,volume=0.68[voice];"
+             f"asetpts=PTS-STARTPTS,afade=t=out:st={narration_fade_start:.3f}:d=0.35,volume=0.68[voice];"
              "[ambience][voice]amix=inputs=2:duration=first:dropout_transition=1.2,"
              "alimiter=limit=0.94[a]",
              "-map", "0:v:0", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
@@ -463,20 +464,20 @@ def render_one(src, start, duration, output):
           "[blurred][sharp]overlay=(W-w)/2:(H-h)/2,setsar=1,fps=30,"
           "hqdn3d=0.8:0.8:2.0:2.0,"
           "eq=contrast=1.025:saturation=1.055:brightness=0.002,"
-          "unsharp=5:5:0.32:3:3:0.10")
+          "unsharp=5:5:0.32:3:3:0.10[v]")
     has_audio = bool(run(["ffprobe", "-v", "error", "-select_streams", "a:0",
                           "-show_entries", "stream=index", "-of", "csv=p=0", str(src)]).stdout.strip())
     command = ["ffmpeg", "-y", "-ss", f"{start:.3f}", "-i", str(src)]
     if not has_audio:
         command += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100"]
-    command += ["-t", f"{duration:.3f}", "-map", "0:v:0"]
+    command += ["-t", f"{duration:.3f}", "-filter_complex", vf, "-map", "[v]"]
     if has_audio:
         # Keep authentic location/action sound; use only gentle peak control.
         command += ["-map", "0:a:0", "-af",
                     "acompressor=threshold=0.12:ratio=1.5:attack=20:release=250,alimiter=limit=0.96"]
     else:
         command += ["-map", "1:a:0", "-shortest"]
-    command += ["-vf", vf, "-c:v", "libx264", "-preset", "slow", "-crf", "17",
+    command += ["-c:v", "libx264", "-preset", "slow", "-crf", "17",
                 "-profile:v", "high", "-level", "4.1", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", "44100", "-movflags", "+faststart", str(output)]
     run(command)
