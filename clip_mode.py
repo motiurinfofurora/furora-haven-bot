@@ -336,6 +336,7 @@ def render(paths, durations, story, root):
         remaining -= duration
 
     # Join shots with short, clean dissolves instead of visibly abrupt hard cuts.
+    # The transition is deliberately subtle so animal movement remains readable.
     joined = root / "joined.mp4"
     shot_durations = [
         float(run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
@@ -365,18 +366,22 @@ def render(paths, durations, story, root):
 
     final = root / "furora_clip_preview.mp4"
     base_video = root / "furora_clip_narrated.mp4"
+    joined_duration = float(run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                                  "-of", "default=nw=1:nk=1", str(joined)]).stdout.strip() or 0)
     voice = str(story.get("voiceover", "")).strip()
     if voice:
         voice_mp3 = root / "voice.mp3"
         subprocess.run(["edge-tts", "--voice", "en-US-JennyNeural", "--text", voice,
                         "--write-media", str(voice_mp3)], check=True, capture_output=True, text=True)
-        # Original location/action audio remains prominent; narration is mixed
-        # gently above it rather than reducing the entire source track to 30%.
+        # Preserve natural animal/location sound. End narration before the branded
+        # outro so the final beat is music + logo only, never a voiceover.
+        narration_window = max(0.0, joined_duration - 2.6)
         run(["ffmpeg", "-y", "-i", str(joined), "-i", str(voice_mp3),
              "-filter_complex",
-             "[0:a]volume=0.88[ambience];[1:a]volume=0.72[voice];"
-             "[ambience][voice]amix=inputs=2:duration=first:dropout_transition=2,"
-             "alimiter=limit=0.95[a]",
+             f"[0:a]volume=0.92[ambience];[1:a]atrim=duration={narration_window:.3f},"
+             "asetpts=PTS-STARTPTS,afade=t=out:st=max(0\\,D-0.35):d=0.35,volume=0.68[voice];"
+             "[ambience][voice]amix=inputs=2:duration=first:dropout_transition=1.2,"
+             "alimiter=limit=0.94[a]",
              "-map", "0:v:0", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
              "-movflags", "+faststart", str(base_video)])
     else:
@@ -400,20 +405,28 @@ def render(paths, durations, story, root):
     outro_start = max(0.0, duration - outro_duration)
     transparent_logo = root / "furora_logo_transparent.png"
     _prepare_transparent_logo(logo, transparent_logo)
+
+    # A restrained music bed now runs under the complete edit. Original animal
+    # audio remains dominant; the music gently lifts for the logo outro.
+    music_fade_out_start = max(0.0, duration - 1.35)
+    logo_width = 430
     filter_complex = (
-        f"[0:v]eq=brightness=-0.10:contrast=1.02:enable='between(t,{outro_start:.3f},{duration:.3f})'[bg];"
-        "[2:v]scale=590:-1,format=rgba,"
-        f"fade=t=in:st={outro_start:.3f}:d=0.55:alpha=1[brand];"
-        f"[bg][brand]overlay=(W-w)/2:(H-h)/2:enable='between(t,{outro_start:.3f},{duration:.3f})'[v];"
-        f"[0:a]atrim=duration={duration:.3f},asetpts=PTS-STARTPTS[original];"
-        f"[1:a]atrim=duration={outro_duration:.3f},asetpts=PTS-STARTPTS,"
-        "afade=t=in:st=0:d=0.45,"
-        f"afade=t=out:st={max(0.0,outro_duration-0.85):.3f}:d=0.85,volume=0.13,"
-        f"adelay={int(outro_start * 1000)}|{int(outro_start * 1000)}[outromusic];"
-        "[original][outromusic]amix=inputs=2:duration=first:dropout_transition=0[a]"
+        f"[0:v]eq=brightness=-0.11:contrast=1.025:enable='between(t,{outro_start:.3f},{duration:.3f})'[bg];"
+        f"[2:v]scale={logo_width}:-1,format=rgba,"
+        f"fade=t=in:st={outro_start:.3f}:d=0.65:alpha=1[brand];"
+        # Lower safe-area placement avoids covering the animal's face/action.
+        f"[bg][brand]overlay=(W-w)/2:H-h-230:enable='between(t,{outro_start:.3f},{duration:.3f})'[v];"
+        f"[0:a]atrim=duration={duration:.3f},asetpts=PTS-STARTPTS,volume=1.0[original];"
+        f"[1:a]atrim=duration={duration:.3f},asetpts=PTS-STARTPTS,"
+        "afade=t=in:st=0:d=0.9,"
+        f"afade=t=out:st={music_fade_out_start:.3f}:d=1.35,"
+        f"volume='if(gte(t,{outro_start:.3f}),0.14,0.075)'[music];"
+        "[original][music]amix=inputs=2:duration=first:dropout_transition=0,"
+        "alimiter=limit=0.96[a]"
     )
 
-    run(["ffmpeg", "-y", "-i", str(base_video), "-i", str(bgm), "-loop", "1", "-i", str(transparent_logo),
+    run(["ffmpeg", "-y", "-i", str(base_video), "-stream_loop", "-1", "-i", str(bgm),
+         "-loop", "1", "-i", str(transparent_logo),
          "-filter_complex", filter_complex, "-map", "[v]", "-map", "[a]",
          "-t", f"{duration:.3f}", "-c:v", "libx264", "-preset", "slow", "-crf", "17",
          "-profile:v", "high", "-level", "4.1", "-pix_fmt", "yuv420p",
@@ -440,11 +453,17 @@ def validate_final_video(path):
 def render_one(src, start, duration, output):
     # High-quality 9:16 upscale for low-resolution Flow/source clips.
     # Lanczos preserves edges; light denoise controls compression noise before sharpening.
-    vf = ("scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
-          "crop=1080:1920,setsar=1,fps=30,"
-          "hqdn3d=1.2:1.2:3.0:3.0,"
-          "eq=contrast=1.035:saturation=1.07:brightness=0.003,"
-          "unsharp=5:5:0.40:3:3:0.15")
+    # Fill the 9:16 canvas with a softly blurred version of the footage,
+    # then place a clean, fully visible foreground on top. This avoids cropping
+    # animal faces/bodies from landscape clips while retaining a full-screen look.
+    vf = ("split=2[background][foreground];"
+          "[background]scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
+          "crop=1080:1920,boxblur=22:10,eq=brightness=-0.16:saturation=0.82[blurred];"
+          "[foreground]scale=1080:1920:force_original_aspect_ratio=decrease:flags=lanczos[sharp];"
+          "[blurred][sharp]overlay=(W-w)/2:(H-h)/2,setsar=1,fps=30,"
+          "hqdn3d=0.8:0.8:2.0:2.0,"
+          "eq=contrast=1.025:saturation=1.055:brightness=0.002,"
+          "unsharp=5:5:0.32:3:3:0.10")
     has_audio = bool(run(["ffprobe", "-v", "error", "-select_streams", "a:0",
                           "-show_entries", "stream=index", "-of", "csv=p=0", str(src)]).stdout.strip())
     command = ["ffmpeg", "-y", "-ss", f"{start:.3f}", "-i", str(src)]
